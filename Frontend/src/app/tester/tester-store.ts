@@ -1,6 +1,6 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
+import { Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
 
 interface Report { id: string; used: Snapshot; area: Area; text: string; file: string; }
 interface Post { id: string; problem: string; kind: PostKind; text: string; file: string; used: Snapshot; }
@@ -13,7 +13,7 @@ interface State {
 }
 const KEY = 'igor-tester-mockup-3', OLD_KEY = 'igor-tester-mockup-2';
 export const NEWEST = VERSIONS[0].id;
-const copy = (s: Station): Station => ({ ...s, modules: [...s.modules] });
+const copy = (s: Station): Station => ({ ...s, modules: [...s.modules], parts: s.parts?.map(p => ({ ...p })) });
 
 function fresh(): State {
   const de = typeof navigator !== 'undefined' && navigator.language?.startsWith('de');
@@ -78,7 +78,7 @@ export class TesterStore {
 
   parts(setup: Setup): Snapshot {
     const find = (id: string) => this.s().stations.find(x => x.id === id)!;
-    return { air: find(setup.air), ground: find(setup.ground) };
+    return { air: find(setup.air), ground: find(setup.ground), note: setup.note };
   }
   setupName(setup: Setup): string {
     const p = this.parts(setup);
@@ -99,11 +99,11 @@ export class TesterStore {
   sharedWith(stationId: string, setupId: string): Setup[] {
     return this.s().setups.filter(x => x.id !== setupId && (x.air === stationId || x.ground === stationId));
   }
-  saveSetup(id: string, name: string, air: Station, ground: Station): void {
+  saveSetup(id: string, name: string, note: string, air: Station, ground: Station): void {
     const s = this.s();
     const stamp = Date.now();
     const a = { ...copy(air), id: air.id || `a${stamp}` }, g = { ...copy(ground), id: ground.id || `g${stamp}` };
-    const setup: Setup = { id: id || `s${stamp}`, name, air: a.id, ground: g.id };
+    const setup: Setup = { id: id || `s${stamp}`, name, note, air: a.id, ground: g.id };
     this.set({
       stations: [...s.stations.filter(x => x.id !== a.id && x.id !== g.id), a, g],
       setups: id ? s.setups.map(x => x.id === id ? setup : x) : [...s.setups, setup],
@@ -126,7 +126,7 @@ export class TesterStore {
     const u = this.used();
     return STATUSES[p.status].group === 'test' && !!u && [u.air, u.ground].some(x => p.devices.includes(x.device) && x.version === NEWEST);
   }
-  private snapshot(): Snapshot { const u = this.used()!; return { air: copy(u.air), ground: copy(u.ground) }; }
+  private snapshot(): Snapshot { const u = this.used()!; return { air: copy(u.air), ground: copy(u.ground), note: u.note }; }
 
   t(text: Text): string { return text[this.s().lang]; }
   l(en: string, de: string): string { return this.s().lang === 'de' ? de : en; }
@@ -151,14 +151,19 @@ export class TesterStore {
   measure(benchmark: string, value: number): void {
     this.set({ measurements: [...this.s().measurements, { used: this.snapshot(), radio: { ...this.s().radio }, benchmark, value }] });
   }
+  /** Optional parts and notes, one line each. */
+  extras(u: Snapshot): string[] {
+    return [...[u.air, u.ground].flatMap(x => (x.parts ?? []).map(p => `${x.side === 'air' ? this.l('Air', 'Luft') : this.l('Ground', 'Boden')}, ${this.partName(p.kind)}: ${p.text}`)), ...(u.note ? [u.note] : [])];
+  }
+  partName(kind: string): string { return this.t((PARTS[kind] ?? PARTS['other']).label); }
   usedText(u: Snapshot): string { return `${this.station(u.air)} · ${this.word(u.air.camera)} → ${this.station(u.ground)} · ${this.versionsText(u)}`; }
 
   thread(id: string) {
     const problem = this.all().find(x => x.id === id);
     if (!problem) return null;
     const posts = [
-      ...POSTS.filter(x => x.problem === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), file: '', used: x.used, team: !!x.team, own: false })),
-      ...this.s().posts.filter(x => x.problem === id).map(x => ({ ...x, name: this.s().name, used: this.usedText(x.used), team: false, own: true })),
+      ...POSTS.filter(x => x.problem === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), file: '', used: x.used, extras: [] as string[], team: !!x.team, own: false })),
+      ...this.s().posts.filter(x => x.problem === id).map(x => ({ ...x, name: this.s().name, used: this.usedText(x.used), extras: this.extras(x.used), team: false, own: true })),
     ];
     return { problem, title: this.t(problem.text), test: this.hasFix(problem), mine: this.s().reports.find(x => x.id === id), posts };
   }

@@ -36,7 +36,7 @@ import { TesterStore } from './tester-store';
               }
             </div>
           }
-          @if (t.mine) { <p class="t-quiet">{{ used(t.mine.used) }}@if (t.mine.file) { · {{ t.mine.file }} }</p> }
+          @if (t.mine) { <p class="t-quiet">{{ used(t.mine.used) }}@if (store.extras(t.mine.used).length) { · {{ store.extras(t.mine.used).join(' · ') }} }@if (t.mine.file) { · {{ t.mine.file }} }</p> }
           <ol class="t-posts" aria-live="polite">
             @for (p of t.posts; track p.id) {
               <li [class.team]="p.team">
@@ -45,6 +45,7 @@ import { TesterStore } from './tester-store';
                 @if (p.text) { <p>{{ p.text }}</p> }
                 @if (p.file) { <p><i class="bi bi-paperclip" aria-hidden="true"></i> {{ p.file }}</p> }
                 @if (p.used) { <small>{{ p.used }}</small> }
+                @if (p.extras.length) { <details><summary>{{ store.l('More about the setup', 'Mehr zum Aufbau') }}</summary><small class="t-extras">{{ p.extras.join('\n') }}</small></details> }
               </li>
             } @empty { <li class="t-quiet">{{ store.l('No replies yet.', 'Noch keine Antworten.') }}</li> }
           </ol>
@@ -57,7 +58,7 @@ import { TesterStore } from './tester-store';
             </div>
             <textarea rows="2" [attr.aria-label]="store.l('Your reply', 'Deine Antwort')" [value]="text()" (input)="text.set($any($event.target).value)"
               [placeholder]="kind() === 'but' ? store.l('But what? One sentence is enough', 'Aber was? Ein Satz reicht') : store.l('Say more (optional)', 'Mehr dazu (freiwillig)')"></textarea>
-            <small>{{ store.l('Sent along:', 'Wird mitgeschickt:') }} {{ used(store.used()!) }}</small>
+            <small>{{ store.l('Sent along:', 'Wird mitgeschickt:') }} {{ used(store.used()!) }}@if (store.extras(store.used()!).length) { · {{ store.l('parts and notes', 'Teile und Anmerkungen') }} }</small>
             <div class="t-sendrow">
               <label class="t-btn t-second t-file"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ file() || store.l('Photo, video or log', 'Foto, Video oder Log') }}<input type="file" (change)="pickFile($event)" /></label>
               <button class="t-btn t-primary" type="submit" [disabled]="!ready()">{{ store.l('Send', 'Absenden') }}</button>

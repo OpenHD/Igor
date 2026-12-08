@@ -1,9 +1,9 @@
 import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TesterStore } from './tester-store';
-import { BUILT_IN, CAMERAS, MODULES, NONE, PICTURES, SIDE_DEVICES, Side, Station, UNKNOWN, VERSIONS } from './tester-data';
+import { BUILT_IN, CAMERAS, MODULES, NONE, PARTS, PICTURES, SIDE_DEVICES, Side, Station, UNKNOWN, VERSIONS } from './tester-data';
 
-type Kind = 'device' | 'module' | 'camera' | 'version';
+type Kind = 'device' | 'module' | 'camera' | 'version' | 'part';
 interface Active { side: Side; kind: Kind; index: number; }
 interface Slot extends Active { icon: string; label: string; value: string; empty: boolean; locked: boolean; extra: boolean; }
 interface Item { label: string; sub?: string; on: boolean; pick: () => void; }
@@ -58,6 +58,12 @@ interface Item { label: string; sub?: string; on: boolean; pick: () => void; }
                   <button type="button" class="t-item" [attr.aria-pressed]="x.on" (click)="x.pick()">{{ x.label }}@if (x.sub) { <small>{{ x.sub }}</small> }</button>
                 }
               }
+              @if (a.kind === 'part' && partKind()) {
+                <form class="t-other" (submit)="savePart($event, part.value)">
+                  <input #part maxlength="80" [attr.aria-label]="store.partName(partKind())" [placeholder]="store.partName(partKind()) + ': ' + store.l('which one?', 'welche?')" [value]="partText()" />
+                  <button class="t-btn t-primary" type="submit">OK</button>
+                </form>
+              }
               @if (typing()) {
                 <form class="t-other" (submit)="saveOther($event, other.value)">
                   <input #other maxlength="40" [attr.aria-label]="store.l('Which camera?', 'Welche Kamera?')" [placeholder]="store.l('Which one?', 'Welche?')" [value]="otherCamera()" />
@@ -72,6 +78,9 @@ interface Item { label: string; sub?: string; on: boolean; pick: () => void; }
           }
         </section>
       </div>
+
+      <div class="t-field t-notefield"><label for="t-note">{{ store.l('Notes (optional)', 'Anmerkungen (freiwillig)') }}</label>
+        <textarea id="t-note" rows="2" maxlength="500" [value]="note()" (input)="note.set($any($event.target).value)" [placeholder]="store.l('Anything special about your setup? Other testers can read it.', 'Ist etwas besonders an deinem Aufbau? Andere Tester können es lesen.')"></textarea></div>
 
       <footer class="t-launch">
         @if (setup && store.s().setups.length > 1) {
@@ -94,6 +103,9 @@ export class TesterSetupEdit {
   readonly seven = [0, 1, 2, 3, 4, 5, 6];
   readonly setup = this.store.s().setups.find(x => x.id === inject(ActivatedRoute).snapshot.paramMap.get('id'));
   readonly name = signal(this.setup?.name ?? '');
+  readonly note = signal(this.setup?.note ?? '');
+  readonly partKind = signal('');
+  readonly partText = computed(() => { const a = this.active(); return a?.kind === 'part' ? this.draft()[a.side].parts?.[a.index]?.text ?? '' : ''; });
   readonly sure = signal(false);
   readonly typing = signal(false);
   readonly draft = signal<Record<Side, Station>>(this.setup ? { ...this.store.parts(this.setup) } : { air: this.blank('air'), ground: this.blank('ground') });
@@ -132,6 +144,13 @@ export class TesterSetupEdit {
         { title: '', items: (d.modules.length > 1 || index ? [...MODULES, BUILT_IN] : [...MODULES, BUILT_IN, NONE, UNKNOWN]).map(item) },
       ];
     }
+    if (kind === 'part') {
+      const parts = d.parts ?? [];
+      return [
+        ...(parts[index] ? [{ title: '', items: [{ label: l('Remove', 'Entfernen'), on: false, pick: () => this.put(side, { ...d, parts: parts.filter((_, i) => i !== index) }) }] }] : []),
+        { title: '', items: Object.keys(PARTS).filter(k => PARTS[k].sides.includes(side)).map(k => ({ label: this.store.partName(k), on: k === this.partKind(), pick: () => this.partKind.set(k) })) },
+      ];
+    }
     if (kind === 'camera') {
       const item = (c: string): Item => ({ label: c, on: c === d.camera, pick: () => this.put(side, { ...d, camera: c }) });
       return [{ title: '', items: [...(CAMERAS[d.device] ?? []).map(item),
@@ -154,6 +173,8 @@ export class TesterSetupEdit {
       ...(more ? [slot('module', d.modules.length, 'bi-plus-lg', l('One more', 'Noch eins'), true)] : []),
       ...(side === 'air' ? [slot('camera', 0, 'bi-camera', d.camera && this.store.word(d.camera))] : []),
       slot('version', 0, 'bi-box-seam', d.version && this.store.versionName(d.version)),
+      ...(d.parts ?? []).map((p, i) => ({ ...slot('part', i, (PARTS[p.kind] ?? PARTS['other']).icon, p.text), label: this.store.partName(p.kind) })),
+      ...(d.device && (d.parts ?? []).length < 8 ? [{ ...slot('part', (d.parts ?? []).length, 'bi-plus-lg', l('Add a part', 'Teil hinzufügen'), true), label: l('Optional', 'Freiwillig') }] : []),
     ];
   }
   lacks(side: Side): Kind[] {
@@ -163,7 +184,7 @@ export class TesterSetupEdit {
   }
   kindName(k: Kind): string {
     const l = this.store.l.bind(this.store);
-    return { device: l('Device', 'Gerät'), module: l('Radio module', 'Funkmodul'), camera: l('Camera', 'Kamera'), version: 'Version' }[k];
+    return { device: l('Device', 'Gerät'), module: l('Radio module', 'Funkmodul'), camera: l('Camera', 'Kamera'), version: 'Version', part: l('Part', 'Weiteres Teil') }[k];
   }
   sideName(side: Side): string { return side === 'air' ? this.store.l('In the air', 'In der Luft') : this.store.l('On the ground', 'Am Boden'); }
   isActive(x: Active): boolean { const a = this.active(); return a?.side === x.side && a.kind === x.kind && a.index === x.index; }
@@ -173,6 +194,7 @@ export class TesterSetupEdit {
   advance(): void { this.show(this.missing()[0] ?? null); }
   private show(a: Active | null): void {
     this.typing.set(a?.kind === 'camera' && !!this.otherCamera());
+    this.partKind.set(a?.kind === 'part' ? this.draft()[a.side].parts?.[a.index]?.kind ?? '' : '');
     this.active.set(a);
     if (!a) return;
     setTimeout(() => {
@@ -201,13 +223,21 @@ export class TesterSetupEdit {
     const all = PICTURES[side];
     this.draft.update(d => ({ ...d, [side]: { ...d[side], picture: all[(all.indexOf(d[side].picture) + by + all.length) % all.length] } }));
   }
+  savePart(event: Event, text: string): void {
+    event.preventDefault();
+    const a = this.active();
+    if (!a || !text.trim()) return;
+    const d = this.draft()[a.side], parts = [...d.parts ?? []];
+    parts[a.index] = { kind: this.partKind(), text: text.trim() };
+    this.put(a.side, { ...d, parts });
+  }
   saveOther(event: Event, value: string): void {
     event.preventDefault();
     if (value.trim()) this.put('air', { ...this.draft().air, camera: value.trim() });
   }
   save(): void {
     if (this.missing().length) return;
-    this.store.saveSetup(this.setup?.id ?? '', this.name().trim(), this.draft().air, this.draft().ground);
+    this.store.saveSetup(this.setup?.id ?? '', this.name().trim(), this.note().trim(), this.draft().air, this.draft().ground);
     this.router.navigate(['/test']);
   }
   remove(): void { this.store.removeSetup(this.setup!.id); this.router.navigate(['/test/setups']); }

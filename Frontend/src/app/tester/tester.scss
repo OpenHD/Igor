@@ -207,6 +207,10 @@
   @container page (min-width: 105rem) { .t-stage { height: 24rem; } .t-ring { width: 26rem; height: 7rem; } .t-slots { grid-template-columns: 1fr 1fr; } .t-items { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .t-stage img, .t-slot.empty { animation: none; } }
 
+  .t-notefield { margin: .9rem 0 0; }
+  .t-notes { margin: .7rem 0 0; color: var(--soft); white-space: pre-line; overflow-wrap: anywhere; i { color: var(--link); margin-right: .3rem; } }
+  .t-extras { white-space: pre-line; }
+
   // States
   .t-need { border-color: #7a5a26; h2 { color: var(--amber); } .t-line b { color: var(--link); } .t-line { padding: .3rem 0; } }
   .t-testitem { padding: .6rem 0; border-top: 1px solid var(--line); > a { display: block; margin-bottom: .5rem; &:hover { color: var(--link); } } &:last-child { padding-bottom: 0; } .t-first { color: var(--amber); } .t-btn { padding: .3rem .4rem; } }
