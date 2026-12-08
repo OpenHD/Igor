@@ -1,10 +1,10 @@
+import { gql } from 'apollo-angular';
+import { Injectable } from '@angular/core';
+import * as Apollo from 'apollo-angular';
 /** Internal type. DO NOT USE DIRECTLY. */
 type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
-import { gql } from 'apollo-angular';
-import { Injectable } from '@angular/core';
-import * as Apollo from 'apollo-angular';
 export type ImageInput = {
   categoryId?: string | number | null | undefined;
   description: string;
@@ -247,7 +247,7 @@ export const ImageFragmentDoc = gql`
   redirectsCount
   imagesLists
 }
-    ${OsCategoryFragmentDoc}`;
+    `;
 export const ImageListFragmentDoc = gql`
     fragment ImageList on ImagesList {
   id
@@ -260,7 +260,7 @@ export const ImageListFragmentDoc = gql`
     ...Image
   }
 }
-    ${ImageFragmentDoc}`;
+    `;
 export const UserFragmentDoc = gql`
     fragment User on User {
   id
@@ -380,7 +380,8 @@ export const CreateImageDocument = gql`
     ...Image
   }
 }
-    ${ImageFragmentDoc}`;
+    ${ImageFragmentDoc}
+${OsCategoryFragmentDoc}`;
 
   @Injectable({
     providedIn: 'root'
@@ -414,7 +415,8 @@ export const UpdateImagePartialDocument = gql`
     ...Image
   }
 }
-    ${ImageFragmentDoc}`;
+    ${ImageFragmentDoc}
+${OsCategoryFragmentDoc}`;
 
   @Injectable({
     providedIn: 'root'
@@ -484,7 +486,9 @@ export const CreateImagesListDocument = gql`
     ...ImageList
   }
 }
-    ${ImageListFragmentDoc}`;
+    ${ImageListFragmentDoc}
+${ImageFragmentDoc}
+${OsCategoryFragmentDoc}`;
 
   @Injectable({
     providedIn: 'root'
@@ -502,7 +506,9 @@ export const UpdateImagesListPartialDocument = gql`
     ...ImageList
   }
 }
-    ${ImageListFragmentDoc}`;
+    ${ImageListFragmentDoc}
+${ImageFragmentDoc}
+${OsCategoryFragmentDoc}`;
 
   @Injectable({
     providedIn: 'root'

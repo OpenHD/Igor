@@ -1,12 +1,12 @@
 plugins {
-    kotlin("jvm") version "2.3.21" apply true
-    kotlin("plugin.spring") version "2.3.21" apply true
-    kotlin("plugin.jpa") version "2.3.21" apply true
-    id("org.springframework.boot") version "4.1.1"
+    kotlin("jvm") version "2.5.0" apply true
+    kotlin("plugin.spring") version "2.5.0" apply true
+    kotlin("plugin.jpa") version "2.5.0" apply true
+    id("org.springframework.boot") version "4.2.0"
     id("io.spring.dependency-management") version "1.1.7"
-    id("com.netflix.dgs.codegen") version "8.5.0"
-    id("org.graalvm.buildtools.native") version "0.11.3"
-    id("org.cyclonedx.bom") version "3.2.4"
+    id("com.netflix.dgs.codegen") version "8.9.0"
+    id("org.graalvm.buildtools.native") version "1.1.20"
+    id("org.cyclonedx.bom") version "3.6.1"
 }
 
 group = "org.openhdfpv"
@@ -14,7 +14,7 @@ version = "0.0.1-SNAPSHOT"
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
@@ -48,21 +48,21 @@ dependencies {
     implementation("com.graphql-java:graphql-java-extended-scalars")
 
     // Web & UI
-    implementation("org.webjars.npm:htmx.org:2.0.10")
-    implementation("org.webjars.npm:alpinejs:3.15.12")
+    implementation("org.webjars.npm:htmx.org:4.0.2")
+    implementation("org.webjars.npm:alpinejs:3.17.6")
     implementation("nz.net.ultraq.thymeleaf:thymeleaf-layout-dialect")
 
     // Utilities
-    implementation("org.jspecify:jspecify:1.0.0")
+    implementation("org.jspecify:jspecify:1.0.1")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("org.apache.httpcomponents.client5:httpclient5")
     implementation("org.apache.httpcomponents.core5:httpcore5")
-    implementation("org.springframework.retry:spring-retry:2.0.6")
+    implementation("org.springframework.retry:spring-retry:2.0.13")
     implementation("jakarta.annotation:jakarta.annotation-api")
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.0")
-    implementation("nl.basjes.parse.useragent:yauaa:7.32.0")
-    implementation("com.bucket4j:bucket4j-core:8.10.1")
-    implementation("com.github.ben-manes.caffeine:caffeine:3.2.4")
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+    implementation("nl.basjes.parse.useragent:yauaa:8.3.0")
+    implementation("com.bucket4j:bucket4j_jdk17-core:8.23.0")
+    implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")
     implementation("org.springframework.boot:spring-boot-starter-cache")
 
     // Kotlin
@@ -93,7 +93,7 @@ kotlin {
     compilerOptions {
         freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
     }
-    jvmToolchain(21)
+    jvmToolchain(25)
 }
 
 tasks.withType<com.netflix.graphql.dgs.codegen.gradle.GenerateJavaTask> {
