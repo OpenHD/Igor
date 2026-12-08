@@ -1,6 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { TesterStore } from './tester-store';
+import { NEWEST, TesterStore } from './tester-store';
 import { VERSIONS } from './tester-data';
 
 @Component({
@@ -9,18 +9,26 @@ import { VERSIONS } from './tester-data';
   template: `
     <header class="t-top">
       <span>{{ store.l('Hi', 'Hallo') }} {{ store.s().name }}</span>
-      <a routerLink="/test/device" class="t-chip">{{ store.s().device }} <span>{{ store.l('change', 'ändern') }}</span></a>
     </header>
+    <a class="t-row t-current" routerLink="/test/setups">
+      <span><small>{{ store.l('You are testing with', 'Du testest mit') }}</small>{{ store.setupName(store.setup()) }}<small>{{ store.versionsText(store.used()!) }}</small></span>
+      <b>{{ store.l('Switch', 'Wechseln') }}</b>
+    </a>
     <main>
       <section class="t-version">
-        <p class="t-quiet">{{ isNewest() ? store.l('Newest for your device', 'Neueste für dein Gerät') : store.l('You are using an earlier version', 'Du nutzt eine frühere Version') }}</p>
-        <h1>{{ store.t(store.version().label) }}</h1>
-        <p class="t-date">{{ store.t(store.version().date) }}</p>
-        @if (store.version().news.length) {
-          <ul>@for (n of store.version().news; track n.en) { <li>{{ store.t(n) }}</li> }</ul>
-        }
-        <button type="button" class="t-btn t-outline" (click)="loaded.set(true)"><i class="bi bi-download" aria-hidden="true"></i> {{ store.l('Download', 'Herunterladen') }}</button>
+        <p class="t-quiet">{{ outdated() ? store.l('New version available', 'Neue Version verfügbar') : store.l('You have the newest version', 'Du hast die neueste Version') }}</p>
+        <h1>{{ store.t(newest.label) }}</h1>
+        <p class="t-date">{{ store.t(newest.date) }}</p>
+        <ul>@for (n of newest.news; track n.en) { <li>{{ store.t(n) }}</li> }</ul>
+        <div class="t-loads">
+          @for (d of downloads(); track d) {
+            <button type="button" class="t-btn t-outline" (click)="loaded.set(d)"><i class="bi bi-download" aria-hidden="true"></i> {{ d }}</button>
+          }
+        </div>
         <p class="t-note" aria-live="polite">@if (loaded()) { {{ store.l('The download would start now.', 'Jetzt würde der Download starten.') }} }</p>
+        @if (outdated()) {
+          <button type="button" class="t-btn t-primary" (click)="store.installed()">{{ store.l('I installed it on both units', 'Auf beiden Geräten installiert') }}</button>
+        }
       </section>
 
       <section>
@@ -72,27 +80,15 @@ import { VERSIONS } from './tester-data';
         </ul>
       </section>
 
-      <details>
-        <summary>{{ store.l('I use a different version', 'Ich nutze eine andere Version') }}</summary>
-        <div class="t-list">
-          @for (v of versions; track v.id) {
-            <button type="button" class="t-row" [attr.aria-pressed]="v.id === store.s().version" (click)="pick(v.id)">
-              <span>{{ store.t(v.label) }} <small>{{ store.t(v.date) }}</small></span>
-              @if (v.id === store.s().version) { <i class="bi bi-check-lg" aria-hidden="true"></i> }
-            </button>
-          }
-        </div>
-      </details>
     </main>`,
 })
 export class TesterHome {
   readonly store = inject(TesterStore);
-  readonly versions = VERSIONS;
-  readonly loaded = signal(false);
-  readonly isNewest = computed(() => this.store.s().version === VERSIONS[0].id);
-  // A fix can only be confirmed in the version that contains it.
-  readonly checks = computed(() => this.isNewest() ? this.store.problems().filter(p => p.status === 'check') : []);
-  readonly open = computed(() => this.store.problems().filter(p => p.status === 'open' || !this.isNewest()));
+  readonly newest = VERSIONS[0];
+  readonly loaded = signal('');
+  readonly downloads = computed(() => [...new Set([this.store.used()!.air.device, this.store.used()!.ground.device])]);
+  readonly outdated = computed(() => [this.store.used()!.air, this.store.used()!.ground].some(x => x.version !== NEWEST));
+  readonly checks = computed(() => this.store.problems().filter(p => this.store.hasFix(p)));
+  readonly open = computed(() => this.store.problems().filter(p => !this.store.hasFix(p)));
   readonly showHint = computed(() => this.store.contributed() && !this.store.s().hintClosed);
-  pick(version: string): void { this.loaded.set(false); this.store.set({ version }); window.scrollTo({ top: 0 }); }
 }

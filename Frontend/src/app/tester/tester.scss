@@ -61,4 +61,17 @@
   .t-join { padding-top: 10vh; form { margin: 1.75rem 0 1rem; } }
   .t-done { padding-top: 12vh; text-align: center; > i { font-size: 4rem; line-height: 1; color: var(--green); display: block; margin-bottom: 1rem; } h1 { margin-bottom: .5rem; } p { margin-bottom: 2rem; } }
   .t-foot { margin-top: auto; padding-top: 2rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; color: var(--soft); font-size: .875rem; button { min-height: 2.75rem; padding: 0; margin-right: 1rem; background: none; border: 0; text-decoration: underline; } }
+
+  .t-current { margin-bottom: 1.75rem; b { color: var(--blue); flex: none; } span { min-width: 0; overflow-wrap: anywhere; } }
+  .t-top { margin-bottom: .75rem; }
+  .t-ctx { display: inline-flex; align-items: center; gap: .6rem; min-height: 2.75rem; margin-bottom: .35rem; color: var(--soft); b { color: var(--blue); } }
+  .t-loads { display: flex; flex-wrap: wrap; gap: .75rem; .t-btn { flex: 1 1 9rem; width: auto; } }
+  .t-setup-row { display: flex; gap: .5rem; .t-row { min-width: 0; overflow-wrap: anywhere; } .t-row[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--blue); > i { color: var(--blue); } } }
+  .t-icon { flex: none; display: grid; place-items: center; width: 3.25rem; border-radius: 12px; background: var(--fill); color: var(--blue); }
+  fieldset { min-width: 0; margin: 0 0 1.25rem; padding: 1.1rem; border: 0; border-radius: 16px; background: var(--fill); details { margin: .75rem 0 0; } }
+  legend { float: left; width: 100%; margin: 0 0 .6rem; font-size: 1.15rem; font-weight: 700; + * { clear: both; } }
+  .t-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; }
+  .t-pick { min-height: 2.75rem; padding: 0 .9rem; border-radius: 10px; border: 2px solid var(--line); background: var(--bg); font-weight: 600; text-align: left; &[aria-pressed=true] { border-color: var(--blue); background: var(--blue); color: var(--on-blue); } }
+  .t-sub { margin: .75rem 0 .4rem; font-size: .9375rem; font-weight: 600; }
+  .t-danger { color: var(--red); }
 }

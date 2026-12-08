@@ -72,7 +72,7 @@ export const PROBLEMS: Problem[] = [
 export interface Benchmark {
   id: string; icon: string; unit: string; lowerIsBetter: boolean; max: number;
   label: Text; hint: Text; how: Text;
-  samples: Record<string, number[]>; // invented values, only for EXAMPLE_SETUP
+  samples: Record<string, number[]>; // invented values, only for EXAMPLE_HARDWARE
 }
 export const BENCHMARKS: Benchmark[] = [
   { id: 'loss', icon: 'bi-reception-2', unit: '%', lowerIsBetter: true, max: 100,
@@ -92,14 +92,37 @@ export const BENCHMARKS: Benchmark[] = [
     samples: { '2.6.4': [2400, 2600, 3100], '11': [2500, 2700, 2900], '12': [2600] } },
 ];
 
-export interface Setup { air: string; ground: string; width: string; mcs: string; }
-export const CARDS = ['RTL8812AU', 'RTL8812EU', 'RTL8812BU'];
-export const WIDTHS = ['10', '20', '40'];
-export const MCS = ['0', '1', '2', '3', '4'];
-export const EXAMPLE_SETUP: Setup = { air: 'RTL8812AU', ground: 'RTL8812EU', width: '10', mcs: '1' };
+export type Side = 'air' | 'ground';
+/** One physical unit. It can be part of several setups. */
+export interface Station { id: string; side: Side; device: string; modules: string[]; camera: string; version: string; }
+export interface Setup { id: string; name: string; air: string; ground: string; }
+/** What was really in use at that moment. Later changes to a setup must not touch it. */
+export interface Snapshot { air: Station; ground: Station; }
+export interface Radio { width: string; mcs: string; }
 
-export function sameSetup(a: Setup, b: Setup): boolean {
-  return a.air === b.air && a.ground === b.ground && a.width === b.width && a.mcs === b.mcs;
+export const SIDE_DEVICES: Record<Side, string[]> = {
+  air: ['X20', 'X21', 'Raspberry Pi', 'Radxa Zero 3W', 'Rock 5', 'Luckfox'],
+  ground: ['Raspberry Pi', 'Radxa Zero 3W', 'Rock 5', 'PC (x86)', 'QOpenHD App'],
+};
+export const MODULES = ['RTL8812AU', 'RTL8812EU', 'RTL8812BU'];
+export const WIDTHS = ['10', '20', '40', '?'];
+export const MCS = ['0', '1', '2', '3', '4', '?'];
+export const EXAMPLE_HARDWARE = 'X20[RTL8812AU]>Raspberry Pi[RTL8812EU]';
+export const EXAMPLE_RADIO: Radio = { width: '10', mcs: '1' };
+
+/** "2× RTL8812AU, RTL8812EU" */
+export function modulesText(modules: string[]): string {
+  return [...new Set(modules)].sort().map(m => {
+    const n = modules.filter(o => o === m).length;
+    return n > 1 ? `${n}× ${m}` : m;
+  }).join(', ');
+}
+export function stationText(s: Station): string {
+  return [s.device, modulesText(s.modules), s.camera].filter(Boolean).join(' · ');
+}
+export function hardwareKey(s: Snapshot): string {
+  const part = (p: Station) => `${p.device}[${modulesText(p.modules)}]`;
+  return `${part(s.air)}>${part(s.ground)}`;
 }
 export function median(values: number[]): number {
   const s = [...values].sort((a, b) => a - b);

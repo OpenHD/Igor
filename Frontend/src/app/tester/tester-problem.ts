@@ -3,7 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink, Router } from '@angular/router';
 import { Location } from '@angular/common';
 import { TesterStore } from './tester-store';
-import { AREAS, Problem, VERSIONS } from './tester-data';
+import { AREAS, Problem } from './tester-data';
 
 // The steps live in the URL so the phone's back button works.
 @Component({
@@ -20,7 +20,9 @@ import { AREAS, Problem, VERSIONS } from './tester-data';
     } @else {
       <button type="button" class="t-back" (click)="back()"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Back', 'Zurück') }}</button>
       <main>
-        <p class="t-quiet">{{ store.s().device }} · {{ store.t(store.version().label) }}</p>
+        @if (step() === 'area') {
+          <a class="t-ctx" routerLink="/test/setups" [queryParams]="{ back: '/test/problem' }">{{ store.setupName(store.setup()) }} <b>{{ store.l('Switch', 'Wechseln') }}</b></a>
+        } @else { <p class="t-quiet">{{ store.setupName(store.setup()) }} · {{ store.versionsText(store.used()!) }}</p> }
         @switch (step()) {
           @case ('area') {
             <h1>{{ store.l('What is wrong?', 'Wo klemmt es?') }}</h1>
@@ -76,7 +78,7 @@ export class TesterProblem {
   }
   same(p: Problem): void {
     // Still seeing a problem that this version should fix means: the fix does not work.
-    if (p.status === 'check' && this.store.s().version === VERSIONS[0].id) this.store.answer(p, 'no');
+    if (this.store.hasFix(p)) this.store.answer(p, 'no');
     else this.store.addMeToo(p);
     this.finish();
   }
