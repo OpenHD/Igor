@@ -50,6 +50,7 @@ import { AREAS } from './tester-data';
                 [placeholder]="store.l('One sentence is enough', 'Ein Satz reicht')"></textarea>
               <label class="t-btn t-outline t-file"><i class="bi bi-camera" aria-hidden="true"></i> {{ file() || store.l('Add photo, video or log', 'Foto, Video oder Log anhängen') }}
                 <input type="file" (change)="pickFile($event)" /></label>
+              <label class="t-check1"><input type="checkbox" [checked]="flight()" (change)="flight.set($any($event.target).checked)" /> <span>{{ store.l('It was dangerous in flight', 'Es war im Flug gefährlich') }}<small>{{ store.l('For example: link or picture lost', 'Zum Beispiel Verbindung oder Bild weg') }}</small></span></label>
               <button class="t-btn t-primary" type="submit" [disabled]="!text().trim() && !file()">{{ store.l('Send', 'Absenden') }}</button>
             </form>
           }
@@ -70,6 +71,7 @@ export class TesterProblem {
   readonly done = signal(false);
   readonly typed = signal<string | null>(null);
   readonly file = signal('');
+  readonly flight = signal(false);
   readonly areaId = computed(() => this.params().get('area') ?? '');
   readonly text = computed(() => this.typed() ?? this.params().get('text') ?? '');
   readonly known = computed(() => this.store.problems().filter(p => p.area === this.areaId()));
@@ -80,13 +82,13 @@ export class TesterProblem {
     if (this.router.lastSuccessfulNavigation()?.previousNavigation) this.location.back();
     else this.router.navigate(['/test']);
   }
-  clear(): void { this.typed.set(null); this.file.set(''); }
+  clear(): void { this.typed.set(null); this.file.set(''); this.flight.set(false); }
   pickFile(event: Event): void { this.file.set((event.target as HTMLInputElement).files?.[0]?.name ?? ''); }
   send(event: Event): void {
     event.preventDefault();
     const text = this.text().trim();
     if (!text && !this.file()) return;
-    this.store.report(AREAS.find(a => a.id === this.areaId())?.id ?? 'ui', text, this.file());
+    this.store.report(AREAS.find(a => a.id === this.areaId())?.id ?? 'ui', text, this.file(), this.flight());
     this.finish();
   }
   private finish(): void { this.done.set(true); window.scrollTo({ top: 0 }); }

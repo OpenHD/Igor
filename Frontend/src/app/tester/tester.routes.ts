@@ -7,6 +7,10 @@ import { TesterHome } from './tester-home';
 import { TesterProblem } from './tester-problem';
 import { TesterThread } from './tester-thread';
 import { TesterMeasure } from './tester-measure';
+import { TeamProblems } from './team/team-problems';
+import { TeamRelease } from './team/team-release';
+import { TeamTasks } from './team/team-tasks';
+import { TeamValues } from './team/team-values';
 import { joinedGuard, namedGuard, newGuestGuard } from './tester-store';
 
 export const testerRoutes: Routes = [{
@@ -19,6 +23,13 @@ export const testerRoutes: Routes = [{
     { path: 'problem', component: TesterProblem, canActivate: [joinedGuard] },
     { path: 'problems/:id', component: TesterThread, canActivate: [joinedGuard] },
     { path: 'measure', component: TesterMeasure, canActivate: [joinedGuard] },
+    // For developers. In the real thing only for people with that role.
+    { path: 'team', pathMatch: 'full', redirectTo: 'team/problems' },
+    { path: 'team/problems', component: TeamProblems },
+    { path: 'team/problems/:id', component: TeamProblems },
+    { path: 'team/tasks', component: TeamTasks },
+    { path: 'team/release', component: TeamRelease },
+    { path: 'team/values', component: TeamValues },
     { path: '**', redirectTo: '' },
   ],
 }];

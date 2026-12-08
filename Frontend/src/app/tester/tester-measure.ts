@@ -15,7 +15,7 @@ import { BENCHMARKS, MCS, Radio, UNKNOWN, VERSIONS, WIDTHS, isWorse, median } fr
         <h1>{{ store.l('What did you measure?', 'Was hast du gemessen?') }}</h1>
         <div class="t-tiles t-tiles3">
           @for (b of benchmarks; track b.id) {
-            <a class="t-tile" [class.on]="bench()?.id === b.id" routerLink="/test/measure" [queryParams]="{ type: b.id }" (click)="raw.set('')"><i class="bi {{ b.icon }}" aria-hidden="true"></i><span>{{ store.t(b.label) }}<small>{{ store.t(b.hint) }}</small></span></a>
+            <a class="t-tile" [class.on]="bench()?.id === b.id" routerLink="/test/measure" [queryParams]="{ type: b.id }" (click)="raw.set('')"><i class="bi {{ b.icon }}" aria-hidden="true"></i><span>{{ store.t(b.label) }}<small>{{ store.t(b.hint) }}</small></span>@if (store.last(b.id) !== undefined) { <b>{{ fmt(store.last(b.id)!) }} {{ b.unit }}</b> }</a>
           }
         </div>
       </div>
@@ -121,7 +121,7 @@ export class TesterMeasure {
   readonly worse = computed(() => {
     const b = this.bench();
     return !!b && this.known() && this.version() !== '2.6.4' &&
-      isWorse(this.store.values(b, this.version()), this.store.values(b, '2.6.4'), b.lowerIsBetter);
+      isWorse(this.store.values(b, this.version()), this.store.values(b, '2.6.4'), b);
   });
   readonly problemText = computed(() => `${this.store.t(this.bench()!.label)}: ${this.fmt(this.value()!)} ${this.bench()!.unit} (${this.setupText()})`);
 

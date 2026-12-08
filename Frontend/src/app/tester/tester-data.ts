@@ -37,17 +37,23 @@ export const STATUSES: Record<Status, { group: Group; team: Text; say: Text }> =
   open: { group: 'open', team: x('Open', 'Offen'), say: x('', '') },
   reproduce: { group: 'need', team: x('Cannot reproduce', 'Nicht nachstellbar'), say: x('We cannot make it happen. What leads to it?', 'Wir können es nicht nachstellen. Wie kommt es dazu?') },
   info: { group: 'need', team: x('Need more info', 'Infos fehlen'), say: x('We need to know more.', 'Wir brauchen mehr Infos.') },
-  attempt: { group: 'test', team: x('Fix attempted', 'Fix versucht'), say: x('Attempted fix in test version 12, a log helps', 'Versuchter Fix in Testversion 12, gern mit Log') },
-  fixed: { group: 'test', team: x('Should be fixed', 'Sollte behoben sein'), say: x('Should be fixed in test version 12', 'Sollte in Testversion 12 behoben sein') },
-  retest: { group: 'test', team: x('Outdated, retest', 'Veraltet, neu testen'), say: x('Does it still happen in test version 12?', 'Gibt es das in Testversion 12 noch?') },
-  failed: { group: 'open', team: x('Fix did not work', 'Fix hat nicht geholfen'), say: x('The fix in test version 12 did not help', 'Der Fix in Testversion 12 hat nicht geholfen') },
+  attempt: { group: 'test', team: x('Fix attempted', 'Fix versucht'), say: x('Attempted fix in {v}, a log helps', 'Versuchter Fix in {v}, gern mit Log') },
+  fixed: { group: 'test', team: x('Should be fixed', 'Sollte behoben sein'), say: x('Should be fixed in {v}', 'Sollte in {v} behoben sein') },
+  retest: { group: 'test', team: x('Outdated, retest', 'Veraltet, neu testen'), say: x('Does it still happen in {v}?', 'Gibt es das in {v} noch?') },
+  failed: { group: 'open', team: x('Fix did not work', 'Fix hat nicht geholfen'), say: x('The fix in {v} did not help', 'Der Fix in {v} hat nicht geholfen') },
   later: { group: 'later', team: x('Comes with 3.1', 'Kommt mit 3.1'), say: x('Comes with 3.1', 'Kommt mit 3.1') },
   confirmed: { group: 'done', team: x('Confirmed fixed', 'Bestätigt behoben'), say: x('Confirmed by testers', 'Von Testern bestätigt') },
 };
 /** This many testers have to confirm a fix. */
 export const CONFIRMATIONS = 3;
 
-export interface Problem { id: string; devices: string[]; area: Area; status: Status; text: Text; ask?: Text; mine?: boolean; }
+export interface Problem { id: string; devices: string[]; area: Area; status: Status; text: Text; ask?: Text; mine?: boolean;
+  /** The version the fix is in. */ fixIn?: string;
+  /** No release for these devices while it is open. */ block?: boolean;
+  /** Happened in flight and was dangerous. */ flight?: boolean;
+  owner?: string; }
+/** What the team changed about a problem. */
+export interface TeamState { status?: Status; ask?: string; asked?: number; fixIn?: string; block?: boolean; owner?: string; }
 const ALL = DEVICES;
 export const PROBLEMS: Problem[] = [
   { id: 'p1', devices: ['X20'], area: 'picture', status: 'reproduce',
@@ -69,13 +75,13 @@ export const PROBLEMS: Problem[] = [
     text: x('Connection drops when changing frequency', 'Verbindung bricht beim Frequenzwechsel ab') },
   { id: 'p9', devices: ['Rock 5'], area: 'telemetry', status: 'later',
     text: x('Telemetry is lost with manual UDP/TCP', 'Telemetrie fällt bei manuellem UDP/TCP aus') },
-  { id: 'p10', devices: ['Rock 5'], area: 'start', status: 'failed',
+  { id: 'p10', devices: ['Rock 5'], area: 'start', status: 'failed', block: true,
     text: x('Restart hangs, needs power off and on', 'Neustart hängt, muss stromlos gemacht werden') },
   { id: 'p11', devices: ['Luckfox'], area: 'picture', status: 'retest',
     text: x('Rotating and flipping the picture does nothing', 'Bild drehen und spiegeln geht nicht') },
   { id: 'p12', devices: ['Luckfox'], area: 'recording', status: 'open',
     text: x('Recording stops after about 20 seconds', 'Aufnahme bricht nach etwa 20 Sekunden ab') },
-  { id: 'p13', devices: ['Luckfox'], area: 'start', status: 'open',
+  { id: 'p13', devices: ['Luckfox'], area: 'start', status: 'open', block: true,
     text: x('Does not start (model without eMMC)', 'Startet nicht (Modell ohne eMMC)') },
   { id: 'p14', devices: ['Raspberry Pi'], area: 'ui', status: 'retest',
     text: x('Screen freezes after tapping “Style”', 'Anzeige hängt nach Tippen auf „Style“') },
@@ -96,6 +102,9 @@ export interface ExamplePost { problem: string; name: string; kind: PostKind; te
 export const POSTS: ExamplePost[] = [
   { problem: 'p4', name: 'Tester A', kind: 'same', text: x('', ''), used: 'X20 · RTL8812AU · RunCam V2 → Raspberry Pi · RTL8812EU · 12' },
   { problem: 'p4', name: 'Tester B', kind: 'but', text: x('But only with MCS 1 or higher. MCS 0 is fine.', 'Aber nur ab MCS 1. Mit MCS 0 ist alles gut.'), used: 'Raspberry Pi · RTL8812BU · IMX708 → Rock 5 · RTL8812EU · 12' },
+  { problem: 'p4', name: 'Tester D', kind: 'same', text: x('', ''), used: 'X21 · RTL8812AU · OHD Jaguar X21 → Rock 5 · RTL8812EU · 12' },
+  { problem: 'p4', name: 'Tester E', kind: 'not', text: x('Fine here with version 11.', 'Mit Version 11 läuft es hier.'), used: 'Radxa Zero 3W · RTL8812EU · IMX415 → Raspberry Pi · RTL8812EU · 11' },
+  { problem: 'p4', name: 'Tester F', kind: 'not', text: x('', ''), used: 'Raspberry Pi · RTL8812EU · IMX219 → Raspberry Pi · RTL8812EU · 11' },
   { problem: 'p4', name: 'OpenHD Team', kind: 'note', team: true, text: x('Thanks, that helps. Does it also happen at 20 MHz?', 'Danke, das hilft. Passiert es auch bei 20 MHz?'), used: '' },
   { problem: 'p1', name: 'Tester C', kind: 'but', text: x('But it gets sharp after a restart.', 'Aber nach einem Neustart ist es scharf.'), used: 'X20 · RTL8812AU · HDZero → Raspberry Pi · RTL8812EU · 12' },
   { problem: 'p2', name: 'Tester A', kind: 'fixed', text: x('', ''), used: 'X20 · RTL8812AU · HDZero → Raspberry Pi · RTL8812EU · 12' },
@@ -103,22 +112,22 @@ export const POSTS: ExamplePost[] = [
 ];
 
 export interface Benchmark {
-  id: string; icon: string; unit: string; lowerIsBetter: boolean; max: number; needsCamera?: boolean;
+  id: string; icon: string; unit: string; lowerIsBetter: boolean; max: number; /** Smaller differences are noise. */ noise: number; needsCamera?: boolean;
   label: Text; hint: Text; how: Text;
   samples: Record<string, number[]>; // invented values, only for EXAMPLE_HARDWARE
 }
 export const BENCHMARKS: Benchmark[] = [
-  { id: 'loss', icon: 'bi-reception-4', unit: '%', lowerIsBetter: true, max: 100,
+  { id: 'loss', icon: 'bi-reception-4', unit: '%', lowerIsBetter: true, max: 100, noise: 3,
     label: x('Packet loss', 'Paketverlust'), hint: x('How much gets lost on the way?', 'Wie viel geht unterwegs verloren?'),
     how: x('Place both units about 10 m apart. Wait one minute, then read “Loss” on the screen.',
            'Beide Geräte etwa 10 m auseinander stellen. Eine Minute warten, dann „Loss“ auf dem Bildschirm ablesen.'),
     samples: { '2.6.4': [2, 3, 3, 4, 5], '11': [3, 4, 6], '12': [38, 41, 44, 47] } },
-  { id: 'latency', icon: 'bi-stopwatch', unit: 'ms', lowerIsBetter: true, max: 5000, needsCamera: true,
+  { id: 'latency', icon: 'bi-stopwatch', unit: 'ms', lowerIsBetter: true, max: 5000, noise: 10, needsCamera: true,
     label: x('Delay', 'Verzögerung'), hint: x('How late does the picture arrive?', 'Wie spät kommt das Bild an?'),
     how: x('Film a running stopwatch. Take a photo of stopwatch and screen together. The difference is your value.',
            'Eine laufende Stoppuhr filmen. Stoppuhr und Bildschirm zusammen fotografieren. Der Unterschied ist dein Wert.'),
     samples: { '2.6.4': [92, 95, 101], '11': [88, 90, 96], '12': [84, 89, 91] } },
-  { id: 'range', icon: 'bi-geo-alt', unit: 'm', lowerIsBetter: false, max: 200000,
+  { id: 'range', icon: 'bi-geo-alt', unit: 'm', lowerIsBetter: false, max: 200000, noise: 100,
     label: x('Range', 'Reichweite'), hint: x('How far does it reach?', 'Wie weit reicht es?'),
     how: x('Enter the greatest distance with a steady picture. Stay within the rules of your area.',
            'Größte Entfernung mit stabilem Bild eintragen. Halte dich an die Regeln vor Ort.'),
@@ -192,9 +201,32 @@ export function median(values: number[]): number {
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
-/** Only judge with three measurements on both sides and a clear (20 %) difference. */
-export function isWorse(current: number[], base: number[], lowerIsBetter: boolean): boolean {
+/** Only judge with three measurements on both sides and a clear (20 %) difference above the noise. */
+export function isWorse(current: number[], base: number[], { lowerIsBetter, noise }: Benchmark): boolean {
   if (current.length < 3 || base.length < 3) return false;
   const c = median(current), b = median(base);
+  if (Math.abs(c - b) < noise) return false;
   return lowerIsBetter ? c > b * 1.2 : c < b * 0.8;
 }
+
+/** Something the team asks testers with matching hardware to do. kind: 'try' or the id of a benchmark. */
+export interface Task { id: string; text: Text; devices: string[]; version: string; kind: string; }
+// Invented, like the numbers below.
+export const TASKS: Task[] = [
+  { id: 'k1', kind: 'try', version: '12', devices: ['X20', 'X21', 'Raspberry Pi'], text: x('Record for five minutes without a break', 'Fünf Minuten am Stück aufnehmen') },
+  { id: 'k2', kind: 'latency', version: '12', devices: ['X20', 'Rock 5'], text: x('Measure the delay', 'Verzögerung messen') },
+];
+export const TASK_ANSWERS: { task: string; value: 'yes' | 'no'; text: Text; used: string }[] = [
+  { task: 'k1', value: 'yes', text: x('', ''), used: 'X20 · RTL8812AU · HDZero → Raspberry Pi · RTL8812EU · 12' },
+  { task: 'k1', value: 'no', text: x('Stops after three minutes.', 'Bricht nach drei Minuten ab.'), used: 'X21 · RTL8812AU · OHD Jaguar X21 → Rock 5 · RTL8812EU · 12' },
+];
+/** This many testers have to say "works" per device before a release. */
+export const WORKS_NEEDED = 3;
+/** Version, device: testers who said "works", and downloads. */
+export const EXAMPLE_USE: Record<string, Record<string, [number, number]>> = {
+  '12': { 'X20': [3, 41], 'X21': [2, 18], 'Raspberry Pi': [4, 63], 'Radxa Zero 3W': [1, 12], 'Rock 5': [3, 15], 'Luckfox': [0, 4], 'PC (x86)': [3, 9], 'QOpenHD App': [5, 58] },
+  '11': { 'X20': [5, 77], 'X21': [3, 30], 'Raspberry Pi': [8, 120], 'Radxa Zero 3W': [3, 25], 'Rock 5': [4, 31], 'Luckfox': [1, 9], 'PC (x86)': [3, 22], 'QOpenHD App': [6, 101] },
+};
+/** 0 is the newest version, -1 is unknown. */
+export const age = (version: string): number => VERSIONS.findIndex(v => v.id === version);
+export const atLeast = (version: string, wanted: string): boolean => age(version) >= 0 && age(version) <= age(wanted);

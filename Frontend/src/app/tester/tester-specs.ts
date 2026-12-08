@@ -1,7 +1,7 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { PARTS, Side, Snapshot, UNKNOWN } from './tester-data';
-import { NEWEST, TesterStore } from './tester-store';
+import { TesterStore } from './tester-store';
 
 /** Air and ground at a glance: device, radio modules, camera, version. */
 @Component({
@@ -11,8 +11,8 @@ import { NEWEST, TesterStore } from './tester-store';
     @if (title()) { <div class="t-spectitle"><h2>{{ title() }}</h2>@if (back()) { <a routerLink="/test/setups" [queryParams]="{ back: back() }">{{ store.l('Switch', 'Wechseln') }}</a> }</div> }
     <div class="t-units">
       @for (x of units(); track x.side) {
-        <div class="t-unit">
-          <img [src]="'tester/' + x.station.picture + '.webp'" alt="" />
+        <div class="t-unit {{ x.side }}">
+          <span class="t-ring" aria-hidden="true"></span><img [src]="'tester/' + x.station.picture + '.webp'" alt="" />
           <div>
             <small>{{ x.side === 'air' ? store.l('In the air', 'In der Luft') : store.l('On the ground', 'Am Boden') }}</small>
             <strong>{{ x.station.device }}</strong>
@@ -24,6 +24,7 @@ import { NEWEST, TesterStore } from './tester-store';
           </div>
         </div>
       }
+      <ng-content />
     </div>
     @if (u().note) { <p class="t-notes"><i class="bi bi-chat-left-text" aria-hidden="true"></i> {{ u().note }}</p> }`,
 })
@@ -40,7 +41,7 @@ export class TesterSpecs {
     return { side, station, rows: [
       row('bi-broadcast', radio, station.modules.includes(UNKNOWN), this.store.modules(station)),
       ...(side === 'air' ? [row('bi-camera', camera, station.camera === UNKNOWN, station.camera)] : []),
-      row('bi-box-seam', version, station.version === UNKNOWN, this.store.versionName(station.version), station.version !== NEWEST && station.version !== UNKNOWN),
+      row('bi-box-seam', version, station.version === UNKNOWN, this.store.versionName(station.version), this.store.isOld(station.version)),
       ...(station.parts ?? []).map(p => row((PARTS[p.kind] ?? PARTS['other']).icon, this.store.partName(p.kind), false, p.text)),
     ] };
   }));

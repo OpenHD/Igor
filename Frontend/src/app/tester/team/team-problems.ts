@@ -1,0 +1,164 @@
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { AREAS, DEVICES, Problem, STATUSES, Status, VERSIONS } from '../tester-data';
+import { Queue, TesterStore } from '../tester-store';
+
+/** All problems of all devices: pick one on the left, decide on the right. */
+@Component({
+  selector: 'app-team-problems',
+  imports: [RouterLink],
+  template: `
+    <main class="t-desk" [class.open]="problem()">
+      <section class="t-inbox">
+        <h1>{{ store.l('Problems', 'Probleme') }}</h1>
+        <div class="t-views" role="group" [attr.aria-label]="store.l('State', 'Stand')">
+          @for (q of queues(); track q.id) { <button type="button" [attr.aria-pressed]="queue() === q.id" (click)="queue.set(q.id)">{{ q.label }} <b class="t-count">{{ q.count }}</b></button> }
+        </div>
+        <div class="t-filter">
+          <input type="search" [attr.aria-label]="store.l('Search', 'Suchen')" [placeholder]="store.l('Search', 'Suchen')" [value]="search()" (input)="search.set($any($event.target).value)" />
+          <select [attr.aria-label]="store.l('Device', 'Gerät')" (change)="device.set($any($event.target).value)"><option value="">{{ store.l('All devices', 'Alle Geräte') }}</option>@for (d of devices; track d) { <option [value]="d">{{ d }}</option> }</select>
+        </div>
+        <ul class="t-rows">
+          @for (p of list(); track p.id) {
+            <li><a [class.on]="p.id === problem()?.id" [routerLink]="['/test/team/problems', p.id]">
+              <span>{{ store.t(p.text) }}<small>{{ deviceText(p) }} · {{ store.t(states[p.status].team) }}@if (p.owner) { · {{ p.owner }} }</small></span>
+              @if (p.block) { <em class="t-flag"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ p.flight ? store.l('Flight', 'Flug') : store.l('Blocks', 'Blockiert') }}</em> }
+              @if (store.affected(p.id); as n) { <b [title]="store.l('affected', 'betroffen')"><i class="bi bi-person" aria-hidden="true"></i>{{ n }}</b> }
+            </a></li>
+          } @empty { <li class="t-quiet">{{ store.l('Nothing here.', 'Hier ist nichts.') }}</li> }
+        </ul>
+      </section>
+
+      @if (problem(); as p) {
+        <article class="t-case">
+          <a class="t-back" routerLink="/test/team/problems"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('All problems', 'Alle Probleme') }}</a>
+          <header class="t-card t-casehead">
+            <div><small class="t-label">{{ deviceText(p) }} · {{ area(p) }}</small><h2>{{ store.t(p.text) }}</h2>
+              <p class="t-quiet">{{ store.l('Testers see:', 'Tester sehen:') }} {{ seen(p) }}</p></div>
+            <div class="t-chips">
+              <button type="button" class="t-pick" [attr.aria-pressed]="!!p.owner" (click)="store.team(p.id, { owner: p.owner ? '' : me() })">{{ p.owner ? store.l('Taken by', 'Übernommen von') + ' ' + p.owner : store.l('I take it', 'Ich übernehme') }}</button>
+              <button type="button" class="t-pick" [attr.aria-pressed]="!!p.block" (click)="store.team(p.id, { block: !p.block })">{{ store.l('Blocks release', 'Blockiert Freigabe') }}</button>
+              <button type="button" class="t-pick" (click)="copy(p)"><i class="bi bi-github" aria-hidden="true"></i> {{ copied() ? store.l('Copied', 'Kopiert') : store.l('Copy as issue', 'Als Issue kopieren') }}</button>
+            </div>
+          </header>
+
+          <section class="t-card t-decide">
+            <h3>{{ store.l('State', 'Stand') }}</h3>
+            <div class="t-chips">@for (s of statusList; track s) { <button type="button" class="t-pick" [attr.aria-pressed]="p.status === s" (click)="store.team(p.id, { status: s, ask: '' })">{{ store.t(states[s].team) }}</button> }</div>
+            @if (states[p.status].group === 'need') {
+              <label>{{ store.l('Question to the testers', 'Frage an die Tester') }}<input maxlength="140" [value]="p.ask ? store.t(p.ask) : ''" [placeholder]="store.say(p)" (change)="store.team(p.id, { ask: $any($event.target).value.trim() })" /></label>
+            }
+            @if (states[p.status].group === 'test') {
+              <label>{{ store.l('Fix is in', 'Fix steckt in') }}<select (change)="store.team(p.id, { fixIn: $any($event.target).value })">@for (v of versions; track v.id) { <option [value]="v.id" [selected]="v.id === store.fixIn(p)">{{ store.t(v.label) }}</option> }</select></label>
+            }
+            <details><summary>{{ store.l('Merge with another problem', 'Mit anderem Problem zusammenlegen') }}</summary>
+              <select [attr.aria-label]="store.l('Merge into', 'Zusammenlegen mit')" #into><option value="">{{ store.l('Choose', 'Wählen') }}</option>@for (o of others(); track o.id) { <option [value]="o.id">{{ store.t(o.text) }}</option> }</select>
+              <a class="t-btn t-second" [routerLink]="['/test/team/problems', into.value || p.id]" (click)="into.value && store.merge(p.id, into.value)">{{ store.l('Merge', 'Zusammenlegen') }}</a>
+            </details>
+            @for (m of store.mergedInto(p.id); track m.id) { <p class="t-quiet">+ {{ m.text }} <button type="button" class="t-link" (click)="store.unmerge(m.id)">{{ store.l('Separate', 'Trennen') }}</button></p> }
+          </section>
+
+          <section class="t-card t-evidence">
+            <h3>{{ store.l('Who is affected?', 'Wen betrifft es?') }} <small>{{ yes() }} {{ store.l('yes', 'ja') }} · {{ evidence().length - yes() }} {{ store.l('no', 'nein') }}</small></h3>
+            @if (suspect()) { <p class="t-suspect"><i class="bi bi-search" aria-hidden="true"></i> {{ store.l('Only affected with:', 'Betroffen nur mit:') }} {{ suspect() }}</p> }
+            @if (!pattern().length) { <p class="t-quiet">{{ store.l('Nobody has answered yet.', 'Noch hat niemand geantwortet.') }}</p> }
+            @else { <details><summary>{{ store.l('By hardware', 'Nach Hardware') }}</summary>
+            @for (f of pattern(); track f.name) {
+              <div class="t-facet"><small>{{ f.name }}</small>
+                @for (v of f.values; track v.value) {
+                  <div [class.hot]="v.hot"><span>{{ v.value }}</span><span class="t-dots" aria-hidden="true">@for (d of v.dots; track $index) { <i [class.yes]="d"></i> }</span><b>{{ v.yes }} {{ store.l('yes', 'ja') }} · {{ v.no }} {{ store.l('no', 'nein') }}</b></div>
+                }</div>
+            }</details> }
+          </section>
+
+          <section class="t-card t-talk">
+            <h3>{{ store.l('Replies', 'Antworten') }}</h3>
+            <ol class="t-posts">
+              @for (x of store.thread(p.id)!.posts; track x.id) {
+                <li [class.team]="x.team"><b>{{ x.name }}</b> @if (!x.team) { <span class="t-kind {{ x.kind }}">{{ kind(x.kind) }}</span> }@if (x.text) { <p>{{ x.text }}</p> }@if (x.file) { <p><i class="bi bi-paperclip" aria-hidden="true"></i> {{ x.file }}</p> }@if (x.used) { <small>{{ x.used }}</small> }</li>
+              } @empty { <li class="t-quiet">{{ store.l('No replies yet.', 'Noch keine Antworten.') }}</li> }
+            </ol>
+            <form class="t-inline" (submit)="send($event, p)"><input [attr.aria-label]="store.l('Reply as the team', 'Als Team antworten')" [placeholder]="store.l('Reply as the team', 'Als Team antworten')" [value]="text()" (input)="text.set($any($event.target).value)" /><button class="t-btn t-primary" type="submit" [disabled]="!text().trim()">{{ store.l('Send', 'Absenden') }}</button></form>
+          </section>
+        </article>
+      } @else {
+        <div class="t-case t-empty t-card"><i class="bi bi-inboxes" aria-hidden="true"></i><p>{{ store.l('Choose a problem', 'Wähle ein Problem') }}</p></div>
+      }
+    </main>`,
+})
+export class TeamProblems {
+  readonly store = inject(TesterStore);
+  private readonly route = inject(ActivatedRoute);
+  private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
+  readonly devices = DEVICES; readonly states = STATUSES; readonly versions = VERSIONS;
+  readonly statusList = Object.keys(STATUSES) as Status[];
+  readonly queue = signal<Queue | 'all'>('todo');
+  readonly search = signal(''); readonly device = signal(''); readonly text = signal(''); readonly copied = signal(false);
+  readonly problem = computed(() => { const id = this.store.resolve(this.params().get('id') ?? ''); return this.store.all().find(p => p.id === id); });
+  readonly me = computed(() => this.store.s().name || 'Team');
+  private readonly found = computed(() => {
+    const q = this.search().trim().toLowerCase();
+    return this.store.all().filter(p => (!this.device() || p.devices.includes(this.device())) && (!q || this.store.t(p.text).toLowerCase().includes(q)));
+  });
+  readonly queues = computed(() => {
+    const l = this.store.l.bind(this.store), all = this.found();
+    const n = (q: Queue) => all.filter(p => this.store.queue(p) === q).length;
+    return [
+      { id: 'todo' as const, label: l('To do', 'Zu tun'), count: n('todo') }, { id: 'waiting' as const, label: l('With testers', 'Bei Testern'), count: n('waiting') },
+      { id: 'later' as const, label: l('Later', 'Später'), count: n('later') }, { id: 'done' as const, label: l('Fixed', 'Behoben'), count: n('done') },
+      { id: 'all' as const, label: l('All', 'Alle'), count: all.length }];
+  });
+  /** Dangerous first, then what blocks a release, then what hits most people. */
+  readonly list = computed(() => {
+    const weight = (p: Problem) => (p.flight ? 2000 : 0) + (p.block ? 1000 : 0) + this.store.affected(p.id);
+    return this.found().filter(p => this.queue() === 'all' || this.store.queue(p) === this.queue()).sort((a, b) => weight(b) - weight(a));
+  });
+  readonly others = computed(() => this.store.all().filter(p => p.id !== this.problem()?.id));
+  readonly evidence = computed(() => { const p = this.problem(); return p ? this.store.evidence(p.id) : []; });
+  readonly yes = computed(() => this.evidence().filter(x => x.yes).length);
+  readonly pattern = computed(() => {
+    const l = this.store.l.bind(this.store), all = this.evidence(), total = this.yes();
+    const names = [l('Air unit', 'Luftgerät'), l('Radio, air', 'Funk, Luft'), l('Camera', 'Kamera'), l('Ground unit', 'Bodengerät'), l('Radio, ground', 'Funk, Boden'), l('Version, air', 'Version, Luft'), l('Version, ground', 'Version, Boden')];
+    return names.map((name, i) => ({ name, values: [...new Set(all.map(x => x.facets[i]))].map(value => {
+      const rows = all.filter(x => x.facets[i] === value), yes = rows.filter(x => x.yes).length, no = rows.length - yes;
+      // Every affected tester has it and nobody else does.
+      return { value, yes, no, hot: total >= 2 && all.length > total && yes === total && !no, dots: [...Array(yes).fill(true), ...Array(no).fill(false)] as boolean[] };
+    }).sort((a, b) => b.yes - a.yes) })).filter(f => f.values.length);
+  });
+  readonly suspect = computed(() => this.pattern().flatMap(f => f.values.filter(v => v.hot).map(v => `${f.name} ${v.value}`)).join(', '));
+
+  constructor() {
+    // Another problem: never carry over a half-written reply. Show the list it is in when opened by a link.
+    effect(() => { this.params().get('id'); untracked(() => {
+      this.text.set(''); this.copied.set(false);
+      const p = this.problem();
+      if (p && !this.list().includes(p)) this.queue.set(this.store.queue(p));
+    }); });
+  }
+  deviceText(p: Problem): string { return p.devices.length > 3 ? `${p.devices.length} ${this.store.l('devices', 'Geräte')}` : [...new Set(p.devices)].join(', '); }
+  area(p: Problem): string { return this.store.t(AREAS.find(a => a.id === p.area)!.label); }
+  seen(p: Problem): string {
+    const l = this.store.l.bind(this.store), g = this.store.isDone(p) ? 'done' : STATUSES[p.status].group;
+    const name = { need: l('We need you', 'Wir brauchen dich'), test: l('Please test', 'Bitte testen'), open: l('Open', 'Offen'), later: l('Later', 'Später'), done: l('Fixed', 'Behoben') }[g];
+    return [name, g === 'done' ? '' : this.store.say(p)].filter(Boolean).join(' · ');
+  }
+  kind(k: string): string {
+    const l = this.store.l.bind(this.store);
+    return ({ same: l('Same here', 'Genau so'), but: l('Yes, but', 'Ja, aber'), not: l('Not for me', 'Bei mir nicht'), fixed: l('Fixed', 'Behoben'), almost: l('Almost, but', 'Fast, aber'), broken: l('Not fixed', 'Nicht behoben') } as Record<string, string>)[k] ?? '';
+  }
+  send(event: Event, p: Problem): void {
+    event.preventDefault();
+    if (!this.text().trim()) return;
+    this.store.teamReply(p.id, this.text().trim());
+    this.text.set('');
+  }
+  /** Ready to paste into GitHub. Without the names of the testers. */
+  copy(p: Problem): void {
+    const posts = this.store.thread(p.id)!.posts.filter(x => !x.team);
+    const body = [`# ${this.store.t(p.text)}`, '', `${p.devices.join(', ')} · ${this.area(p)} · ${this.store.t(STATUSES[p.status].team)}`,
+      this.suspect() ? `${this.store.l('Only affected with:', 'Betroffen nur mit:')} ${this.suspect()}` : '', '',
+      ...posts.map(x => `- ${[this.kind(x.kind), x.text, x.used].filter(Boolean).join(' – ')}`)].join('\n');
+    navigator.clipboard?.writeText(body).then(() => this.copied.set(true), () => undefined);
+  }
+}

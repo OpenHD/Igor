@@ -1,24 +1,31 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
+import { Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
 
-interface Report { id: string; used: Snapshot; area: Area; text: string; file: string; }
-interface Post { id: string; problem: string; kind: PostKind; text: string; file: string; used: Snapshot; }
-interface Measurement { used: Snapshot; radio: Radio; benchmark: string; value: number; }
+interface Report { id: string; used: Snapshot; area: Area; text: string; file: string; flight?: boolean; }
+interface Post { id: string; problem: string; kind: PostKind; text: string; file: string; used?: Snapshot; team?: boolean; }
+interface TaskAnswer { task: string; value: 'yes' | 'no'; text: string; used: Snapshot; key: string; }
+/** One thing a tester can do now. */
+export interface Mission { id: string; kind: 'update' | 'need' | 'check' | 'task'; icon: string; title: string; sub: string; done: boolean; locked: string; problem?: Problem; task?: Task; }
+/** Who is affected and with what. */
+export interface Evidence { yes: boolean; facets: string[]; }
+export type Queue = 'todo' | 'waiting' | 'later' | 'done';
+interface Measurement { used: Snapshot; radio: Radio; benchmark: string; value: number; at?: number; }
 interface State {
   lang: Lang; name: string; stations: Station[]; setups: Setup[]; active: string;
   works: string[]; meToo: string[]; checks: Record<string, 'yes' | 'no'>;
   reports: Report[]; posts: Post[]; measurements: Measurement[]; radio: Radio; hintClosed: boolean;
-  team: boolean; states: Record<string, { status: Status; ask: string }>;
+  states: Record<string, TeamState>; merged: Record<string, string>; warnings: Record<string, string>;
+  tasks: Task[]; closedTasks: string[]; taskAnswers: TaskAnswer[];
 }
 const KEY = 'igor-tester-mockup-3', OLD_KEY = 'igor-tester-mockup-2';
-export const NEWEST = VERSIONS[0].id;
 const copy = (s: Station): Station => ({ ...s, modules: [...s.modules], parts: s.parts?.map(p => ({ ...p })) });
 
 function fresh(): State {
   const de = typeof navigator !== 'undefined' && navigator.language?.startsWith('de');
   return { lang: de ? 'de' : 'en', name: '', stations: [], setups: [], active: '', works: [], meToo: [], checks: {},
-           reports: [], posts: [], measurements: [], radio: { ...EXAMPLE_RADIO }, hintClosed: false, team: false, states: {} };
+           reports: [], posts: [], measurements: [], radio: { ...EXAMPLE_RADIO }, hintClosed: false, states: {},
+           merged: {}, warnings: {}, tasks: [], closedTasks: [], taskAnswers: [] };
 }
 function load(): State {
   try {
@@ -39,20 +46,21 @@ export class TesterStore {
   /** Identifies hardware and versions, so feedback starts over when something is swapped. */
   readonly key = computed(() => {
     const u = this.used();
-    return u ? `${u.air.id}/${u.ground.id}:${hardwareKey(u)}:${u.air.camera}:${u.air.version}/${u.ground.version}` : '';
+    return u ? this.keyOf(u) : '';
   });
+  private keyOf(u: Snapshot): string { return `${u.air.id}/${u.ground.id}:${hardwareKey(u)}:${u.air.camera}:${u.air.version}/${u.ground.version}`; }
   readonly works = computed(() => this.s().works.includes(this.key()));
   /** Example problems and own reports, with what the team last set. */
-  private readonly all = computed<Problem[]>(() => [
-    ...this.s().reports.map(r => ({ id: r.id, devices: [r.used.air.device, r.used.ground.device], area: r.area, status: 'open' as Status, text: { en: r.text || r.file, de: r.text || r.file }, mine: true })),
+  readonly all = computed<Problem[]>(() => [
+    ...this.s().reports.map(r => ({ id: r.id, devices: [r.used.air.device, r.used.ground.device], area: r.area, status: 'open' as Status, text: { en: r.text || r.file, de: r.text || r.file }, mine: true, flight: r.flight, block: r.flight })),
     ...PROBLEMS,
-  ].map(p => {
-    const set = this.s().states[p.id];
-    return set ? { ...p, status: set.status, ask: set.ask ? { en: set.ask, de: set.ask } : undefined } : p;
+  ].filter(p => !this.s().merged[p.id]).map((p: Problem) => {
+    const { ask, asked: _, ...rest } = this.s().states[p.id] ?? {};
+    return { ...p, ...rest, ask: ask === undefined ? p.ask : ask ? { en: ask, de: ask } : undefined };
   }));
   readonly problems = computed(() => {
     const u = this.used();
-    return u ? this.all().filter(p => p.mine ? this.mine(p.id, u) : p.devices.includes(u.air.device) || p.devices.includes(u.ground.device)) : [];
+    return u ? this.all().filter(p => this.s().reports.some(r => this.resolve(r.id) === p.id && this.mine(r.id, u)) || !p.mine && ( p.devices.includes(u.air.device) || p.devices.includes(u.ground.device))) : [];
   });
   private mine(id: string, u: Snapshot): boolean {
     const r = this.s().reports.find(x => x.id === id);
@@ -60,13 +68,119 @@ export class TesterStore {
   }
   inGroup(g: Group): Problem[] { return this.problems().filter(p => STATUSES[p.status].group === g); }
   /** The sentence under a problem: the team's question, else what the state means. */
-  say(p: Problem): string { return p.ask ? this.t(p.ask) : this.t(STATUSES[p.status].say); }
+  say(p: Problem): string { return p.ask ? this.t(p.ask) : this.t(STATUSES[p.status].say).replace('{v}', this.versionName(this.fixIn(p))); }
+  fixIn(p: Problem): string { return p.fixIn ?? VERSIONS[0].id; }
   confirmed(p: Problem): number { return POSTS.filter(x => x.problem === p.id && x.kind === 'fixed').length + (this.check(p) === 'yes' ? 1 : 0); }
   isDone(p: Problem): boolean { return p.status === 'confirmed' || STATUSES[p.status].group === 'test' && this.confirmed(p) >= CONFIRMATIONS; }
-  setState(id: string, status: Status, ask: string): void { this.set({ states: { ...this.s().states, [id]: { status, ask } } }); }
+  team(id: string, patch: TeamState): void {
+    const asked = patch.status || patch.ask ? { asked: Date.now() } : {};
+    this.set({ states: { ...this.s().states, [id]: { ...this.s().states[id], ...patch, ...asked } } });
+  }
+  queue(p: Problem): Queue {
+    const g = STATUSES[p.status].group;
+    return this.isDone(p) ? 'done' : g === 'later' ? 'later' : g === 'need' || g === 'test' ? 'waiting' : 'todo';
+  }
+  /** Two reports of the same thing become one; everything people said moves along. */
+  resolve(id: string): string { return this.s().merged[id] ?? id; }
+  merge(from: string, into: string): void {
+    const merged = { ...this.s().merged, [from]: into };
+    for (const k of Object.keys(merged)) if (merged[k] === from) merged[k] = into;
+    this.set({ merged });
+  }
+  unmerge(id: string): void { const merged = { ...this.s().merged }; delete merged[id]; this.set({ merged }); }
+  mergedInto(id: string): { id: string; text: string }[] {
+    return Object.keys(this.s().merged).filter(k => this.s().merged[k] === id).map(k => {
+      const r = this.s().reports.find(x => x.id === k), p = PROBLEMS.find(x => x.id === k);
+      return { id: k, text: r ? r.text || r.file : p ? this.t(p.text) : k };
+    });
+  }
+
+  /** The newest version nobody warns about. */
+  readonly best = computed(() => VERSIONS.find(v => !this.s().warnings[v.id]) ?? VERSIONS[0]);
+  isOld(version: string): boolean { return age(version) > age(this.best().id); }
+  readonly outdated = computed(() => { const u = this.used(); return !!u && [u.air, u.ground].some(x => x.version === UNKNOWN || this.isOld(x.version)); });
+  /** The team warns about a version this tester has installed. */
+  readonly alarm = computed(() => {
+    const u = this.used(), v = u && [u.air.version, u.ground.version].find(x => this.s().warnings[x]);
+    return v ? { version: v, text: this.s().warnings[v] } : null;
+  });
+  warn(version: string, text: string): void {
+    const warnings = { ...this.s().warnings };
+    if (text) warnings[version] = text; else delete warnings[version];
+    this.set({ warnings });
+  }
+
+  readonly tasks = computed<Task[]>(() => [...this.s().tasks, ...TASKS].filter(x => !this.s().closedTasks.includes(x.id)));
+  taskAnswer(id: string): TaskAnswer | undefined { return this.s().taskAnswers.find(x => x.task === id && x.key === this.key()); }
+  answerTask(task: string, value?: 'yes' | 'no', text = ''): void {
+    const rest = this.s().taskAnswers.filter(x => !(x.task === task && x.key === this.key()));
+    this.set({ taskAnswers: value ? [...rest, { task, value, text, used: this.snapshot(), key: this.key() }] : rest });
+  }
+  taskResults(id: string) {
+    return [...TASK_ANSWERS.filter(x => x.task === id).map(x => ({ value: x.value, text: this.t(x.text), used: x.used })),
+      ...this.s().taskAnswers.filter(x => x.task === id).map(x => ({ value: x.value, text: x.text, used: this.usedText(x.used) }))];
+  }
+  private measuredSince(task: Task): boolean {
+    const made = Number(task.id.slice(1)), u = this.used()!;
+    return this.s().measurements.some(m => m.benchmark === task.kind && this.keyOf(m.used) === this.keyOf(u) && (m.at ?? 0) >= (made > 1000 ? made : 0));
+  }
+  readonly missions = computed<Mission[]>(() => {
+    const u = this.used();
+    if (!u) return [];
+    const install = (v: string) => `${this.l('First install', 'Erst installieren')}: ${this.versionName(v)}`;
+    const list: Mission[] = [];
+    if (this.outdated()) list.push({ id: 'update', kind: 'update', icon: 'bi-box-arrow-in-down', done: false, locked: '',
+      title: `${this.t(this.best().label)} ${this.l('install', 'installieren')}`, sub: this.l('New version', 'Neue Version') });
+    for (const p of this.inGroup('need')) {
+      const since = this.s().states[p.id]?.asked ?? 0;
+      list.push({ id: p.id, kind: 'need', icon: 'bi-chat-dots', title: this.say(p), sub: this.t(p.text), problem: p, locked: '',
+        done: this.s().posts.some(x => !x.team && this.resolve(x.problem) === p.id && Number(x.id.slice(1)) > since) });
+    }
+    for (const p of this.inGroup('test')) list.push({ id: p.id, kind: 'check', icon: 'bi-arrow-repeat', title: this.t(p.text), sub: this.say(p), problem: p,
+      done: !!this.check(p), locked: this.hasFix(p) ? '' : install(this.fixIn(p)) });
+    for (const x of this.tasks()) {
+      const mine = [u.air, u.ground].filter(y => x.devices.includes(y.device));
+      if (!mine.length) continue;
+      list.push({ id: x.id, kind: 'task', icon: BENCHMARKS.find(b => b.id === x.kind)?.icon ?? 'bi-crosshair', title: this.t(x.text), sub: this.l('Request from the team', 'Auftrag vom Team'), task: x,
+        done: x.kind === 'try' ? !!this.taskAnswer(x.id) : this.measuredSince(x), locked: mine.some(y => atLeast(y.version, x.version)) ? '' : install(x.version) });
+    }
+    return list;
+  });
+  readonly openMissions = computed(() => this.missions().filter(m => !m.done && !m.locked).length);
+
+  /** Everyone who said something about a problem, with their hardware. Same order as FACETS. */
+  evidence(id: string): Evidence[] {
+    const yes: PostKind[] = ['same', 'but', 'broken', 'almost'], no: PostKind[] = ['not', 'fixed'];
+    const facets = (u: Snapshot) => [u.air.device, this.modules(u.air), this.word(u.air.camera), u.ground.device, this.modules(u.ground), u.air.version, u.ground.version];
+    const parse = (t: string) => { const [a, g] = t.split(' → ').map(y => y.split(' · ')); return [...a, g[0], g[1], g[2], g[2]]; };
+    const here = (p: string) => this.resolve(p) === id;
+    // One voice per setup; a written reply counts more than a tap.
+    const own = new Map<string, Evidence>();
+    for (const r of this.s().reports.filter(y => here(y.id))) own.set(this.keyOf(r.used), { yes: true, facets: facets(r.used) });
+    for (const x of this.s().setups.map(y => this.parts(y))) {
+      const key = this.keyOf(x), said = (p: string) => p.endsWith('@' + key) && here(p.slice(0, -key.length - 1));
+      if (this.s().meToo.some(said)) own.set(key, { yes: true, facets: facets(x) });
+      for (const c of Object.keys(this.s().checks).filter(said)) own.set(key, { yes: this.s().checks[c] === 'no', facets: facets(x) });
+    }
+    for (const x of this.s().posts) if (here(x.problem) && x.used && !x.team && [...yes, ...no].includes(x.kind)) own.set(this.keyOf(x.used), { yes: yes.includes(x.kind), facets: facets(x.used) });
+    return [...POSTS.filter(x => here(x.problem) && !x.team && x.kind !== 'note').map(x => ({ yes: yes.includes(x.kind), facets: parse(x.used) })), ...own.values()];
+  }
+  affected(id: string): number { return this.evidence(id).filter(x => x.yes).length; }
+
+  /** How far each device is from a release. */
+  readiness(version: string) {
+    return DEVICES.map(device => {
+      const [said, downloads] = EXAMPLE_USE[version]?.[device] ?? [0, 0];
+      const me = this.s().setups.map(x => this.parts(x)).some(u => this.s().works.includes(this.keyOf(u)) && [u.air, u.ground].some(y => y.device === device && y.version === version));
+      const works = said + (me ? 1 : 0);
+      const open = this.all().filter(p => p.devices.includes(device) && this.queue(p) !== 'done');
+      const blockers = open.filter(p => p.block);
+      return { device, works, downloads, open: open.length, blockers, missing: Math.max(0, WORKS_NEEDED - works), ready: !blockers.length && works >= WORKS_NEEDED };
+    });
+  }
   readonly contributed = computed(() => {
     const s = this.s();
-    return s.works.length + s.meToo.length + s.reports.length + s.posts.length + s.measurements.length + Object.keys(s.checks).length > 0;
+    return s.works.length + s.meToo.length + s.reports.length + s.posts.length + s.measurements.length + Object.keys(s.checks).length + s.taskAnswers.length > 0;
   });
 
   constructor() {
@@ -119,12 +233,12 @@ export class TesterStore {
   /** Both units of the current setup now run the newest version. */
   installed(): void {
     const x = this.setup();
-    this.set({ stations: this.s().stations.map(p => p.id === x.air || p.id === x.ground ? { ...p, version: NEWEST } : p) });
+    this.set({ stations: this.s().stations.map(p => p.id === x.air || p.id === x.ground ? { ...p, version: this.best().id } : p) });
   }
   /** A fix can only be judged on a unit that runs the version containing it. */
   hasFix(p: Problem): boolean {
     const u = this.used();
-    return STATUSES[p.status].group === 'test' && !!u && [u.air, u.ground].some(x => p.devices.includes(x.device) && x.version === NEWEST);
+    return STATUSES[p.status].group === 'test' && !!u && [u.air, u.ground].some(x => p.devices.includes(x.device) && atLeast(x.version, this.fixIn(p)));
   }
   private snapshot(): Snapshot { const u = this.used()!; return { air: copy(u.air), ground: copy(u.ground), note: u.note }; }
 
@@ -145,11 +259,11 @@ export class TesterStore {
     if (value) checks[id] = value; else delete checks[id];
     this.set({ checks });
   }
-  report(area: Area, text: string, file: string): void {
-    this.set({ reports: [...this.s().reports, { id: `r${Date.now()}`, used: this.snapshot(), area, text, file }] });
+  report(area: Area, text: string, file: string, flight = false): void {
+    this.set({ reports: [...this.s().reports, { id: `r${Date.now()}`, used: this.snapshot(), area, text, file, flight }] });
   }
   measure(benchmark: string, value: number): void {
-    this.set({ measurements: [...this.s().measurements, { used: this.snapshot(), radio: { ...this.s().radio }, benchmark, value }] });
+    this.set({ measurements: [...this.s().measurements, { used: this.snapshot(), radio: { ...this.s().radio }, benchmark, value, at: Date.now() }] });
   }
   /** Optional parts and notes, one line each. */
   extras(u: Snapshot): string[] {
@@ -158,12 +272,13 @@ export class TesterStore {
   partName(kind: string): string { return this.t((PARTS[kind] ?? PARTS['other']).label); }
   usedText(u: Snapshot): string { return `${this.station(u.air)} · ${this.word(u.air.camera)} → ${this.station(u.ground)} · ${this.versionsText(u)}`; }
 
-  thread(id: string) {
+  thread(address: string) {
+    const id = this.resolve(address);
     const problem = this.all().find(x => x.id === id);
     if (!problem) return null;
     const posts = [
-      ...POSTS.filter(x => x.problem === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), file: '', used: x.used, extras: [] as string[], team: !!x.team, own: false })),
-      ...this.s().posts.filter(x => x.problem === id).map(x => ({ ...x, name: this.s().name, used: this.usedText(x.used), extras: this.extras(x.used), team: false, own: true })),
+      ...POSTS.filter(x => this.resolve(x.problem) === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), file: '', used: x.used, extras: [] as string[], team: !!x.team, own: false })),
+      ...this.s().posts.filter(x => this.resolve(x.problem) === id).map(x => ({ ...x, name: x.team ? 'OpenHD Team' : this.s().name, used: x.used ? this.usedText(x.used) : '', extras: x.used ? this.extras(x.used) : [], team: !!x.team, own: !x.team })),
     ];
     return { problem, title: this.t(problem.text), test: this.hasFix(problem), mine: this.s().reports.find(x => x.id === id), posts };
   }
@@ -171,7 +286,11 @@ export class TesterStore {
     const n = this.thread(id)?.posts.length ?? 0;
     return n ? `${n} ${n === 1 ? this.l('reply', 'Antwort') : this.l('replies', 'Antworten')}` : this.l('Reply', 'Antworten');
   }
-  reply(id: string, kind: PostKind, text: string, file: string): void {
+  teamReply(problem: string, text: string): void {
+    this.set({ posts: [...this.s().posts, { id: `t${Date.now()}`, problem, kind: 'note', text, file: '', team: true }] });
+  }
+  reply(address: string, kind: PostKind, text: string, file: string): void {
+    const id = this.resolve(address);
     this.set({ posts: [...this.s().posts, { id: `t${Date.now()}`, problem: id, kind, text, file, used: this.snapshot() }] });
     const p = this.all().find(x => x.id === id)!;
     if (kind === 'same' || kind === 'but') this.addMeToo(p);

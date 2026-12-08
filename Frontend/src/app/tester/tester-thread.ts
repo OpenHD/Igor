@@ -1,7 +1,7 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { PostKind, STATUSES, Snapshot, Status } from './tester-data';
+import { PostKind, STATUSES, Snapshot } from './tester-data';
 import { TesterSpecs } from './tester-specs';
 import { TesterStore } from './tester-store';
 
@@ -23,19 +23,7 @@ import { TesterStore } from './tester-store';
         @if (thread(); as t) {
           <h1>{{ t.title }}</h1>
           <p class="t-state {{ group() }}"><b>{{ groupName() }}</b> {{ store.isDone(t.problem) ? store.t(states.confirmed.say) : store.say(t.problem) }}</p>
-          @if (needsUpdate()) { <p class="t-quiet">{{ store.l('Install test version 12 to check it.', 'Zum Testen erst Testversion 12 installieren.') }}</p> }
-          @if (store.s().team) {
-            <div class="t-team"><h2>{{ store.l('Team: what is the state?', 'Team: Wie ist der Stand?') }}</h2>
-              <div class="t-chips">
-                @for (s of statusList; track s) {
-                  <button type="button" class="t-pick" [attr.aria-pressed]="t.problem.status === s" (click)="store.setState(id(), s, '')">{{ store.t(states[s].team) }}</button>
-                }
-              </div>
-              @if (states[t.problem.status].group === 'need') {
-                <input maxlength="140" [attr.aria-label]="store.l('Question to the testers', 'Frage an die Tester')" [placeholder]="store.l('Your question to the testers', 'Deine Frage an die Tester')" [value]="t.problem.ask ? store.t(t.problem.ask) : ''" (change)="store.setState(id(), t.problem.status, $any($event.target).value.trim())" />
-              }
-            </div>
-          }
+          @if (needsUpdate()) { <p class="t-quiet">{{ store.l('To check it, first install:', 'Zum Testen erst installieren:') }} {{ store.versionName(store.fixIn(t.problem)) }}</p> }
           @if (t.mine) { <p class="t-quiet">{{ used(t.mine.used) }}@if (store.extras(t.mine.used).length) { · {{ store.extras(t.mine.used).join(' · ') }} }@if (t.mine.file) { · {{ t.mine.file }} }</p> }
           <ol class="t-posts" aria-live="polite">
             @for (p of t.posts; track p.id) {
@@ -76,10 +64,9 @@ export class TesterThread {
   private readonly route = inject(ActivatedRoute);
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly kinds: PostKind[] = ['same', 'but', 'not'];
-  readonly id = computed(() => this.params().get('id') ?? '');
+  readonly id = computed(() => this.store.resolve(this.params().get('id') ?? ''));
   readonly thread = computed(() => this.store.thread(this.id()));
   readonly states = STATUSES;
-  readonly statusList = Object.keys(STATUSES) as Status[];
   readonly group = computed(() => { const p = this.thread()!.problem; return this.store.isDone(p) ? 'done' : STATUSES[p.status].group; });
   readonly groupName = computed(() => {
     const l = this.store.l.bind(this.store);
