@@ -10,6 +10,7 @@ import org.openhdfpv.angularbackend.release.ImageStore
 import org.springframework.stereotype.Service
 import org.springframework.web.context.request.RequestAttributes
 import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.ServletRequestAttributes
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.*
@@ -40,10 +41,12 @@ class ImageService(
     }
 
     private fun countDownload(image: ImageEntity) {
+        val request = RequestContextHolder.getRequestAttributes()
+        // HEAD only asks whether the file is there
+        if ((request as? ServletRequestAttributes)?.request?.method == "HEAD") return
         buildImagesRepository.countDownload(image.id!!)
         // For the request log, see RequestLoggingAspect
-        RequestContextHolder.getRequestAttributes()
-            ?.setAttribute(LogRequest.IMAGE_ID, image.id!!, RequestAttributes.SCOPE_REQUEST)
+        request?.setAttribute(LogRequest.IMAGE_ID, image.id!!, RequestAttributes.SCOPE_REQUEST)
     }
 
     fun findBySha256(sha256: String): ImageEntity? =

@@ -21,6 +21,7 @@ export const routes: Routes = [
       { path: 'categories', component: OsCategoryManagementComponent },
       { path: 'lists', component: ListManagementComponent },
       { path: 'users', component: UserManagementComponent },
+      { path: 'stats', loadComponent: () => import('./stats/stats.component').then(m => m.StatsComponent) },
       { path: 'releases', loadComponent: () => import('./release-management/release-management.component').then(m => m.ReleaseManagementComponent) },
       // Weitere geschützte Routen hier …
     ]

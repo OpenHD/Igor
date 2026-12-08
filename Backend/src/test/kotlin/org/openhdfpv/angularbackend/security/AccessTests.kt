@@ -114,7 +114,7 @@ class AccessTests {
 
     @Test
     fun `request log only for admins`() {
-        for (path in listOf("/requests", "/requests/tor", "/download/image/summary")) {
+        for (path in listOf("/requests", "/requests/tor", "/api/stats", "/download/image/summary")) {
             assertEquals(401, send(path).statusCode(), path)
             assertEquals(403, send(path, token(user)).statusCode(), path)
             assertEquals(200, send(path, token(admin)).statusCode(), path)
@@ -153,11 +153,15 @@ class AccessTests {
         val image = images.save(ImageEntity(name = "n", description = "d", icon = "i", extractSize = 1, imageDownloadSize = 1,
             releaseDate = "", initFormat = "", urls = mutableListOf(ImageUrl("https://example.invalid/a.img", isAvailable = true, isDefault = true))))
         val before = requests.findAll().mapNotNull { it.id }.toSet()
+        assertEquals(404, send("/image_lists/nothing").statusCode())
+        http.send(HttpRequest.newBuilder(URI("http://localhost:$port/download/image/id/${image.id}")).HEAD().build(), HttpResponse.BodyHandlers.discarding())
         assertEquals(302, send("/download/image/id/${image.id}", header = "Cookie" to "secret").statusCode())
         assertEquals(1, images.findById(image.id!!).get().redirectsCount)
         val logged = requests.findAll().single { it.id !in before }
         assertEquals(image.id, logged.imageId)
         assertNull(logged.headers)
+        assertNotNull(logged.visitor)
+        send("/api/stats?days=7", token(admin)).body().let { assertTrue(""""downloads":1,""" in it, it) }
         assertNotNull(logged.isTorExitNode)
         assertEquals("127.0.0.0", logged.clientIp.replace("0:0:0:0:0:0:0:0", "127.0.0.0"))
     }

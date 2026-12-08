@@ -18,6 +18,7 @@ export class NavbarComponent {
     { path: '/categories', label: 'Categories', icon: 'bi bi-tags' },
     { path: '/lists', label: 'Lists', icon: 'bi bi-list-ul' },
     { path: '/releases', label: 'Releases', icon: 'bi bi-rocket-takeoff' },
+    { path: '/stats', label: 'Statistics', icon: 'bi bi-bar-chart' },
     { path: '/users', label: 'Users', icon: 'bi bi-people' }
   ];
 

@@ -86,7 +86,7 @@ class SecurityConfig(
                     .requestMatchers("/requests", "/requests/**", "/download/image/summary")
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers("/api/ci/**").hasAuthority(CiTokenFilter.AUTHORITY)
-                    .requestMatchers("/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**")
+                    .requestMatchers("/api/stats", "/api/stats/**", "/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**")
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers(
                         "/api/auth/**",

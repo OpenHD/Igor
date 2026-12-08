@@ -53,6 +53,9 @@ dependencies {
     }
     implementation("software.amazon.awssdk:url-connection-client")
 
+    // Country of downloads, looked up locally
+    implementation("com.maxmind.db:maxmind-db:4.2.0")
+
     // GraphQL
     implementation("com.graphql-java:graphql-java-extended-scalars")
 
@@ -125,6 +128,7 @@ tasks.withType<org.springframework.boot.gradle.tasks.aot.ProcessAot> {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    maxHeapSize = "2g" // several application contexts at once
 }
 
 graalvmNative {
