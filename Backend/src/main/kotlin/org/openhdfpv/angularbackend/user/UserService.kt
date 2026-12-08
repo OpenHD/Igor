@@ -6,6 +6,7 @@ import org.springframework.security.core.userdetails.UserDetails
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.core.userdetails.UsernameNotFoundException
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.security.access.AccessDeniedException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.*
@@ -27,7 +28,8 @@ class UserService(
     fun getUserById(id: UUID): @Nullable User = userRepository.findById(id).orElse(null)
 
     @Transactional
-    fun createUser(username: String, password: String, roles: Set<Role>): User {
+    fun createUser(currentUser: User, username: String, password: String, roles: Set<Role>): User {
+        requireOwnerFor(Role.OWNER in roles, currentUser)
         if (userRepository.findByUsername(username) != null) {
             throw IllegalArgumentException("User with username '$username' already exists")
         }
@@ -41,11 +43,17 @@ class UserService(
     }
 
     @Transactional
-    fun updateUser(id: UUID, username: @Nullable String?, roles: @Nullable Set<Role>?): User {
+    fun updateUser(currentUser: User, id: UUID, username: @Nullable String?, roles: @Nullable Set<Role>?): User {
         val user = userRepository.findById(id).orElseThrow { 
             IllegalArgumentException("User not found") 
         }
         
+        // Otherwise an admin could become owner or lock the owners out
+        requireOwnerFor(user.roles.any { it.isOwner() } || roles?.contains(Role.OWNER) == true, currentUser)
+        if (roles != null && Role.OWNER !in roles && isOwner(user) && getAllUsers().count { isOwner(it) } == 1) {
+            throw AccessDeniedException("The last owner must stay owner")
+        }
+
         // Prevent changing username to existing one
         if (username != null && username != user.getUsername()) {
             if (userRepository.findByUsername(username) != null) {
@@ -96,6 +104,12 @@ class UserService(
         userRepository.delete(userToDelete)
     }
     
+    private fun requireOwnerFor(ownerAffected: Boolean, currentUser: User) {
+        if (ownerAffected && !isOwner(currentUser)) {
+            throw AccessDeniedException("Only owners can create or change owners")
+        }
+    }
+
     fun canManageUsers(user: User): Boolean = 
         user.roles.any { it.canManageUsers() }
         

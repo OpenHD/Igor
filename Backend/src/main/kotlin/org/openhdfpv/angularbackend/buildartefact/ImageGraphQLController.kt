@@ -57,20 +57,20 @@ class ImageGraphQLController(
         return osCategoryService.findAllCategories()
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun createImage(@Argument input: ImageInput): ImageEntity {
         return imageService.saveFromDto(input.toDTO())
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun deleteImage(@Argument id: String): Boolean {
         imageService.delete(UUID.fromString(id))
         return true
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun createImagesList(@Argument input: ImagesListInput): ImagesList {
         val imageEntities = input.imageIds?.map { imageId ->
@@ -89,7 +89,7 @@ class ImageGraphQLController(
         )
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun updateImagesList(@Argument id: Long, @Argument input: ImagesListInput): ImagesList {
         val existingList = imageListService.getImagesListById(id)
@@ -111,14 +111,14 @@ class ImageGraphQLController(
         return imageListService.updateImagesList(id, updatedList)
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun deleteImagesList(@Argument id: Long): Boolean {
         imageListService.deleteImagesList(id)
         return true
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun addImageToImagesList(
         @Argument imagesListId: Long,
@@ -128,7 +128,7 @@ class ImageGraphQLController(
         return imageListService.addImageToImagesList(imagesListId, image)
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun removeImageFromImagesList(
         @Argument imagesListId: Long,
@@ -140,7 +140,7 @@ class ImageGraphQLController(
 
 
     // Mutationen für OsCategory
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun createOsCategory(@Argument input: OsCategoryInput): OsCategory {
         return osCategoryService.createOsCategory(
@@ -152,7 +152,7 @@ class ImageGraphQLController(
         )
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun updateOsCategory(
         @Argument id: Long,
@@ -167,7 +167,7 @@ class ImageGraphQLController(
         return osCategoryService.updateOsCategory(id, updatedCategory)
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun deleteOsCategory(@Argument id: Long): Boolean {
         osCategoryService.deleteOsCategory(id)
@@ -175,7 +175,7 @@ class ImageGraphQLController(
     }
 
     // Fehlende Update-Mutation für Image
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun updateImage(@Argument id: String, @Argument input: ImageInput): ImageEntity {
         val imageId = UUID.fromString(id)
@@ -216,20 +216,20 @@ class ImageGraphQLController(
         imageListService.getImagesListByEndpoint(endpoint) ?: throw EntityNotFoundException("ImagesList mit Endpunkt $endpoint nicht gefunden.")
 
     // Mutation-Methoden für partielle Updates hinzufügen
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun updateImagePartial(@Argument id: String, @Argument input: ImagePartialInput): ImageEntity {
         val imageId = UUID.fromString(id)
         return imageService.updateImagePartial(imageId, input)
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun updateImagesListPartial(@Argument id: Long, @Argument input: ImagesListPartialInput): ImagesList {
         return imageListService.updateImagesListPartial(id, input)
     }
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyAuthority('ADMIN', 'OWNER')")
     @MutationMapping
     fun updateOsCategoryPartial(@Argument input: OsCategoryInputUpdate): OsCategory {
         return osCategoryService.updateOsCategoryPartial(input)

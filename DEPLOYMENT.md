@@ -22,8 +22,12 @@ The backend started in about 20 s and used about 470 MiB in a 1 GiB container.
 | `JWT_SECRET` | required, at least 32 bytes (secret); changing it logs everyone out |
 | `CORS_ALLOWED_ORIGINS` | required, address of the frontend |
 | `IGOR_ADMIN_USERNAME`, `IGOR_ADMIN_PASSWORD` | first account, created only if it does not exist |
+| `APP_GEOIP_ENABLED` | `true` looks up the country of downloads at ip-api.com (default `false`; sends shortened IP addresses there, unencrypted) |
 
 Never run the `dev` profile on real data: it recreates the database at every start.
+
+The rate limits (10 logins per minute and address) rely on `X-Forwarded-For`: the ingress must overwrite
+that header, not pass on what the client sent. If the ingress hides the real address, all users share one limit.
 
 ## Frontend settings
 

@@ -5,7 +5,10 @@ import org.openhdfpv.angularbackend.oscategory.OsCategoryService
 import org.openhdfpv.angularbackend.special.EntityNotFoundException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.springframework.stereotype.Service
+import org.springframework.web.context.request.RequestAttributes
+import org.springframework.web.context.request.RequestContextHolder
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.*
@@ -23,18 +26,22 @@ class ImageService(
     fun handleRedirect(imageEntity: ImageEntity?): ResponseEntity<Any> {
         if (imageEntity == null) return ResponseEntity.status(HttpStatus.NOT_FOUND).body("ImageEntity not found.")
         
-        // Increment the redirect count directly (instead of using copy())
-        imageEntity.redirectsCount = imageEntity.redirectsCount + 1
-        buildImagesRepository.save(imageEntity)
-        
         val url: String? = imageEntity.getCurrentAvailableUrl()
         if (url.isNullOrBlank()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body("No available URL found for this image.")
         }
 
+        countDownload(imageEntity)
         return ResponseEntity.status(HttpStatus.FOUND)
             .header("Location", url)
             .build()
+    }
+
+    private fun countDownload(image: ImageEntity) {
+        buildImagesRepository.countDownload(image.id!!)
+        // For the request log, see RequestLoggingAspect
+        RequestContextHolder.getRequestAttributes()
+            ?.setAttribute(LogRequest.IMAGE_ID, image.id!!, RequestAttributes.SCOPE_REQUEST)
     }
 
     fun findBySha256(sha256: String): ImageEntity? =
@@ -88,9 +95,7 @@ class ImageService(
             val imageEntity = findByFilename(filename)
             val redirectUrl = imageEntity.getUrlByFilename(filename)
                 ?: throw NoUrlAvailableException("No available URL for filename '$filename'")
-            // Increment the redirect count directly
-            imageEntity.redirectsCount = imageEntity.redirectsCount + 1
-            buildImagesRepository.save(imageEntity)
+            countDownload(imageEntity)
             ResponseEntity.status(HttpStatus.FOUND)
                 .header("Location", redirectUrl)
                 .build()

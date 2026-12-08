@@ -1,23 +1,27 @@
 package org.openhdfpv.angularbackend.security
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import io.github.bucket4j.Bandwidth
 import io.github.bucket4j.Bucket
-import io.github.bucket4j.Refill
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import org.openhdfpv.angularbackend.requeststats.IpUtils
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 
 @Component
 class RateLimitFilter : OncePerRequestFilter() {
 
     // Umbenennen, um Namenskonflikte mit der Basisklasse zu vermeiden
     private val rateLimitLogger = LoggerFactory.getLogger(RateLimitFilter::class.java)
-    private val buckets = ConcurrentHashMap<String, Bucket>()
+    // Bounded, so that requests from many addresses cannot fill the memory
+    private val buckets = Caffeine.newBuilder()
+        .maximumSize(100_000)
+        .expireAfterAccess(Duration.ofHours(24))
+        .build<String, Bucket>()
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -25,12 +29,12 @@ class RateLimitFilter : OncePerRequestFilter() {
         filterChain: FilterChain
     ) {
         val uri = request.requestURI
-        val protected = uri.startsWith("/download/") || uri == "/graphql"
+        val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN
         if (protected) {
             val key = buildKey(request)
             val userAgent = request.getHeader("User-Agent") ?: "Unknown User-Agent"
             val method = request.method
-            val bucket = buckets.computeIfAbsent(key) { createNewBucket(uri) }
+            val bucket = buckets.get(key) { createNewBucket(uri) }
             if (!bucket.tryConsume(1)) {
                 rateLimitLogger.info("Rate limit exceeded key=$key ua='$userAgent' method=$method uri=$uri")
                 response.status = 429
@@ -42,16 +46,17 @@ class RateLimitFilter : OncePerRequestFilter() {
     }
 
     private fun buildKey(request: HttpServletRequest): String =
-        "${getClientIP(request)}:${request.requestURI}"
-
-    private fun getClientIP(request: HttpServletRequest): String {
-        val header = request.getHeader("CF-Connecting-IP") ?: request.getHeader("X-Forwarded-For")
-        return header?.split(",")?.first()?.trim() ?: request.remoteAddr
-    }
+        "${IpUtils.resolveClientIp(request)}:${request.requestURI}"
 
     private fun createNewBucket(uri: String): Bucket {
         // Tighter default for GraphQL to mitigate introspection / brute force
-        val limit = if (uri == "/graphql") {
+        val limit = if (uri == LOGIN) {
+            // Against password guessing
+            Bandwidth.builder()
+                .capacity(10)
+                .refillGreedy(10, Duration.ofMinutes(1))
+                .build()
+        } else if (uri == "/graphql") {
             Bandwidth.builder()
                 .capacity(100)
                 .refillIntervally(100, Duration.ofMinutes(1))
@@ -63,5 +68,9 @@ class RateLimitFilter : OncePerRequestFilter() {
                 .build()
         }
         return Bucket.builder().addLimit(limit).build()
+    }
+
+    private companion object {
+        const val LOGIN = "/api/auth/login"
     }
 }

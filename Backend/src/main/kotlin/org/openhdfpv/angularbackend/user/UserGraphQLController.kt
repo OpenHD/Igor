@@ -22,8 +22,12 @@ class UserGraphQLController(private val userService: UserService) {
 
     @MutationMapping
     @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('OWNER')")
-    fun createUser(@Argument input: UserInput): User {
+    fun createUser(
+        @Argument input: UserInput,
+        @AuthenticationPrincipal currentUser: UserPrincipal
+    ): User {
         return userService.createUser(
+            currentUser = currentUser.getUser(),
             username = input.username,
             password = input.password,
             roles = input.roles.toSet()
@@ -34,9 +38,11 @@ class UserGraphQLController(private val userService: UserService) {
     @PreAuthorize("hasAuthority('ADMIN') or hasAuthority('OWNER')")
     fun updateUser(
         @Argument id: String,
-        @Argument input: UserUpdateInput
+        @Argument input: UserUpdateInput,
+        @AuthenticationPrincipal currentUser: UserPrincipal
     ): User {
         return userService.updateUser(
+            currentUser = currentUser.getUser(),
             id = UUID.fromString(id),
             username = input.username,
             roles = input.roles?.toSet()
@@ -56,12 +62,12 @@ class UserGraphQLController(private val userService: UserService) {
     @PreAuthorize("hasAuthority('OWNER')")
     fun deleteUser(
         @Argument id: String,
-        @AuthenticationPrincipal currentUser: User
+        @AuthenticationPrincipal currentUser: UserPrincipal
     ): Boolean {
         return try {
-            userService.deleteUser(UUID.fromString(id), currentUser)
+            userService.deleteUser(UUID.fromString(id), currentUser.getUser())
             true
-        } catch (e: Exception) {
+        } catch (e: IllegalArgumentException) {
             false
         }
     }

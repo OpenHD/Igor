@@ -13,7 +13,9 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.http.HttpStatus
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.authentication.HttpStatusEntryPoint
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
 import org.springframework.web.cors.CorsConfiguration
 import org.springframework.web.cors.CorsConfigurationSource
@@ -73,8 +75,13 @@ class SecurityConfig(
                 // Verhindert 403-Fehler bei asynchronen Dispatches (wie GraphQL-Queries & /error Weiterleitungen) unter Spring Security 6/7
                 context.requireExplicitSave(false)
             }
+            // "Not logged in" is 401; the default 403 looks like missing rights
+            .exceptionHandling { it.authenticationEntryPoint(HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)) }
             .authorizeHttpRequests { auth ->
                 auth
+                    // IP addresses and statistics: not for every account
+                    .requestMatchers("/requests", "/requests/**", "/download/image/summary")
+                    .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers(
                         "/api/auth/**",
                         "/image_list/**",
@@ -92,7 +99,7 @@ class SecurityConfig(
                     ).permitAll()
                     .requestMatchers("/actuator/prometheus").permitAll()
                     .requestMatchers("/actuator/health/**").permitAll()
-                    .requestMatchers("/actuator/**").hasAuthority("ADMIN")
+                    .requestMatchers("/actuator/**").hasAnyAuthority("ADMIN", "OWNER")
                     .anyRequest().authenticated()
             }
             .authenticationProvider(authenticationProvider())
