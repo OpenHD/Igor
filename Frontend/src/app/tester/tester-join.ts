@@ -5,7 +5,8 @@ import { TesterStore } from './tester-store';
 @Component({
   selector: 'app-tester-join',
   template: `
-    <main class="t-join">
+    <main class="t-join"><div class="t-card">
+      <img class="t-joinpic" src="tester/craft-racer.webp" alt="" />
       <h1>{{ store.l('Help test OpenHD', 'Hilf mit, OpenHD zu testen') }}</h1>
       <p>{{ store.l('Try new versions and tell us what works.', 'Probiere neue Versionen aus und sag uns, was läuft.') }}</p>
       <form (submit)="go($event)">
@@ -14,7 +15,7 @@ import { TesterStore } from './tester-store';
         <button class="t-btn t-primary" type="submit" [disabled]="!name().trim()">{{ store.l('Continue', 'Weiter') }}</button>
       </form>
       <p class="t-quiet">{{ store.l('No password, no email.', 'Kein Passwort, keine E-Mail.') }}</p>
-    </main>`,
+    </div></main>`,
 })
 export class TesterJoin {
   readonly store = inject(TesterStore);
@@ -24,6 +25,6 @@ export class TesterJoin {
     event.preventDefault();
     if (!this.name().trim()) return;
     this.store.set({ name: this.name().trim() });
-    this.router.navigate(['/test/setup/new']);
+    this.router.navigate(['/test/setups/new']);
   }
 }

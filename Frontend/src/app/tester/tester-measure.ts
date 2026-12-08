@@ -1,21 +1,29 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { TesterSpecs } from './tester-specs';
 import { TesterStore } from './tester-store';
-import { BENCHMARKS, MCS, Radio, VERSIONS, WIDTHS, isWorse, median, modulesText } from './tester-data';
+import { BENCHMARKS, MCS, Radio, UNKNOWN, VERSIONS, WIDTHS, isWorse, median } from './tester-data';
 
 @Component({
   selector: 'app-tester-measure',
-  imports: [RouterLink],
+  imports: [RouterLink, TesterSpecs],
   template: `
-    <a class="t-back" [routerLink]="bench() && !done() ? '/test/measure' : '/test'"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Back', 'Zurück') }}</a>
-    <main>
-      @if (!bench()) {
+    <main class="t-flow" [class.start]="!bench()">
+      <div class="t-pickcol" [class.t-wide-only]="!!bench()">
         <a class="t-ctx" routerLink="/test/setups" [queryParams]="{ back: '/test/measure' }">{{ store.setupName(store.setup()) }} <b>{{ store.l('Switch', 'Wechseln') }}</b></a>
-      } @else { <p class="t-quiet">{{ store.setupName(store.setup()) }} · {{ store.versionsText(store.used()!) }}</p> }
+        <h1>{{ store.l('What did you measure?', 'Was hast du gemessen?') }}</h1>
+        <div class="t-tiles t-tiles3">
+          @for (b of benchmarks; track b.id) {
+            <a class="t-tile" [class.on]="bench()?.id === b.id" routerLink="/test/measure" [queryParams]="{ type: b.id }" (click)="raw.set('')"><i class="bi {{ b.icon }}" aria-hidden="true"></i><span>{{ store.t(b.label) }}<small>{{ store.t(b.hint) }}</small></span></a>
+          }
+        </div>
+      </div>
       @if (bench(); as b) {
+        <div class="t-detail t-card">
+        <a class="t-back" routerLink="/test/measure"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Back', 'Zurück') }}</a>
         @if (done()) {
-          <h1>{{ store.l('Thanks!', 'Danke!') }} {{ store.t(b.label) }}: {{ fmt(value()!) }} {{ b.unit }}</h1>
+          <h2>{{ store.l('Thanks!', 'Danke!') }} {{ store.t(b.label) }}: {{ fmt(value()!) }} {{ b.unit }}</h2>
           <p class="t-quiet">{{ setupText() }}</p>
           @if (rows().length > 1) {
             <table class="t-result">
@@ -37,7 +45,7 @@ import { BENCHMARKS, MCS, Radio, VERSIONS, WIDTHS, isWorse, median, modulesText 
           }
           <a class="t-btn t-primary" routerLink="/test">{{ store.l('Done', 'Fertig') }}</a>
         } @else {
-          <h1>{{ store.t(b.label) }}</h1>
+          <h2>{{ store.t(b.label) }}</h2>
           <p class="t-how">{{ store.t(b.how) }}</p>
           <form (submit)="save($event)">
             <label for="t-value">{{ store.l('Your value', 'Dein Wert') }}</label>
@@ -53,19 +61,14 @@ import { BENCHMARKS, MCS, Radio, VERSIONS, WIDTHS, isWorse, median, modulesText 
               }
             </details>
             @if (missing()) {
-              <a class="t-textlink" [routerLink]="['/test/setup', store.setup().id]">{{ store.l('Add radio modules to compare results', 'Funkmodule ergänzen, um Werte zu vergleichen') }}</a>
+              <a class="t-textlink" [routerLink]="['/test/setups', store.setup().id]">{{ store.l('Complete your setup to compare results', 'Aufbau ergänzen, um Werte zu vergleichen') }}</a>
             }
             <button class="t-btn t-primary" type="submit" [disabled]="value() === null">{{ store.l('Save', 'Speichern') }}</button>
           </form>
         }
-      } @else {
-        <h1>{{ store.l('What did you measure?', 'Was hast du gemessen?') }}</h1>
-        <div class="t-list">
-          @for (b of benchmarks; track b.id) {
-            <a class="t-row" routerLink="/test/measure" [queryParams]="{ type: b.id }"><span><i class="bi {{ b.icon }}" aria-hidden="true"></i> {{ store.t(b.label) }}<small>{{ store.t(b.hint) }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
-          }
         </div>
       }
+      <aside class="t-aside t-card"><app-tester-specs [u]="store.used()!" [title]="store.setupName(store.setup())" back="/test/measure" /></aside>
     </main>`,
 })
 export class TesterMeasure {
@@ -93,21 +96,24 @@ export class TesterMeasure {
   });
   readonly setupText = computed(() => {
     const u = this.store.used()!;
-    return `${u.air.device} ${modulesText(u.air.modules)} → ${u.ground.device} ${modulesText(u.ground.modules)} · ${this.radioText()}`;
+    return `${this.store.station(u.air)} · ${this.store.word(u.air.camera)} → ${this.store.station(u.ground)} · ${this.radioText()}`;
   });
-  readonly missing = computed(() => !this.store.used()!.air.modules.length || !this.store.used()!.ground.modules.length);
+  readonly missing = computed(() => {
+    const u = this.store.used()!;
+    return [...u.air.modules, ...u.ground.modules, u.air.version, u.ground.version, ...(this.bench()?.needsCamera ? [u.air.camera] : [])].includes(UNKNOWN);
+  });
   /** The version both sides run, or '' if they differ. */
   readonly version = computed(() => { const u = this.store.used()!; return u.air.version === u.ground.version ? u.air.version : ''; });
   private readonly known = computed(() => !this.missing() && !!this.version() && !Object.values(this.store.s().radio).includes('?'));
   readonly why = computed(() =>
-    this.missing() ? this.store.l('Saved. To compare it, add the radio modules to your setup.', 'Gespeichert. Für einen Vergleich fehlen noch die Funkmodule in deinem Aufbau.')
+    this.missing() ? this.store.l('Saved. To compare it, complete your setup.', 'Gespeichert. Für einen Vergleich fehlen noch Angaben in deinem Aufbau.')
     : !this.version() ? this.store.l('Saved. Air and ground run different versions, so we do not compare it.', 'Gespeichert. Luft und Boden haben verschiedene Versionen, deshalb vergleichen wir nicht.')
     : !this.known() ? this.store.l('Saved. Some radio settings are unknown, so we do not compare it.', 'Gespeichert. Einige Funkeinstellungen sind unbekannt, deshalb vergleichen wir nicht.')
     : this.store.l('Nobody else has measured with this setup yet.', 'Mit diesem Aufbau hat noch niemand sonst gemessen.'));
   readonly rows = computed(() => {
     const b = this.bench();
     if (!b || !this.known()) return [];
-    const rows = [...VERSIONS].reverse().map(v => ({ id: v.id, label: this.store.t(v.label), values: this.store.values(b.id, b.samples, v.id) }))
+    const rows = [...VERSIONS].reverse().map(v => ({ id: v.id, label: this.store.t(v.label), values: this.store.values(b, v.id) }))
       .filter(r => r.values.length).map(r => ({ id: r.id, label: r.label, count: r.values.length, value: Math.round(median(r.values) * 10) / 10 }));
     const top = Math.max(...rows.map(r => r.value), 1);
     return rows.map(r => ({ ...r, width: Math.max(2, r.value / top * 60) }));
@@ -115,7 +121,7 @@ export class TesterMeasure {
   readonly worse = computed(() => {
     const b = this.bench();
     return !!b && this.known() && this.version() !== '2.6.4' &&
-      isWorse(this.store.values(b.id, b.samples, this.version()), this.store.values(b.id, b.samples, '2.6.4'), b.lowerIsBetter);
+      isWorse(this.store.values(b, this.version()), this.store.values(b, '2.6.4'), b.lowerIsBetter);
   });
   readonly problemText = computed(() => `${this.store.t(this.bench()!.label)}: ${this.fmt(this.value()!)} ${this.bench()!.unit} (${this.setupText()})`);
 

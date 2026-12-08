@@ -69,18 +69,30 @@ export const PROBLEMS: Problem[] = [
     text: x('Pop-up covers the screen scale setting', 'Hinweisfenster verdeckt die Bildschirmgröße') },
 ];
 
+/** same/but/not: an open problem. fixed/almost/broken: one that should be fixed. note: just a comment. */
+export type PostKind = 'same' | 'but' | 'not' | 'fixed' | 'almost' | 'broken' | 'note';
+export interface ExamplePost { problem: string; name: string; kind: PostKind; text: Text; used: string; team?: boolean; }
+// Invented conversations.
+export const POSTS: ExamplePost[] = [
+  { problem: 'p4', name: 'Tester A', kind: 'same', text: x('', ''), used: 'X20 · RTL8812AU · RunCam V2 → Raspberry Pi · RTL8812EU · 12' },
+  { problem: 'p4', name: 'Tester B', kind: 'but', text: x('But only with MCS 1 or higher. MCS 0 is fine.', 'Aber nur ab MCS 1. Mit MCS 0 ist alles gut.'), used: 'Raspberry Pi · RTL8812BU · IMX708 → Rock 5 · RTL8812EU · 12' },
+  { problem: 'p4', name: 'OpenHD Team', kind: 'note', team: true, text: x('Thanks, that helps. Does it also happen at 20 MHz?', 'Danke, das hilft. Passiert es auch bei 20 MHz?'), used: '' },
+  { problem: 'p1', name: 'Tester C', kind: 'but', text: x('But it gets sharp after a restart.', 'Aber nach einem Neustart ist es scharf.'), used: 'X20 · RTL8812AU · HDZero → Raspberry Pi · RTL8812EU · 12' },
+  { problem: 'p2', name: 'Tester B', kind: 'fixed', text: x('', ''), used: 'X20 · RTL8812AU · RunCam V3 → Rock 5 · RTL8812EU · 12' },
+];
+
 export interface Benchmark {
-  id: string; icon: string; unit: string; lowerIsBetter: boolean; max: number;
+  id: string; icon: string; unit: string; lowerIsBetter: boolean; max: number; needsCamera?: boolean;
   label: Text; hint: Text; how: Text;
   samples: Record<string, number[]>; // invented values, only for EXAMPLE_HARDWARE
 }
 export const BENCHMARKS: Benchmark[] = [
-  { id: 'loss', icon: 'bi-reception-2', unit: '%', lowerIsBetter: true, max: 100,
+  { id: 'loss', icon: 'bi-reception-4', unit: '%', lowerIsBetter: true, max: 100,
     label: x('Packet loss', 'Paketverlust'), hint: x('How much gets lost on the way?', 'Wie viel geht unterwegs verloren?'),
     how: x('Place both units about 10 m apart. Wait one minute, then read “Loss” on the screen.',
            'Beide Geräte etwa 10 m auseinander stellen. Eine Minute warten, dann „Loss“ auf dem Bildschirm ablesen.'),
     samples: { '2.6.4': [2, 3, 3, 4, 5], '11': [3, 4, 6], '12': [38, 41, 44, 47] } },
-  { id: 'latency', icon: 'bi-stopwatch', unit: 'ms', lowerIsBetter: true, max: 5000,
+  { id: 'latency', icon: 'bi-stopwatch', unit: 'ms', lowerIsBetter: true, max: 5000, needsCamera: true,
     label: x('Delay', 'Verzögerung'), hint: x('How late does the picture arrive?', 'Wie spät kommt das Bild an?'),
     how: x('Film a running stopwatch. Take a photo of stopwatch and screen together. The difference is your value.',
            'Eine laufende Stoppuhr filmen. Stoppuhr und Bildschirm zusammen fotografieren. Der Unterschied ist dein Wert.'),
@@ -94,7 +106,7 @@ export const BENCHMARKS: Benchmark[] = [
 
 export type Side = 'air' | 'ground';
 /** One physical unit. It can be part of several setups. */
-export interface Station { id: string; side: Side; device: string; modules: string[]; camera: string; version: string; }
+export interface Station { id: string; side: Side; device: string; modules: string[]; camera: string; version: string; picture: string; }
 export interface Setup { id: string; name: string; air: string; ground: string; }
 /** What was really in use at that moment. Later changes to a setup must not touch it. */
 export interface Snapshot { air: Station; ground: Station; }
@@ -104,10 +116,29 @@ export const SIDE_DEVICES: Record<Side, string[]> = {
   air: ['X20', 'X21', 'Raspberry Pi', 'Radxa Zero 3W', 'Rock 5', 'Luckfox'],
   ground: ['Raspberry Pi', 'Radxa Zero 3W', 'Rock 5', 'PC (x86)', 'QOpenHD App'],
 };
-export const MODULES = ['RTL8812AU', 'RTL8812EU', 'RTL8812BU'];
+/** Special values next to real names: not known, none, built into the device. */
+export const UNKNOWN = '?', NONE = 'none', BUILT_IN = 'builtin';
+export const MODULES = ['RTL8812AU', 'RTL8812EU', 'RTL8812BU', 'LB-Link BL-M8812EU2', 'Alfa AWUS036AC', 'ASUS AC56', 'ASUS AC68',
+  'Comfast 8812BU', 'TP-Link T4U', 'TP-Link T4UH', 'TP-Link T9UH'];
+/** The same cameras the ImageWriter offers. */
+export const CAMERAS: Record<string, string[]> = {
+  'X20': ['HDZero', 'RunCam V1', 'RunCam V2', 'RunCam V3', 'RunCam Nano 90', 'OHD Jaguar'],
+  'X21': ['OHD Jaguar X21'],
+  'Raspberry Pi': ['OV5647', 'IMX219', 'IMX708', 'IMX477', 'Arducam SkyMasterHDR 708', 'Arducam SkyVisionPro 519', 'Arducam IMX477m',
+    'Arducam IMX462', 'Arducam IMX462 Mini', 'Arducam IMX327', 'Arducam IMX290', 'Arducam IMX662', 'VEYE 2MP', 'VEYE CS-IMX307', 'VEYE CS-SC137',
+    'VEYE MV', 'VEYE IMX662', 'HDMI', 'USB'],
+  'Radxa Zero 3W': ['OV5647', 'IMX219', 'IMX415', 'IMX462', 'IMX462 Pivariety', 'IMX477', 'IMX519', 'IMX708', 'OHD Jaguar', 'VEYE', 'HDMI', 'USB'],
+  'Rock 5': ['OV5647', 'IMX219', 'IMX415', 'IMX462', 'IMX477', 'IMX519', 'IMX708', 'OHD Jaguar', 'HDMI'],
+  'Luckfox': ['MIS5001', 'SC3336'],
+};
+export const PICTURES: Record<Side, string[]> = {
+  air: ['craft-racer', 'craft-plane', 'craft-survey', 'craft-whoop', 'craft-heavy-lift', 'craft-rover', 'craft-boat'],
+  ground: ['station-field-case', 'station-rugged-laptop', 'station-handheld-controller', 'station-fpv-goggles', 'station-antenna-tracker'],
+};
 export const WIDTHS = ['10', '20', '40', '?'];
 export const MCS = ['0', '1', '2', '3', '4', '?'];
 export const EXAMPLE_HARDWARE = 'X20[RTL8812AU]>Raspberry Pi[RTL8812EU]';
+export const EXAMPLE_CAMERA = 'RunCam V2';
 export const EXAMPLE_RADIO: Radio = { width: '10', mcs: '1' };
 
 /** "2× RTL8812AU, RTL8812EU" */
@@ -117,9 +148,7 @@ export function modulesText(modules: string[]): string {
     return n > 1 ? `${n}× ${m}` : m;
   }).join(', ');
 }
-export function stationText(s: Station): string {
-  return [s.device, modulesText(s.modules), s.camera].filter(Boolean).join(' · ');
-}
+/** What decides whether two measurements may be compared. */
 export function hardwareKey(s: Snapshot): string {
   const part = (p: Station) => `${p.device}[${modulesText(p.modules)}]`;
   return `${part(s.air)}>${part(s.ground)}`;

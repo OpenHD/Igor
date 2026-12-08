@@ -1,25 +1,32 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Area, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey } from './tester-data';
+import { Area, BUILT_IN, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
 
 interface Report { id: string; used: Snapshot; area: Area; text: string; file: string; }
+interface Post { id: string; problem: string; kind: PostKind; text: string; file: string; used: Snapshot; }
 interface Measurement { used: Snapshot; radio: Radio; benchmark: string; value: number; }
 interface State {
   lang: Lang; name: string; stations: Station[]; setups: Setup[]; active: string;
   works: string[]; meToo: string[]; checks: Record<string, 'yes' | 'no'>;
-  reports: Report[]; measurements: Measurement[]; radio: Radio; hintClosed: boolean;
+  reports: Report[]; posts: Post[]; measurements: Measurement[]; radio: Radio; hintClosed: boolean;
 }
-const KEY = 'igor-tester-mockup-2';
+const KEY = 'igor-tester-mockup-3', OLD_KEY = 'igor-tester-mockup-2';
 export const NEWEST = VERSIONS[0].id;
 const copy = (s: Station): Station => ({ ...s, modules: [...s.modules] });
 
 function fresh(): State {
   const de = typeof navigator !== 'undefined' && navigator.language?.startsWith('de');
   return { lang: de ? 'de' : 'en', name: '', stations: [], setups: [], active: '', works: [], meToo: [], checks: {},
-           reports: [], measurements: [], radio: { ...EXAMPLE_RADIO }, hintClosed: false };
+           reports: [], posts: [], measurements: [], radio: { ...EXAMPLE_RADIO }, hintClosed: false };
 }
 function load(): State {
-  try { return { ...fresh(), ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return fresh(); }
+  try {
+    const state: State = { ...fresh(), ...JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY) ?? '{}') };
+    // Setups from the first preview had no pictures and could leave things out.
+    state.stations = state.stations.map(x => ({ ...x, picture: x.picture || PICTURES[x.side][0],
+      modules: x.modules.length ? x.modules : [UNKNOWN], camera: x.camera || (x.side === 'air' ? UNKNOWN : '') }));
+    return state;
+  } catch { return fresh(); }
 }
 
 /** Mockup state: lives in this browser only, nothing is sent anywhere. */
@@ -44,7 +51,7 @@ export class TesterStore {
   });
   readonly contributed = computed(() => {
     const s = this.s();
-    return s.works.length + s.meToo.length + s.reports.length + s.measurements.length + Object.keys(s.checks).length > 0;
+    return s.works.length + s.meToo.length + s.reports.length + s.posts.length + s.measurements.length + Object.keys(s.checks).length > 0;
   });
 
   constructor() {
@@ -62,7 +69,13 @@ export class TesterStore {
     const p = this.parts(setup);
     return setup.name || `${p.air.device} → ${p.ground.device}`;
   }
-  versionName(id: string): string { return this.t((VERSIONS.find(v => v.id === id) ?? VERSIONS[0]).label); }
+  /** Plain words for the special values. */
+  word(value: string): string {
+    return value === UNKNOWN ? this.l('Not sure', 'Weiß nicht') : value === NONE ? this.l('None', 'Keins') : value === BUILT_IN ? this.l('Built in', 'Eingebaut') : value;
+  }
+  modules(x: Station): string { return x.modules.length === 1 ? this.word(x.modules[0]) : modulesText(x.modules.map(m => this.word(m))); }
+  station(x: Station): string { return `${x.device} · ${this.modules(x)}`; }
+  versionName(id: string): string { return id === UNKNOWN ? this.word(id) : this.t((VERSIONS.find(v => v.id === id) ?? VERSIONS[0]).label); }
   /** "Test version 12" or, if the two sides differ, both. */
   versionsText(u: Snapshot): string {
     return u.air.version === u.ground.version ? this.versionName(u.air.version)
@@ -123,12 +136,48 @@ export class TesterStore {
   measure(benchmark: string, value: number): void {
     this.set({ measurements: [...this.s().measurements, { used: this.snapshot(), radio: { ...this.s().radio }, benchmark, value }] });
   }
+  usedText(u: Snapshot): string { return `${this.station(u.air)} · ${this.word(u.air.camera)} → ${this.station(u.ground)} · ${this.versionsText(u)}`; }
+
+  /** Known problems and own reports for the current setup, each with its own conversation. */
+  readonly threads = computed(() => [
+    ...this.myReports().map(r => ({ id: r.id, title: r.text || r.file })),
+    ...this.problems().map(p => ({ id: p.id, title: this.t(p.text) })),
+  ]);
+  thread(id: string) {
+    const p = PROBLEMS.find(x => x.id === id), mine = this.s().reports.find(x => x.id === id);
+    if (!p && !mine) return null;
+    const posts = [
+      ...POSTS.filter(x => x.problem === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), file: '', used: x.used, team: !!x.team, own: false })),
+      ...this.s().posts.filter(x => x.problem === id).map(x => ({ ...x, name: this.s().name, used: this.usedText(x.used), team: false, own: true })),
+    ];
+    return { title: p ? this.t(p.text) : mine!.text || mine!.file, check: !!p && this.hasFix(p), mine, posts };
+  }
+  replies(id: string): string {
+    const n = this.thread(id)?.posts.length ?? 0;
+    return n ? `${n} ${n === 1 ? this.l('reply', 'Antwort') : this.l('replies', 'Antworten')}` : this.l('Reply', 'Antworten');
+  }
+  reply(id: string, kind: PostKind, text: string, file: string): void {
+    this.set({ posts: [...this.s().posts, { id: `t${Date.now()}`, problem: id, kind, text, file, used: this.snapshot() }] });
+    const p = PROBLEMS.find(x => x.id === id);
+    if (!p) return;
+    if (kind === 'same' || kind === 'but') this.addMeToo(p);
+    if (kind === 'not' && this.isMeToo(p)) this.toggleMeToo(p);
+    if (kind === 'fixed') this.answer(p, 'yes');
+    if (kind === 'almost' || kind === 'broken') this.answer(p, 'no');
+  }
+  removePost(id: string): void { this.set({ posts: this.s().posts.filter(x => x.id !== id) }); }
+  /** What this tester last measured with exactly the current units. */
+  last(benchmark: string): number | undefined {
+    const u = this.used()!;
+    return this.s().measurements.filter(m => m.benchmark === benchmark && m.used.air.id === u.air.id && m.used.ground.id === u.ground.id).at(-1)?.value;
+  }
   /** Example values plus this tester's own, for the same hardware and radio settings, both sides on that version. */
-  values(benchmark: string, samples: Record<string, number[]>, version: string): number[] {
-    const hardware = hardwareKey(this.used()!), r = this.s().radio;
+  values(b: Benchmark, version: string): number[] {
+    const u = this.used()!, hardware = hardwareKey(u), r = this.s().radio;
     const same = (x: Radio) => x.width === r.width && x.mcs === r.mcs;
-    return [...(hardware === EXAMPLE_HARDWARE && same(EXAMPLE_RADIO) ? samples[version] ?? [] : []),
-      ...this.s().measurements.filter(m => m.benchmark === benchmark && same(m.radio) && hardwareKey(m.used) === hardware
+    const camera = (c: string) => !b.needsCamera || c === u.air.camera;
+    return [...(hardware === EXAMPLE_HARDWARE && same(EXAMPLE_RADIO) && camera(EXAMPLE_CAMERA) ? b.samples[version] ?? [] : []),
+      ...this.s().measurements.filter(m => m.benchmark === b.id && same(m.radio) && hardwareKey(m.used) === hardware && camera(m.used.air.camera)
         && m.used.air.version === version && m.used.ground.version === version).map(m => m.value)];
   }
 }
@@ -136,7 +185,7 @@ export class TesterStore {
 export const joinedGuard: CanActivateFn = () => {
   const s = inject(TesterStore).s();
   const router = inject(Router);
-  return !s.name ? router.createUrlTree(['/test/join']) : !s.setups.length ? router.createUrlTree(['/test/setup/new']) : true;
+  return !s.name ? router.createUrlTree(['/test/join']) : !s.setups.length ? router.createUrlTree(['/test/setups/new']) : true;
 };
 export const namedGuard: CanActivateFn = () =>
   inject(TesterStore).s().name ? true : inject(Router).createUrlTree(['/test/join']);

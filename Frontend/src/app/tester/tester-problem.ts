@@ -2,13 +2,14 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink, Router } from '@angular/router';
 import { Location } from '@angular/common';
+import { TesterSpecs } from './tester-specs';
 import { TesterStore } from './tester-store';
-import { AREAS, Problem } from './tester-data';
+import { AREAS } from './tester-data';
 
 // The steps live in the URL so the phone's back button works.
 @Component({
   selector: 'app-tester-problem',
-  imports: [RouterLink],
+  imports: [RouterLink, TesterSpecs],
   template: `
     @if (done()) {
       <main class="t-done" aria-live="polite">
@@ -18,32 +19,32 @@ import { AREAS, Problem } from './tester-data';
         <a class="t-btn t-primary" routerLink="/test" replaceUrl>{{ store.l('Done', 'Fertig') }}</a>
       </main>
     } @else {
-      <button type="button" class="t-back" (click)="back()"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Back', 'Zurück') }}</button>
-      <main>
-        @if (step() === 'area') {
+      <main class="t-flow" [class.start]="step() === 'area'">
+        <div class="t-pickcol" [class.t-wide-only]="step() !== 'area'">
           <a class="t-ctx" routerLink="/test/setups" [queryParams]="{ back: '/test/problem' }">{{ store.setupName(store.setup()) }} <b>{{ store.l('Switch', 'Wechseln') }}</b></a>
-        } @else { <p class="t-quiet">{{ store.setupName(store.setup()) }} · {{ store.versionsText(store.used()!) }}</p> }
+          <h1>{{ store.l('What is wrong?', 'Wo klemmt es?') }}</h1>
+          <div class="t-tiles">
+            @for (a of areas; track a.id) {
+              <a class="t-tile" [class.on]="areaId() === a.id" routerLink="/test/problem" [queryParams]="{ area: a.id }" (click)="clear()"><i class="bi {{ a.icon }}" aria-hidden="true"></i>{{ store.t(a.label) }}</a>
+            }
+            <a class="t-tile" [class.on]="areaId() === 'other'" routerLink="/test/problem" [queryParams]="{ area: 'other', new: 1 }" (click)="clear()"><i class="bi bi-three-dots" aria-hidden="true"></i>{{ store.l('Something else', 'Etwas anderes') }}</a>
+          </div>
+        </div>
+        @if (step() !== 'area') {
+        <div class="t-detail t-card">
+        <button type="button" class="t-back" (click)="back()"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Back', 'Zurück') }}</button>
         @switch (step()) {
-          @case ('area') {
-            <h1>{{ store.l('What is wrong?', 'Wo klemmt es?') }}</h1>
-            <div class="t-tiles">
-              @for (a of areas; track a.id) {
-                <a class="t-tile" routerLink="/test/problem" [queryParams]="{ area: a.id }"><i class="bi {{ a.icon }}" aria-hidden="true"></i>{{ store.t(a.label) }}</a>
-              }
-            </div>
-            <a class="t-textlink" routerLink="/test/problem" [queryParams]="{ area: 'other', new: 1 }">{{ store.l('Something else', 'Etwas anderes') }}</a>
-          }
           @case ('known') {
-            <h1>{{ store.l('Is it one of these?', 'Ist es eines davon?') }}</h1>
+            <h2>{{ store.l('Is it one of these?', 'Ist es eines davon?') }}</h2>
             <div class="t-list">
               @for (p of known(); track p.id) {
-                <button type="button" class="t-row" (click)="same(p)"><span>{{ store.t(p.text) }}</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+                <a class="t-row" [routerLink]="['/test/problems', p.id]"><span>{{ store.t(p.text) }}<small>{{ store.replies(p.id) }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
               }
             </div>
             <a class="t-btn t-outline" routerLink="/test/problem" [queryParams]="{ area: areaId(), new: 1 }">{{ store.l('No, something different', 'Nein, etwas anderes') }}</a>
           }
           @default {
-            <h1><label for="t-what">{{ store.l('What happens?', 'Was passiert?') }}</label></h1>
+            <h2><label for="t-what">{{ store.l('What happens?', 'Was passiert?') }}</label></h2>
             <form (submit)="send($event)">
               <textarea id="t-what" rows="4" [value]="text()" (input)="typed.set($any($event.target).value)"
                 [placeholder]="store.l('One sentence is enough', 'Ein Satz reicht')"></textarea>
@@ -53,6 +54,9 @@ import { AREAS, Problem } from './tester-data';
             </form>
           }
         }
+        </div>
+        }
+        <aside class="t-aside t-card"><app-tester-specs [u]="store.used()!" [title]="store.setupName(store.setup())" back="/test/problem" /></aside>
       </main>
     }`,
 })
@@ -76,12 +80,7 @@ export class TesterProblem {
     if (this.router.lastSuccessfulNavigation()?.previousNavigation) this.location.back();
     else this.router.navigate(['/test']);
   }
-  same(p: Problem): void {
-    // Still seeing a problem that this version should fix means: the fix does not work.
-    if (this.store.hasFix(p)) this.store.answer(p, 'no');
-    else this.store.addMeToo(p);
-    this.finish();
-  }
+  clear(): void { this.typed.set(null); this.file.set(''); }
   pickFile(event: Event): void { this.file.set((event.target as HTMLInputElement).files?.[0]?.name ?? ''); }
   send(event: Event): void {
     event.preventDefault();

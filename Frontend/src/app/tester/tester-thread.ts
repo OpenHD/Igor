@@ -1,0 +1,92 @@
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { PostKind, Snapshot } from './tester-data';
+import { TesterSpecs } from './tester-specs';
+import { TesterStore } from './tester-store';
+
+/** One problem with everything people said about it. */
+@Component({
+  selector: 'app-tester-thread',
+  imports: [RouterLink, TesterSpecs],
+  template: `
+    <main class="t-flow">
+      <nav class="t-pickcol t-wide-only" [attr.aria-label]="store.l('Known problems', 'Bekannte Probleme')">
+        <div class="t-tiles">
+          @for (x of store.threads(); track x.id) {
+            <a class="t-tile" [class.on]="x.id === id()" [routerLink]="['/test/problems', x.id]">{{ x.title }}</a>
+          }
+        </div>
+      </nav>
+      <div class="t-detail t-card t-thread">
+        <a class="t-back" routerLink="/test"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Back', 'Zurück') }}</a>
+        @if (thread(); as t) {
+          <h1>{{ t.title }}</h1>
+          <p class="t-quiet">{{ t.check ? store.l('Should be fixed, please check', 'Soll behoben sein, bitte prüfen') : store.l('Open', 'Offen') }}@if (t.mine) { · {{ store.l('Reported by you', 'Von dir gemeldet') }} }</p>
+          @if (t.mine) { <p class="t-quiet">{{ used(t.mine.used) }}@if (t.mine.file) { · {{ t.mine.file }} }</p> }
+          <ol class="t-posts" aria-live="polite">
+            @for (p of t.posts; track p.id) {
+              <li [class.team]="p.team">
+                <div><b>{{ p.name }}</b> <span class="t-kind {{ p.kind }}">{{ p.team ? 'OpenHD' : label(p.kind) }}</span>
+                  @if (p.own) { <button type="button" class="t-link" (click)="store.removePost(p.id)">{{ store.l('Delete', 'Löschen') }}</button> }</div>
+                @if (p.text) { <p>{{ p.text }}</p> }
+                @if (p.file) { <p><i class="bi bi-paperclip" aria-hidden="true"></i> {{ p.file }}</p> }
+                @if (p.used) { <small>{{ p.used }}</small> }
+              </li>
+            } @empty { <li class="t-quiet">{{ store.l('No replies yet.', 'Noch keine Antworten.') }}</li> }
+          </ol>
+          <form class="t-reply" (submit)="send($event)">
+            <h2>{{ t.check ? store.l('Is it fixed for you?', 'Ist es bei dir behoben?') : store.l('How is it for you?', 'Wie ist es bei dir?') }}</h2>
+            <div class="t-chips">
+              @for (k of kinds; track k) {
+                <button type="button" class="t-pick" [attr.aria-pressed]="kind() === k" (click)="kind.set(kind() === k ? 'note' : k)">{{ ask(k) }}</button>
+              }
+            </div>
+            <textarea rows="2" [attr.aria-label]="store.l('Your reply', 'Deine Antwort')" [value]="text()" (input)="text.set($any($event.target).value)"
+              [placeholder]="kind() === 'but' ? store.l('But what? One sentence is enough', 'Aber was? Ein Satz reicht') : store.l('Say more (optional)', 'Mehr dazu (freiwillig)')"></textarea>
+            <small>{{ store.l('Sent along:', 'Wird mitgeschickt:') }} {{ used(store.used()!) }}</small>
+            <div class="t-sendrow">
+              <label class="t-btn t-second t-file"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ file() || store.l('Photo, video or log', 'Foto, Video oder Log') }}<input type="file" (change)="pickFile($event)" /></label>
+              <button class="t-btn t-primary" type="submit" [disabled]="!ready()">{{ store.l('Send', 'Absenden') }}</button>
+            </div>
+          </form>
+        } @else {
+          <h1>{{ store.l('This problem no longer exists.', 'Dieses Problem gibt es nicht mehr.') }}</h1>
+        }
+      </div>
+      <aside class="t-aside t-card"><app-tester-specs [u]="store.used()!" [title]="store.setupName(store.setup())" /></aside>
+    </main>`,
+})
+export class TesterThread {
+  readonly store = inject(TesterStore);
+  private readonly route = inject(ActivatedRoute);
+  private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
+  readonly kinds: PostKind[] = ['same', 'but', 'not'];
+  readonly id = computed(() => this.params().get('id') ?? '');
+  readonly thread = computed(() => this.store.thread(this.id()));
+  readonly kind = signal<PostKind>('note');
+  readonly text = signal('');
+  readonly file = signal('');
+  readonly ready = computed(() => !!this.text().trim() || this.kind() !== 'but' && (this.kind() !== 'note' || !!this.file()));
+
+  constructor() {
+    // Another thread: never carry over a half-written reply.
+    effect(() => { this.id(); untracked(() => this.clear(this.route.snapshot.queryParamMap.get('but') ? 'but' : 'note')); });
+  }
+  label(k: PostKind): string {
+    const l = this.store.l.bind(this.store);
+    return { same: l('Same here', 'Genau so'), but: l('Yes, but', 'Ja, aber'), not: l('Not for me', 'Bei mir nicht'), fixed: l('Fixed', 'Behoben'), almost: l('Almost, but', 'Fast, aber'), broken: l('Not fixed', 'Nicht behoben'), note: '' }[k];
+  }
+  /** On the buttons; for a problem that should be fixed the question is the other way round. */
+  ask(k: PostKind): string { const label = this.label(this.real(k)); return k === 'but' ? label + ' …' : label; }
+  private real(k: PostKind): PostKind { return !this.thread()?.check ? k : k === 'same' ? 'broken' : k === 'but' ? 'almost' : k === 'not' ? 'fixed' : k; }
+  used(u: Snapshot): string { return this.store.usedText(u); }
+  pickFile(event: Event): void { this.file.set((event.target as HTMLInputElement).files?.[0]?.name ?? ''); }
+  send(event: Event): void {
+    event.preventDefault();
+    if (!this.ready()) return;
+    this.store.reply(this.id(), this.real(this.kind()), this.text().trim(), this.file());
+    this.clear('note');
+  }
+  private clear(kind: PostKind): void { this.kind.set(kind); this.text.set(''); this.file.set(''); }
+}
