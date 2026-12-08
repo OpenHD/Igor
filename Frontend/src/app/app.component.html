@@ -1,8 +1,12 @@
 <!-- app.component.html -->
 
-<app-error-banner></app-error-banner>
-<app-navbar></app-navbar>
-<main class="app-content">
+@if (testerPages()) {
   <router-outlet></router-outlet>
-</main>
-<app-footer></app-footer>
+} @else {
+  <app-error-banner></app-error-banner>
+  <app-navbar></app-navbar>
+  <main class="app-content">
+    <router-outlet></router-outlet>
+  </main>
+  <app-footer></app-footer>
+}

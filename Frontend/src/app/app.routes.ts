@@ -10,6 +10,8 @@ import { GraphqlGuard } from './guards/graphql.guard';
 
 export const routes: Routes = [
   { path: 'login', component: LoginComponent },
+  // Mockup of the tester pages (example data, no backend)
+  { path: 'test', loadChildren: () => import('./tester/tester.routes').then(m => m.testerRoutes) },
   {
     path: '',
     canActivate: [GraphqlGuard],
