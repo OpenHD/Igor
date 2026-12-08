@@ -73,6 +73,8 @@ export class OsCategoryManagementComponent implements AfterViewInit {
       fetchPolicy: 'cache-and-network'
     }).valueChanges.subscribe({
       next: ({ data }) => {
+        // Apollo 4 first reports "loading" without data
+        if (!data) return;
         const categoriesCopy = [...(data as any).osCategories];
         this.categories = categoriesCopy
           .sort((a: OsCategoryFragment, b: OsCategoryFragment) => a.position - b.position)
