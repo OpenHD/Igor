@@ -91,7 +91,7 @@ dependencies {
 
 kotlin {
     compilerOptions {
-        freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+        freeCompilerArgs.addAll("-Xjsr305=strict")
     }
     jvmToolchain(25)
 }
@@ -101,6 +101,16 @@ tasks.withType<com.netflix.graphql.dgs.codegen.gradle.GenerateJavaTask> {
     packageName = "org.openhdfpv.angularbackend.codegen"
     generateClient = true
     language = "kotlin"
+}
+
+// Local development only, see application.properties
+tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    systemProperty("spring.profiles.active", System.getenv("SPRING_PROFILES_ACTIVE") ?: "dev")
+}
+
+// Ahead-of-time processing evaluates the configuration at build time, without a database
+tasks.withType<org.springframework.boot.gradle.tasks.aot.ProcessAot> {
+    args("--spring.profiles.active=dev")
 }
 
 tasks.withType<Test> {

@@ -29,8 +29,12 @@ export class ConfigService {
       this._baseUrl = `http://127.0.0.1:${backendPort}`;
       this._apiBaseUrl = `http://127.0.0.1:${backendPort}/api`;
     } else {
-      this._baseUrl = 'https://download.openhdfpv.org';
-      this._apiBaseUrl = 'https://download.openhdfpv.org/api';
+      // Set with BACKEND_URL on the frontend container, see server.ts
+      const configured = isPlatformBrowser(this.platformId)
+        ? (window as any)?.['env']?.['BACKEND_URL']
+        : process.env['BACKEND_URL'];
+      this._baseUrl = (configured || 'https://download.openhdfpv.org').replace(/\/+$/, '');
+      this._apiBaseUrl = `${this._baseUrl}/api`;
     }
   }
 

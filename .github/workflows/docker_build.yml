@@ -42,4 +42,4 @@ jobs:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.dockerfile }}
           push: true
-          tags: ${{ matrix.image.name == 'frontend' && secrets.DOCKER_REPO_FRONT || secrets.DOCKER_REPO_BACK }}:dev
+          tags: ${{ matrix.image.name == 'frontend' && secrets.DOCKER_REPO_FRONT || secrets.DOCKER_REPO_BACK }}:dev,${{ matrix.image.name == 'frontend' && secrets.DOCKER_REPO_FRONT || secrets.DOCKER_REPO_BACK }}:${{ github.sha }}

@@ -1,30 +1,18 @@
-# ===== Stage 1: Build – Erzeugung des Spring Boot Jars =====
-FROM gradle:jdk21-graal AS builder
+# ===== Build =====
+FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /app
-
-# Kopiere die notwendigen Dateien (Dockerfile liegt bereits im Backend-Ordner)
-COPY gradlew ./
+COPY gradlew build.gradle.kts settings.gradle.kts ./
 COPY gradle ./gradle
-COPY build.gradle.kts ./
-COPY settings.gradle.kts ./
 COPY src ./src
-RUN chmod +x gradlew
+RUN chmod +x gradlew && ./gradlew bootJar --no-daemon
 
-# Führe den Gradle Build (ohne Tests) aus
-RUN ./gradlew clean build -x test
-
-# Entferne nicht benötigte Jar-Dateien, falls erforderlich
-RUN find . -name "*-plain.jar" -type f -delete
-
-# ===== Stage 2: Runtime – Minimaler JRE Container =====
+# ===== Runtime =====
 FROM eclipse-temurin:25-jre
 WORKDIR /app
-
-# Kopiere das erstellte Jar in den Runtime-Container
-COPY --from=builder /app/build/libs/*.jar app.jar
-
-# Exponiere den Anwendungsport
+COPY --from=builder /app/build/libs/*-SNAPSHOT.jar app.jar
+# Never start with the dev profile in a container: it recreates the database
+ENV SPRING_PROFILES_ACTIVE=prod \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
+USER 1000
 EXPOSE 8080
-
-# Starte die Anwendung
 CMD ["java", "-jar", "app.jar"]
