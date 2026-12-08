@@ -22,6 +22,9 @@ import { TesterStore } from './tester-store';
         <footer class="t-foot">
           <span>{{ store.l('Preview. Nothing is sent.', 'Vorschau. Es wird nichts gesendet.') }}</span>
           <button type="button" (click)="store.set({ lang: store.s().lang === 'de' ? 'en' : 'de' })">{{ store.s().lang === 'de' ? 'English' : 'Deutsch' }}</button>
+          @if (nav()) {
+            <button type="button" [attr.aria-pressed]="store.s().team" (click)="store.set({ team: !store.s().team })">{{ store.s().team ? store.l('Back to tester view', 'Zurück zur Tester-Ansicht') : store.l('Team view', 'Team-Ansicht') }}</button>
+          }
           @if (store.s().name) {
             <button type="button" (click)="restart()">{{ store.l('Start over', 'Neu anfangen') }}</button>
           }

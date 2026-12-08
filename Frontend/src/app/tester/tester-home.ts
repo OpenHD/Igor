@@ -39,18 +39,37 @@ import { BENCHMARKS, VERSIONS } from './tester-data';
         </aside>
       }
 
-      @for (p of checks(); track p.id) {
+      @if (store.inGroup('need').length) {
+        <section class="t-card t-need">
+          <h2>{{ store.l('We need you', 'Wir brauchen dich') }}</h2>
+          @for (p of store.inGroup('need'); track p.id) {
+            <a class="t-line" [routerLink]="['/test/problems', p.id]"><span>{{ store.say(p) }}<small>{{ store.t(p.text) }}</small></span><b>{{ store.l('Answer', 'Antworten') }}</b></a>
+          }
+        </section>
+      }
+      @if (store.inGroup('test').length) {
         <section class="t-card t-check">
-          <h2>{{ store.l('Is this fixed?', 'Ist das behoben?') }}</h2>
-          <p>{{ store.t(p.question!) }}</p>
-          @if (store.check(p); as a) {
-            <p class="t-answer"><i class="bi bi-check-lg" aria-hidden="true"></i> {{ a === 'yes' ? store.l('You said yes. Thanks!', 'Du sagst: Ja. Danke!') : store.l('You said no. We will look again.', 'Du sagst: Nein. Wir sehen nochmal nach.') }}
-              <button type="button" class="t-link" (click)="store.answer(p)">{{ store.l('Undo', 'Zurücknehmen') }}</button></p>
-          } @else {
-            <div class="t-two t-three">
-              <button type="button" class="t-btn t-outline" (click)="store.answer(p, 'yes')">{{ store.l('Yes', 'Ja') }}</button>
-              <button type="button" class="t-btn t-outline" (click)="store.answer(p, 'no')">{{ store.l('No', 'Nein') }}</button>
-              <a class="t-btn t-outline" [routerLink]="['/test/problems', p.id]" [queryParams]="{ but: 1 }">{{ store.l('But …', 'Aber …') }}</a>
+          <h2>{{ store.l('Please test', 'Bitte testen') }}</h2>
+          @for (p of store.inGroup('test'); track p.id) {
+            <div class="t-testitem">
+              <a [routerLink]="['/test/problems', p.id]">{{ store.t(p.text) }}<small>{{ store.say(p) }}</small></a>
+              @if (!store.hasFix(p)) {
+                <small class="t-first">{{ store.l('First install test version 12.', 'Erst Testversion 12 installieren.') }}</small>
+              } @else if (store.check(p); as a) {
+                <p class="t-answer"><i class="bi bi-check-lg" aria-hidden="true"></i> {{ store.isDone(p) ? store.l('Thanks! Enough testers confirmed it: fixed.', 'Danke! Genug Tester haben bestätigt: behoben.') : a === 'yes' ? store.l('Thanks, it is gone for you.', 'Danke, bei dir ist es weg.') : store.l('Thanks, we tell the team.', 'Danke, das Team bekommt Bescheid.') }}
+                  <button type="button" class="t-link" (click)="store.answer(p)">{{ store.l('Undo', 'Zurücknehmen') }}</button></p>
+              } @else {
+                <div class="t-two t-three">
+                  @if (p.status === 'retest') {
+                    <button type="button" class="t-btn t-second" (click)="store.answer(p, 'no')">{{ store.l('Still there', 'Noch da') }}</button>
+                    <button type="button" class="t-btn t-second" (click)="store.answer(p, 'yes')">{{ store.l('Gone', 'Weg') }}</button>
+                  } @else {
+                    <button type="button" class="t-btn t-second" (click)="store.answer(p, 'yes')">{{ store.l('Fixed', 'Behoben') }}</button>
+                    <button type="button" class="t-btn t-second" (click)="store.answer(p, 'no')">{{ store.l('Not fixed', 'Nicht behoben') }}</button>
+                  }
+                  <a class="t-btn t-second" [routerLink]="['/test/problems', p.id]" [queryParams]="{ but: 1 }">{{ store.l('But …', 'Aber …') }}</a>
+                </div>
+              }
             </div>
           }
         </section>
@@ -82,17 +101,22 @@ import { BENCHMARKS, VERSIONS } from './tester-data';
       <section class="t-card t-kno">
         <h2>{{ store.l('Known problems', 'Bekannte Probleme') }}</h2>
         <ul class="t-known">
-          @for (r of store.myReports(); track r.id) {
-            <li><a [routerLink]="['/test/problems', r.id]">{{ r.text || r.file }}<small>{{ store.replies(r.id) }}</small></a><span class="t-tag">{{ store.l('From you', 'Von dir') }}</span></li>
-          }
-          @for (p of open(); track p.id) {
-            <li><a [routerLink]="['/test/problems', p.id]">{{ store.t(p.text) }}<small>{{ store.replies(p.id) }}</small></a>
+          @for (p of store.inGroup('open'); track p.id) {
+            <li><a [routerLink]="['/test/problems', p.id]">{{ store.t(p.text) }}<small>{{ p.status === 'failed' ? store.say(p) + ' · ' : '' }}{{ store.replies(p.id) }}</small></a>
+              @if (p.mine) { <span class="t-tag">{{ store.l('From you', 'Von dir') }}</span> } @else {
               <span class="t-mebuttons">
               <button type="button" class="t-me" [class.on]="store.isMeToo(p)" [attr.aria-pressed]="store.isMeToo(p)" (click)="store.toggleMeToo(p)">
                 @if (store.isMeToo(p)) { <i class="bi bi-check-lg" aria-hidden="true"></i> }{{ store.l('Me too', 'Ich auch') }}</button>
-              <a class="t-me" [routerLink]="['/test/problems', p.id]" [queryParams]="{ but: 1 }">{{ store.l('But …', 'Aber …') }}</a></span></li>
+              <a class="t-me" [routerLink]="['/test/problems', p.id]" [queryParams]="{ but: 1 }">{{ store.l('But …', 'Aber …') }}</a></span> }</li>
           }
         </ul>
+        @for (g of folded; track g.group) {
+          @if (store.inGroup(g.group).length) {
+            <details><summary>{{ store.l(g.en, g.de) }} ({{ store.inGroup(g.group).length }})</summary>
+              <ul class="t-known">@for (p of store.inGroup(g.group); track p.id) { <li><a [routerLink]="['/test/problems', p.id]">{{ store.t(p.text) }}<small>{{ store.say(p) }}</small></a></li> }</ul>
+            </details>
+          }
+        }
       </section>
 
     </main>`,
@@ -101,10 +125,9 @@ export class TesterHome {
   readonly store = inject(TesterStore);
   readonly newest = VERSIONS[0];
   readonly benchmarks = BENCHMARKS;
+  readonly folded = [{ group: 'later', en: 'Later', de: 'Später' }, { group: 'done', en: 'Fixed', de: 'Behoben' }] as const;
   readonly loaded = signal('');
   readonly downloads = computed(() => [...new Set([this.store.used()!.air.device, this.store.used()!.ground.device])]);
   readonly outdated = computed(() => [this.store.used()!.air, this.store.used()!.ground].some(x => x.version !== NEWEST));
-  readonly checks = computed(() => this.store.problems().filter(p => this.store.hasFix(p)));
-  readonly open = computed(() => this.store.problems().filter(p => !this.store.hasFix(p)));
   readonly showHint = computed(() => this.store.contributed() && !this.store.s().hintClosed);
 }

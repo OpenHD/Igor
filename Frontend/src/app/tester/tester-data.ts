@@ -30,43 +30,63 @@ export const VERSIONS: Version[] = [
   { id: '2.6.4', label: x('Stable 2.6.4', 'Stabil 2.6.4'), date: x('May 2025', 'Mai 2025'), news: [] },
 ];
 
-export interface Problem { id: string; devices: string[]; area: Area; status: 'open' | 'check'; text: Text; question?: Text; }
+/** What the team sets. Testers see the group and the sentence, never a colour code. */
+export type Status = 'open' | 'reproduce' | 'info' | 'attempt' | 'fixed' | 'retest' | 'failed' | 'later' | 'confirmed';
+export type Group = 'need' | 'test' | 'open' | 'later' | 'done';
+export const STATUSES: Record<Status, { group: Group; team: Text; say: Text }> = {
+  open: { group: 'open', team: x('Open', 'Offen'), say: x('', '') },
+  reproduce: { group: 'need', team: x('Cannot reproduce', 'Nicht nachstellbar'), say: x('We cannot make it happen. What leads to it?', 'Wir können es nicht nachstellen. Wie kommt es dazu?') },
+  info: { group: 'need', team: x('Need more info', 'Infos fehlen'), say: x('We need to know more.', 'Wir brauchen mehr Infos.') },
+  attempt: { group: 'test', team: x('Fix attempted', 'Fix versucht'), say: x('Attempted fix in test version 12, a log helps', 'Versuchter Fix in Testversion 12, gern mit Log') },
+  fixed: { group: 'test', team: x('Should be fixed', 'Sollte behoben sein'), say: x('Should be fixed in test version 12', 'Sollte in Testversion 12 behoben sein') },
+  retest: { group: 'test', team: x('Outdated, retest', 'Veraltet, neu testen'), say: x('Does it still happen in test version 12?', 'Gibt es das in Testversion 12 noch?') },
+  failed: { group: 'open', team: x('Fix did not work', 'Fix hat nicht geholfen'), say: x('The fix in test version 12 did not help', 'Der Fix in Testversion 12 hat nicht geholfen') },
+  later: { group: 'later', team: x('Comes with 3.1', 'Kommt mit 3.1'), say: x('Comes with 3.1', 'Kommt mit 3.1') },
+  confirmed: { group: 'done', team: x('Confirmed fixed', 'Bestätigt behoben'), say: x('Confirmed by testers', 'Von Testern bestätigt') },
+};
+/** This many testers have to confirm a fix. */
+export const CONFIRMATIONS = 3;
+
+export interface Problem { id: string; devices: string[]; area: Area; status: Status; text: Text; ask?: Text; mine?: boolean; }
 const ALL = DEVICES;
 export const PROBLEMS: Problem[] = [
-  { id: 'p1', devices: ['X20'], area: 'picture', status: 'open',
+  { id: 'p1', devices: ['X20'], area: 'picture', status: 'reproduce',
     text: x('Camera picture is blurry, very low resolution', 'Kamerabild ist unscharf, sehr niedrige Auflösung') },
-  { id: 'p2', devices: ['X20'], area: 'telemetry', status: 'check',
-    text: x('No telemetry with the default serial setting', 'Keine Telemetrie mit der Standard-Einstellung'),
-    question: x('Does telemetry arrive right away?', 'Kommt die Telemetrie sofort an?') },
-  { id: 'p3', devices: ['Raspberry Pi'], area: 'radio', status: 'check',
-    text: x('Scan finds the air unit but keeps on searching', 'Suche findet die Air-Unit, sucht aber weiter'),
-    question: x('Does the scan stop when it finds the air unit?', 'Stoppt die Suche, sobald die Air-Unit gefunden ist?') },
-  { id: 'p4', devices: ALL.filter(d => d !== 'QOpenHD App'), area: 'radio', status: 'open',
-    text: x('Heavy picture loss at 10 MHz', 'Starke Bildverluste bei 10 MHz') },
-  { id: 'p5', devices: ALL, area: 'telemetry', status: 'open',
+  { id: 'p2', devices: ['X20'], area: 'telemetry', status: 'attempt',
+    text: x('No telemetry with the default serial setting', 'Keine Telemetrie mit der Standard-Einstellung') },
+  { id: 'p3', devices: ['Raspberry Pi'], area: 'radio', status: 'fixed',
+    text: x('Scan finds the air unit but keeps on searching', 'Suche findet die Air-Unit, sucht aber weiter') },
+  { id: 'p4', devices: ALL.filter(d => d !== 'QOpenHD App'), area: 'radio', status: 'info',
+    text: x('Heavy picture loss at 10 MHz', 'Starke Bildverluste bei 10 MHz'),
+    ask: x('Does it also happen at 20 MHz?', 'Passiert es auch bei 20 MHz?') },
+  { id: 'p5', devices: ALL, area: 'telemetry', status: 'failed',
     text: x('Telemetry is slow with ArduPilot 4.7', 'Telemetrie ist langsam mit ArduPilot 4.7') },
   { id: 'p6', devices: ['X21'], area: 'recording', status: 'open',
     text: x('Records all the time, even when not armed', 'Nimmt ständig auf, auch wenn nicht scharf') },
   { id: 'p7', devices: ['X21'], area: 'recording', status: 'open',
     text: x('Recording has poor quality and drop-outs', 'Aufnahme hat schlechte Qualität und Aussetzer') },
-  { id: 'p8', devices: ['X21'], area: 'radio', status: 'open',
+  { id: 'p8', devices: ['X21'], area: 'radio', status: 'later',
     text: x('Connection drops when changing frequency', 'Verbindung bricht beim Frequenzwechsel ab') },
-  { id: 'p9', devices: ['Rock 5'], area: 'telemetry', status: 'open',
+  { id: 'p9', devices: ['Rock 5'], area: 'telemetry', status: 'later',
     text: x('Telemetry is lost with manual UDP/TCP', 'Telemetrie fällt bei manuellem UDP/TCP aus') },
-  { id: 'p10', devices: ['Rock 5'], area: 'start', status: 'open',
+  { id: 'p10', devices: ['Rock 5'], area: 'start', status: 'failed',
     text: x('Restart hangs, needs power off and on', 'Neustart hängt, muss stromlos gemacht werden') },
-  { id: 'p11', devices: ['Luckfox'], area: 'picture', status: 'open',
+  { id: 'p11', devices: ['Luckfox'], area: 'picture', status: 'retest',
     text: x('Rotating and flipping the picture does nothing', 'Bild drehen und spiegeln geht nicht') },
   { id: 'p12', devices: ['Luckfox'], area: 'recording', status: 'open',
     text: x('Recording stops after about 20 seconds', 'Aufnahme bricht nach etwa 20 Sekunden ab') },
   { id: 'p13', devices: ['Luckfox'], area: 'start', status: 'open',
     text: x('Does not start (model without eMMC)', 'Startet nicht (Modell ohne eMMC)') },
-  { id: 'p14', devices: ['Raspberry Pi'], area: 'ui', status: 'open',
+  { id: 'p14', devices: ['Raspberry Pi'], area: 'ui', status: 'retest',
     text: x('Screen freezes after tapping “Style”', 'Anzeige hängt nach Tippen auf „Style“') },
-  { id: 'p15', devices: ['QOpenHD App'], area: 'ui', status: 'open',
+  { id: 'p15', devices: ['QOpenHD App'], area: 'ui', status: 'confirmed',
     text: x('Cannot scroll in the camera settings', 'Kamera-Einstellungen lassen sich nicht scrollen') },
-  { id: 'p16', devices: ['QOpenHD App'], area: 'ui', status: 'open',
+  { id: 'p16', devices: ['QOpenHD App'], area: 'ui', status: 'later',
     text: x('Pop-up covers the screen scale setting', 'Hinweisfenster verdeckt die Bildschirmgröße') },
+  // Invented, so that every state can be seen with an X20 and a Raspberry Pi.
+  { id: 'p17', devices: ['X20', 'Raspberry Pi'], area: 'recording', status: 'open', text: x('Recording has no sound', 'Aufnahme hat keinen Ton') },
+  { id: 'p18', devices: ['X20', 'Raspberry Pi'], area: 'ui', status: 'later', text: x('Menu text is very small', 'Schrift im Menü ist sehr klein') },
+  { id: 'p19', devices: ['X20', 'Raspberry Pi'], area: 'start', status: 'confirmed', text: x('Takes over a minute to start', 'Start dauert über eine Minute') },
 ];
 
 /** same/but/not: an open problem. fixed/almost/broken: one that should be fixed. note: just a comment. */
@@ -78,6 +98,7 @@ export const POSTS: ExamplePost[] = [
   { problem: 'p4', name: 'Tester B', kind: 'but', text: x('But only with MCS 1 or higher. MCS 0 is fine.', 'Aber nur ab MCS 1. Mit MCS 0 ist alles gut.'), used: 'Raspberry Pi · RTL8812BU · IMX708 → Rock 5 · RTL8812EU · 12' },
   { problem: 'p4', name: 'OpenHD Team', kind: 'note', team: true, text: x('Thanks, that helps. Does it also happen at 20 MHz?', 'Danke, das hilft. Passiert es auch bei 20 MHz?'), used: '' },
   { problem: 'p1', name: 'Tester C', kind: 'but', text: x('But it gets sharp after a restart.', 'Aber nach einem Neustart ist es scharf.'), used: 'X20 · RTL8812AU · HDZero → Raspberry Pi · RTL8812EU · 12' },
+  { problem: 'p2', name: 'Tester A', kind: 'fixed', text: x('', ''), used: 'X20 · RTL8812AU · HDZero → Raspberry Pi · RTL8812EU · 12' },
   { problem: 'p2', name: 'Tester B', kind: 'fixed', text: x('', ''), used: 'X20 · RTL8812AU · RunCam V3 → Rock 5 · RTL8812EU · 12' },
 ];
 

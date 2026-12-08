@@ -1,7 +1,8 @@
 import { Routes } from '@angular/router';
 import { TesterShell } from './tester-shell';
 import { TesterJoin } from './tester-join';
-import { TesterSetups, TesterSetupEdit } from './tester-setups';
+import { TesterSetups } from './tester-setups';
+import { TesterSetupEdit } from './tester-setup-edit';
 import { TesterHome } from './tester-home';
 import { TesterProblem } from './tester-problem';
 import { TesterThread } from './tester-thread';
