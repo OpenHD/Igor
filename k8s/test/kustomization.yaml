@@ -1,0 +1,19 @@
+# Local test cluster, see ../test-cluster.sh
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: igor-test
+resources:
+  - ../base
+  - namespace.yaml
+configMapGenerator:
+  - name: igor
+    literals:
+      - host=igor.localhost
+      - url=http://igor.localhost:8088
+images:
+  - {name: igor-backend, newTag: test}
+  - {name: igor-frontend, newTag: test}
+patches:
+  - target: {kind: Ingress, name: igor}
+    patch: |
+      - {op: replace, path: /spec/rules/0/host, value: igor.localhost}

@@ -31,3 +31,22 @@ Never run the `dev` profile on real data: it recreates the database at every sta
 |---|---|
 | `NG_ALLOWED_HOSTS` | required, host name(s) of the frontend; others get "400 Bad Request" |
 | `BACKEND_URL` | public address of the backend, default `https://download.openhdfpv.org` |
+
+## Kubernetes files
+
+`k8s/base` is shared by all installations (frontend, backend, PostgreSQL with its own volume, ingress).
+`k8s/test` adapts it to the local test cluster; a production overlay does not exist yet.
+
+### Local test cluster
+
+Needs docker, [k3d](https://k3d.io) and kubectl. Reachable from this computer only.
+
+    k8s/test-cluster.sh up         # create or start, then open http://igor.localhost:8088
+    k8s/test-cluster.sh password   # password of the user "admin"
+    k8s/test-cluster.sh deploy     # after changing the code
+    k8s/test-cluster.sh stop       # keeps the data; "delete" removes everything
+
+### Still missing for production
+
+Database backups, HTTPS (ingress/cert-manager), image names and registry, host name,
+managed secrets, and a restore/upgrade plan for PostgreSQL.

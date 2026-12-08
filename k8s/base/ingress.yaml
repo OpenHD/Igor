@@ -1,0 +1,16 @@
+# One address for everything. /actuator (metrics without login) is deliberately not passed to the backend.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: igor
+spec:
+  rules:
+    - host: igor.invalid # set in the overlay
+      http:
+        paths:
+          - {path: /api, pathType: Prefix, backend: &backend {service: {name: backend, port: {number: 8080}}}}
+          - {path: /graphql, pathType: Prefix, backend: *backend}
+          - {path: /download, pathType: Prefix, backend: *backend}
+          - {path: /image_list, pathType: Prefix, backend: *backend}
+          - {path: /image_lists, pathType: Prefix, backend: *backend}
+          - {path: /, pathType: Prefix, backend: {service: {name: frontend, port: {number: 4000}}}}
