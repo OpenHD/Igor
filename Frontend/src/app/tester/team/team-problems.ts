@@ -11,7 +11,7 @@ import { Queue, TesterStore } from '../tester-store';
   template: `
     <main class="t-desk" [class.open]="problem()">
       <section class="t-inbox">
-        <h1>{{ store.l('Problems', 'Probleme') }}</h1>
+        <a class="t-btn t-primary t-new" routerLink="/test/team/problems/new"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ store.l('New problem', 'Neues Problem') }}</a>
         <div class="t-views" role="group" [attr.aria-label]="store.l('State', 'Stand')">
           @for (q of queues(); track q.id) { <button type="button" [attr.aria-pressed]="queue() === q.id" (click)="queue.set(q.id)">{{ q.label }} <b class="t-count">{{ q.count }}</b></button> }
         </div>
@@ -21,7 +21,7 @@ import { Queue, TesterStore } from '../tester-store';
         </div>
         <ul class="t-rows">
           @for (p of list(); track p.id) {
-            <li><a [class.on]="p.id === problem()?.id" [routerLink]="['/test/team/problems', p.id]">
+            <li class="g-{{ store.isDone(p) ? 'done' : states[p.status].group }}"><a [class.on]="p.id === problem()?.id" [routerLink]="['/test/team/problems', p.id]">
               <span>{{ store.t(p.text) }}<small>{{ deviceText(p) }} · {{ store.t(states[p.status].team) }}@if (p.owner) { · {{ p.owner }} }</small></span>
               @if (p.block) { <em class="t-flag"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ p.flight ? store.l('Flight', 'Flug') : store.l('Blocks', 'Blockiert') }}</em> }
               @if (store.affected(p.id); as n) { <b [title]="store.l('affected', 'betroffen')"><i class="bi bi-person" aria-hidden="true"></i>{{ n }}</b> }
@@ -37,6 +37,7 @@ import { Queue, TesterStore } from '../tester-store';
             <div><small class="t-label">{{ deviceText(p) }} · {{ area(p) }}</small><h2>{{ store.t(p.text) }}</h2>
               <p class="t-quiet">{{ store.l('Testers see:', 'Tester sehen:') }} {{ seen(p) }}</p></div>
             <div class="t-chips">
+              <a class="t-btn t-second" [routerLink]="['/test/team/problems', p.id, 'edit']"><i class="bi bi-pencil" aria-hidden="true"></i> {{ store.l('Edit', 'Bearbeiten') }}</a>
               <button type="button" class="t-pick" [attr.aria-pressed]="!!p.owner" (click)="store.team(p.id, { owner: p.owner ? '' : me() })">{{ p.owner ? store.l('Taken by', 'Übernommen von') + ' ' + p.owner : store.l('I take it', 'Ich übernehme') }}</button>
               <button type="button" class="t-pick" [attr.aria-pressed]="!!p.block" (click)="store.team(p.id, { block: !p.block })">{{ store.l('Blocks release', 'Blockiert Freigabe') }}</button>
               <button type="button" class="t-pick" (click)="copy(p)"><i class="bi bi-github" aria-hidden="true"></i> {{ copied() ? store.l('Copied', 'Kopiert') : store.l('Copy as issue', 'Als Issue kopieren') }}</button>
@@ -45,7 +46,7 @@ import { Queue, TesterStore } from '../tester-store';
 
           <section class="t-card t-decide">
             <h3>{{ store.l('State', 'Stand') }}</h3>
-            <div class="t-chips">@for (s of statusList; track s) { <button type="button" class="t-pick" [attr.aria-pressed]="p.status === s" (click)="store.team(p.id, { status: s, ask: '' })">{{ store.t(states[s].team) }}</button> }</div>
+            @for (g of steps(); track g.label) { <div class="t-step"><small>{{ g.label }}</small><div class="t-chips">@for (s of g.list; track s) { <button type="button" class="t-pick" [attr.aria-pressed]="p.status === s" (click)="store.team(p.id, { status: s, ask: '' })">{{ store.t(states[s].team) }}</button> }</div></div> }
             @if (states[p.status].group === 'need') {
               <label>{{ store.l('Question to the testers', 'Frage an die Tester') }}<input maxlength="140" [value]="p.ask ? store.t(p.ask) : ''" [placeholder]="store.say(p)" (change)="store.team(p.id, { ask: $any($event.target).value.trim() })" /></label>
             }
@@ -60,6 +61,7 @@ import { Queue, TesterStore } from '../tester-store';
           </section>
 
           <section class="t-card t-evidence">
+            @if (p.details?.length) { <dl class="t-facts">@for (d of p.details; track $index) { <div><dt>{{ store.detailName(d) }}</dt><dd>{{ store.detailText(d) }}</dd></div> }</dl> }
             <h3>{{ store.l('Who is affected?', 'Wen betrifft es?') }} <small>{{ yes() }} {{ store.l('yes', 'ja') }} · {{ evidence().length - yes() }} {{ store.l('no', 'nein') }}</small></h3>
             @if (suspect()) { <p class="t-suspect"><i class="bi bi-search" aria-hidden="true"></i> {{ store.l('Only affected with:', 'Betroffen nur mit:') }} {{ suspect() }}</p> }
             @if (!pattern().length) { <p class="t-quiet">{{ store.l('Nobody has answered yet.', 'Noch hat niemand geantwortet.') }}</p> }
@@ -92,7 +94,12 @@ export class TeamProblems {
   private readonly route = inject(ActivatedRoute);
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   readonly devices = DEVICES; readonly states = STATUSES; readonly versions = VERSIONS;
-  readonly statusList = Object.keys(STATUSES) as Status[];
+  readonly steps = computed(() => {
+    const l = this.store.l.bind(this.store);
+    const list = (...s: Status[]) => s;
+    return [{ label: l('The team works on it', 'Das Team arbeitet daran'), list: list('open', 'failed') }, { label: l('Ask testers', 'Tester fragen'), list: list('reproduce', 'info') },
+      { label: l('Let testers check', 'Tester prüfen lassen'), list: list('attempt', 'fixed', 'retest') }, { label: l('Put aside', 'Ablegen'), list: list('later', 'confirmed') }];
+  });
   readonly queue = signal<Queue | 'all'>('todo');
   readonly search = signal(''); readonly device = signal(''); readonly text = signal(''); readonly copied = signal(false);
   readonly problem = computed(() => { const id = this.store.resolve(this.params().get('id') ?? ''); return this.store.all().find(p => p.id === id); });
@@ -137,7 +144,7 @@ export class TeamProblems {
     }); });
   }
   deviceText(p: Problem): string { return p.devices.length > 3 ? `${p.devices.length} ${this.store.l('devices', 'Geräte')}` : [...new Set(p.devices)].join(', '); }
-  area(p: Problem): string { return this.store.t(AREAS.find(a => a.id === p.area)!.label); }
+  area(p: Problem): string { return this.store.areas(p).map(id => this.store.t(AREAS.find(a => a.id === id)!.label)).join(', '); }
   seen(p: Problem): string {
     const l = this.store.l.bind(this.store), g = this.store.isDone(p) ? 'done' : STATUSES[p.status].group;
     const name = { need: l('We need you', 'Wir brauchen dich'), test: l('Please test', 'Bitte testen'), open: l('Open', 'Offen'), later: l('Later', 'Später'), done: l('Fixed', 'Behoben') }[g];
@@ -158,6 +165,7 @@ export class TeamProblems {
     const posts = this.store.thread(p.id)!.posts.filter(x => !x.team);
     const body = [`# ${this.store.t(p.text)}`, '', `${p.devices.join(', ')} · ${this.area(p)} · ${this.store.t(STATUSES[p.status].team)}`,
       this.suspect() ? `${this.store.l('Only affected with:', 'Betroffen nur mit:')} ${this.suspect()}` : '', '',
+      ...(p.details ?? []).map(d => `- ${this.store.detailName(d)}: ${this.store.detailText(d)}`),
       ...posts.map(x => `- ${[this.kind(x.kind), x.text, x.used].filter(Boolean).join(' – ')}`)].join('\n');
     navigator.clipboard?.writeText(body).then(() => this.copied.set(true), () => undefined);
   }

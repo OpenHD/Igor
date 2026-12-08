@@ -12,7 +12,7 @@ import { BENCHMARKS, MCS, Radio, UNKNOWN, VERSIONS, WIDTHS, isWorse, median } fr
     <main class="t-flow" [class.start]="!bench()">
       <div class="t-pickcol" [class.t-wide-only]="!!bench()">
         <a class="t-ctx" routerLink="/test/setups" [queryParams]="{ back: '/test/measure' }">{{ store.setupName(store.setup()) }} <b>{{ store.l('Switch', 'Wechseln') }}</b></a>
-        <h1>{{ store.l('What did you measure?', 'Was hast du gemessen?') }}</h1>
+        <h2>{{ store.l('What did you measure?', 'Was hast du gemessen?') }}</h2>
         <div class="t-tiles t-tiles3">
           @for (b of benchmarks; track b.id) {
             <a class="t-tile" [class.on]="bench()?.id === b.id" routerLink="/test/measure" [queryParams]="{ type: b.id }" (click)="raw.set('')"><i class="bi {{ b.icon }}" aria-hidden="true"></i><span>{{ store.t(b.label) }}<small>{{ store.t(b.hint) }}</small></span>@if (store.last(b.id) !== undefined) { <b>{{ fmt(store.last(b.id)!) }} {{ b.unit }}</b> }</a>

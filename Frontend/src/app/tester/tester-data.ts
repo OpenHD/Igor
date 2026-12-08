@@ -1,7 +1,7 @@
 // Example data for the tester mockup. Nothing here comes from a backend.
 export type Lang = 'en' | 'de';
 export type Text = Record<Lang, string>;
-export type Area = 'picture' | 'radio' | 'telemetry' | 'recording' | 'start' | 'ui';
+export type Area = 'picture' | 'radio' | 'telemetry' | 'recording' | 'start' | 'ui' | 'other';
 
 const x = (en: string, de: string): Text => ({ en, de });
 
@@ -14,7 +14,32 @@ export const AREAS: { id: Area; icon: string; label: Text }[] = [
   { id: 'recording', icon: 'bi-record-circle', label: x('Recording', 'Aufnahme') },
   { id: 'start', icon: 'bi-power', label: x('Starting up', 'Start') },
   { id: 'ui', icon: 'bi-phone', label: x('Menus', 'Bedienung') },
+  { id: 'other', icon: 'bi-three-dots', label: x('Something else', 'Etwas anderes') },
 ];
+
+/** How bad it is. Always optional. */
+export type Harm = 'minor' | 'annoying' | 'unusable' | 'flight';
+export const HARMS: { id: Harm; icon: string; label: Text }[] = [
+  { id: 'minor', icon: 'bi-dash-circle', label: x('Minor', 'Kleinigkeit') },
+  { id: 'annoying', icon: 'bi-emoji-frown', label: x('Annoying', 'Stört') },
+  { id: 'unusable', icon: 'bi-x-circle', label: x('Unusable', 'Unbenutzbar') },
+  { id: 'flight', icon: 'bi-exclamation-octagon', label: x('Dangerous in flight', 'Im Flug gefährlich') },
+];
+/** Building blocks a report can be extended with. text: free words, or the id of an option. */
+export interface Detail { kind: string; label?: string; text: string; }
+export interface DetailKind { id: string; icon: string; label: Text; options?: { id: string; label: Text }[]; }
+export const DETAILS: DetailKind[] = [
+  { id: 'often', icon: 'bi-arrow-repeat', label: x('How often', 'Wie oft'), options: [{ id: 'always', label: x('Always', 'Immer') }, { id: 'sometimes', label: x('Sometimes', 'Manchmal') }, { id: 'once', label: x('Only once', 'Nur einmal') }] },
+  { id: 'since', icon: 'bi-clock-history', label: x('Since when', 'Seit wann'), options: [{ id: 'new', label: x('New in this version', 'Neu in dieser Version') }, { id: 'before', label: x('It was there before', 'Gab es vorher schon') }, { id: 'unsure', label: x('Not sure', 'Weiß nicht') }] },
+  { id: 'steps', icon: 'bi-list-ol', label: x('What leads to it', 'Wie es dazu kommt') },
+  { id: 'expected', icon: 'bi-bullseye', label: x('How it should be', 'Wie es sein sollte') },
+  { id: 'helps', icon: 'bi-bandaid', label: x('What helps', 'Was hilft') },
+  { id: 'settings', icon: 'bi-sliders', label: x('Settings', 'Einstellungen') },
+  { id: 'place', icon: 'bi-geo-alt', label: x('Place and distance', 'Ort und Entfernung') },
+  { id: 'own', icon: 'bi-pencil-square', label: x('Your own field', 'Eigenes Feld') },
+];
+/** A report that is being written. */
+export interface Draft { text: string; areas: Area[]; harm: Harm | ''; details: Detail[]; files: string[]; setups: string[]; }
 
 export interface Version { id: string; label: Text; date: Text; news: Text[]; }
 export const VERSIONS: Version[] = [
@@ -51,9 +76,11 @@ export interface Problem { id: string; devices: string[]; area: Area; status: St
   /** The version the fix is in. */ fixIn?: string;
   /** No release for these devices while it is open. */ block?: boolean;
   /** Happened in flight and was dangerous. */ flight?: boolean;
-  owner?: string; }
+  owner?: string;
+  /** When there is more than one. */ areas?: Area[]; harm?: Harm | ''; details?: Detail[]; }
 /** What the team changed about a problem. */
-export interface TeamState { status?: Status; ask?: string; asked?: number; fixIn?: string; block?: boolean; owner?: string; }
+export interface TeamState { status?: Status; ask?: string; asked?: number; fixIn?: string; block?: boolean; owner?: string;
+  title?: string; devices?: string[]; areas?: Area[]; harm?: Harm | ''; details?: Detail[]; flight?: boolean; }
 const ALL = DEVICES;
 export const PROBLEMS: Problem[] = [
   { id: 'p1', devices: ['X20'], area: 'picture', status: 'reproduce',

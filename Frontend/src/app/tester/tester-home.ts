@@ -13,7 +13,7 @@ import { Mission, TesterStore } from './tester-store';
   template: `
     <main class="t-cockpit">
       <header class="t-head">
-        <h1>{{ store.l('Hi', 'Hallo') }} {{ store.s().name }}</h1>
+        <h2>{{ store.l('Hi', 'Hallo') }} {{ store.s().name }}</h2>
         <div class="t-tabs" role="group" [attr.aria-label]="store.l('My setups', 'Meine Aufbauten')">
           @for (x of store.s().setups; track x.id) {
             <button type="button" [attr.aria-pressed]="x.id === store.setup().id" (click)="store.set({ active: x.id })">{{ store.setupName(x) }}</button>

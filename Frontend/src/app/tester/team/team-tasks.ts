@@ -9,7 +9,7 @@ import { TesterStore } from '../tester-store';
   template: `
     <main class="t-tasks">
       <section class="t-card">
-        <h1>{{ store.l('New request', 'Neuer Auftrag') }}</h1>
+        <h2>{{ store.l('New request', 'Neuer Auftrag') }}</h2>
         <form (submit)="add($event)">
           <div class="t-chips">@for (k of kinds(); track k.id) { <button type="button" class="t-pick" [attr.aria-pressed]="kind() === k.id" (click)="kind.set(k.id)"><i class="bi {{ k.icon }}" aria-hidden="true"></i> {{ k.label }}</button> }</div>
           <label>{{ store.l('What should they do?', 'Was sollen sie tun?') }}<input maxlength="120" [value]="text()" (input)="text.set($any($event.target).value)" [placeholder]="kind() === 'try' ? store.l('One sentence', 'Ein Satz') : store.t(bench()!.hint)" /></label>

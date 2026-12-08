@@ -1,27 +1,41 @@
 import { Component, ViewEncapsulation, computed, inject, linkedSignal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
+import { AdminStore } from './admin/admin-store';
+import { PLACES, Place, WORLDS, placeOf } from './tester-places';
 import { TesterStore } from './tester-store';
 
 @Component({
   selector: 'app-tester-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink],
   encapsulation: ViewEncapsulation.None,
-  styleUrls: ['./tester.scss', './tester-cockpit.scss', './team/team.scss'],
+  styleUrls: ['./tester.scss', './tester-cockpit.scss', './team/team.scss', './admin/admin.scss', './tester-places.scss'],
   template: `
-    <div class="tester" [class.t-nonav]="!nav()" [class.t-isteam]="team()" [attr.lang]="store.s().lang">
+    <div class="tester w-{{ place().world }} s-{{ place().topic }}" [class.t-nonav]="!nav()" [attr.lang]="store.s().lang">
       @if (nav()) {
-        <nav class="t-nav">
-          <a class="t-brand" [routerLink]="items()[0].link" [attr.aria-label]="team() ? 'OpenHD Team' : 'OpenHD Test'"><img src="tester/logo.webp" alt="" /><span>OpenHD<small>{{ team() ? 'Team' : 'Test' }}</small></span></a>
-          @for (x of items(); track x.link) {
-            <a class="t-navitem" [routerLink]="x.link" routerLinkActive="on" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{ exact: x.link === '/test' }"><i class="bi {{ x.icon }}" aria-hidden="true"></i><span>{{ x.label }}</span>@if (x.count) { <b class="t-count">{{ x.count }}</b> }</a>
-          }
-          <a class="t-navitem t-switch" [routerLink]="team() ? '/test' : '/test/team'" [attr.aria-label]="team() ? store.l('Tester view', 'Tester-Ansicht') : store.l('Team view', 'Team-Ansicht')"><i class="bi bi-arrow-left-right" aria-hidden="true"></i><span>{{ team() ? 'Tester' : 'Team' }}<span class="t-long">{{ store.l(' view', '-Ansicht') }}</span></span></a>
-        </nav>
+        <div class="t-side">
+          <div class="t-brand"><img src="tester/logo.webp" alt="" /><span>OpenHD</span></div>
+          <nav class="t-worlds" [attr.aria-label]="store.l('Area', 'Bereich')">
+            @for (w of worlds; track w.id) { <a [routerLink]="w.link" [attr.aria-current]="place().world === w.id ? 'true' : null"><i class="bi {{ w.icon }}" aria-hidden="true"></i><span>{{ store.t(w.label) }}</span></a> }
+          </nav>
+          <nav class="t-nav" [attr.aria-label]="store.l('Pages', 'Seiten')">
+            @for (x of items(); track x.link) {
+              <a class="t-navitem n-{{ x.topic }}" [class.on]="x === place()" [attr.aria-current]="x === place() ? 'page' : null" [routerLink]="x.link"><i class="bi {{ x.icon }}" aria-hidden="true"></i><span>{{ store.t(x.label) }}</span>@if (count(x); as n) { <b class="t-count">{{ n }}</b> }</a>
+            }
+          </nav>
+        </div>
       }
       <div class="t-col">
-        @if (!team() && nav() && store.alarm(); as a) {
+        @if (nav()) {
+          <header class="t-where">
+            <i class="bi {{ place().icon }}" aria-hidden="true"></i>
+            <div><p class="t-crumbs">{{ worldName() }}@if (sub()) { <span aria-hidden="true">›</span> <a [routerLink]="place().link">{{ store.t(place().label) }}</a> }</p>
+              <h1>{{ store.t(sub() ?? place().label) }}</h1></div>
+            @if (!sub()) { <p class="t-hintline">{{ store.t(place().hint) }}</p> }
+          </header>
+        }
+        @if (place().world === 'tester' && nav() && store.alarm(); as a) {
           <section class="t-alarm" role="alert"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i><div><h2>{{ store.l('Do not fly with', 'Nicht fliegen mit') }} {{ store.inline(a.version) }}</h2><p>{{ a.text }}</p></div>
             @if (store.best().id !== a.version) { <a class="t-btn" routerLink="/test" [queryParams]="{ view: 'version' }">{{ store.l('Switch to', 'Wechseln zu') }} {{ store.inline(store.best().id) }}</a> }</section>
         }
@@ -42,24 +56,19 @@ import { TesterStore } from './tester-store';
 })
 export class TesterShell {
   readonly store = inject(TesterStore);
+  private readonly admin = inject(AdminStore);
   private readonly router = inject(Router);
   private readonly url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => e.urlAfterRedirects)), { initialValue: this.router.url });
-  readonly team = computed(() => /^\/test\/team(\/|\?|$)/.test(this.url()));
-  readonly nav = computed(() => this.team() || !!this.store.s().name && this.store.s().setups.length > 0);
-  readonly items = computed(() => {
-    const l = this.store.l.bind(this.store);
-    return this.team() ? [
-      { link: '/test/team/problems', icon: 'bi-inboxes', label: l('Problems', 'Probleme'), count: this.store.all().filter(p => this.store.queue(p) === 'todo').length },
-      { link: '/test/team/tasks', icon: 'bi-crosshair', label: l('Requests', 'Aufträge'), count: 0 },
-      { link: '/test/team/release', icon: 'bi-rocket-takeoff', label: l('Release', 'Freigabe'), count: 0 },
-      { link: '/test/team/values', icon: 'bi-graph-up', label: l('Results', 'Messwerte'), count: 0 },
-    ] : [
-      { link: '/test', icon: 'bi-compass', label: 'Cockpit', count: this.store.openMissions() },
-      { link: '/test/problems', icon: 'bi-exclamation-triangle', label: l('Problems', 'Probleme'), count: 0 },
-      { link: '/test/measure', icon: 'bi-speedometer2', label: l('Measure', 'Messen'), count: 0 },
-      { link: '/test/setups', icon: 'bi-hdd-network', label: 'Hangar', count: 0 },
-    ];
-  });
+  readonly worlds = WORLDS;
+  private readonly here = computed(() => placeOf(this.url()));
+  readonly place = computed(() => this.here().place);
+  readonly sub = computed(() => this.here().sub);
+  readonly worldName = computed(() => this.store.t(WORLDS.find(w => w.id === this.place().world)!.label));
+  readonly nav = computed(() => this.place().world !== 'tester' || !!this.store.s().name && this.store.s().setups.length > 0);
+  readonly items = computed(() => PLACES.filter(p => p.world === this.place().world && (p.link !== '/test/admin/users' || this.admin.canManage())));
+  count(p: Place): number {
+    return p.link === '/test' ? this.store.openMissions() : p.link === '/test/team/problems' ? this.store.all().filter(x => this.store.queue(x) === 'todo').length : 0;
+  }
   /** Asked again on every page. */
   readonly sure = linkedSignal({ source: () => this.url(), computation: () => false });
   restart(): void { this.sure.set(false); this.store.reset(); this.router.navigate(['/test/join']); }

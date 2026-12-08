@@ -8,7 +8,7 @@ import { TesterStore } from './tester-store';
   imports: [RouterLink, TesterSpecs],
   template: `
     <main>
-      <div class="t-head"><h1>Hangar <small>{{ store.l('Your setups', 'Deine Aufbauten') }}</small></h1>
+      <div class="t-head">
         <a class="t-btn t-primary" routerLink="/test/setups/new"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ store.l('New setup', 'Neuer Aufbau') }}</a></div>
       <div class="t-cards">
         @for (x of store.s().setups; track x.id) {

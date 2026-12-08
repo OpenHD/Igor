@@ -24,25 +24,12 @@
   .t-quiet, .t-note { color: var(--soft); font-size: .9em; margin: 0; }
   .t-note:not(:empty) { margin-top: .5rem; }
 
-  // Navigation
-  .t-nav { position: fixed; z-index: 5; inset: auto 0 0; display: flex; background: var(--side); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  .t-brand { display: none; }
-  .t-navitem { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 3.5rem; font-size: .75rem; color: #b4c2cc; i { font-size: 1.2rem; line-height: 1.3; } &.on { color: var(--link); } }
+  // Navigation: see tester-places.scss
   .t-col { display: flex; flex-direction: column; min-height: inherit; margin-left: var(--nav); padding: 1rem; padding-bottom: calc(4.25rem + env(safe-area-inset-bottom)); }
   &.t-nonav .t-col { padding-bottom: 1rem; }
   .t-col > router-outlet { display: none; }
   .t-col > router-outlet + * { display: block; container: page / inline-size; }
-  @media (min-width: 700px) {
-    .t-nav { inset: 0 auto 0 0; width: var(--nav); flex-direction: column; gap: 4px; padding: 10px 6px; border: 0; }
-    .t-navitem { flex: none; min-height: 48px; border-radius: 0; span { display: none; } &:hover { background: #202e3c; } &.on { background: var(--sel); color: #fff; } }
-    .t-brand { display: flex; align-items: center; justify-content: center; gap: 10px; height: 52px; margin-bottom: 8px; img { width: 34px; height: 34px; } span { display: none; font-weight: 700; font-size: 1.1rem; line-height: 1.1; } }
-    .t-col, &.t-nonav .t-col { padding: 1.25rem 1.5rem; }
-  }
-  @media (min-width: 1100px) {
-    .t-nav { padding: 12px 10px; }
-    .t-navitem { flex-direction: row; justify-content: flex-start; gap: 14px; padding: 0 16px; font-size: .95rem; span { display: inline; } }
-    .t-brand { justify-content: flex-start; padding: 0 8px; span { display: block; } }
-  }
+  @media (min-width: 700px) { .t-col, &.t-nonav .t-col { padding: 1.25rem 1.5rem; } }
 
   // Building blocks
   .t-card { min-width: 0; padding: 1rem; border: 1px solid var(--line); background: var(--card); &.on { border-color: #168df3; } }
@@ -92,7 +79,7 @@
   // Problem and measurement: list, details and setup side by side when there is room
   .t-flow { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
   .t-ctx { display: inline-flex; gap: .6rem; min-height: var(--tap); align-items: center; color: var(--soft); b { color: var(--link); } }
-  .t-pickcol h1 { margin-bottom: .8rem; }
+  .t-pickcol h2 { margin-bottom: .8rem; }
   .t-aside { display: none; }
   .t-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
   .t-tiles3 { grid-template-columns: 1fr; }

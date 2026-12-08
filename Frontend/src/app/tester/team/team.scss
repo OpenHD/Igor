@@ -1,15 +1,14 @@
-// For developers: same look in violet, denser.
+// For developers: same look, denser.
 .tester {
   .t-yes { color: var(--green); } .t-no { color: var(--red); } .t-wait { color: var(--amber); }
   .t-inline { display: flex; gap: .6rem; input { flex: 1; min-width: 0; } .t-btn { flex: none; } }
-  &.t-isteam { .t-primary:not(:disabled) { background: #5a41a8; border-color: transparent; color: #fff; } .t-primary:not(:disabled):hover { background: #6b50c0; } .t-link, .t-textlink, .t-back, summary { color: #c9b6ff; } }
 
   // Problems
   .t-desk { display: grid !important; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
-  .t-inbox { min-width: 0; h1 { margin-bottom: .4rem; } }
+  .t-inbox { min-width: 0; .t-new { width: 100%; margin-bottom: .5rem; } }
   .t-filter { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: .7rem 0; }
   .t-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px;
-    a { display: flex; align-items: center; gap: .8rem; min-height: 3.2rem; padding: .4rem .8rem; background: #10293ac0; > span { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.25; } > b { flex: none; font-weight: 600; white-space: nowrap; i { color: var(--soft); margin-right: .2rem; } } &:hover { background: #22406d; } &.on { background: #221f4a; box-shadow: inset 0 0 0 2px var(--cy); } } }
+    a { display: flex; align-items: center; gap: .8rem; min-height: 3.2rem; padding: .4rem .8rem; background: #10293ac0; > span { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.25; } > b { flex: none; font-weight: 600; white-space: nowrap; i { color: var(--soft); margin-right: .2rem; } } &:hover { background: #1b4058; } &.on { background: color-mix(in srgb, var(--cy) 24%, #0a1a26); box-shadow: inset 0 0 0 2px var(--cy); } } }
   .t-flag { flex: none; padding: .1rem .5rem; background: #4a1613; color: #ffb4ae; font-style: normal; font-size: .85em; white-space: nowrap; }
   .t-case { min-width: 0; display: grid; gap: .8rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
   .t-casehead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .8rem; > div:first-child { flex: 1 1 16rem; min-width: 0; } h2 { font-size: 1.3rem; margin: .1rem 0; overflow-wrap: anywhere; } }
@@ -23,7 +22,7 @@
   @container page (min-width: 76rem) { .t-case:not(.t-empty) { grid-template-columns: 1fr 1fr; > .t-casehead { grid-column: 1 / -1; } > .t-decide { grid-column: 1; } > .t-evidence { grid-column: 1; } > .t-talk { grid-column: 2; grid-row: 2 / span 2; } } }
 
   // Requests
-  .t-tasks { display: grid !important; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; h1 { margin-bottom: .8rem; } legend { float: none; margin-bottom: .4rem; } form > .t-primary { justify-self: start; } label input, label select { margin-top: .3rem; } }
+  .t-tasks { display: grid !important; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; legend { float: none; margin-bottom: .4rem; } form > .t-primary { justify-self: start; } label input, label select { margin-top: .3rem; } }
   .t-tasklist { display: grid; gap: .7rem; h2 { margin: 0; } p { margin: .5rem 0 0; } }
   .t-taskhead { display: flex; justify-content: space-between; align-items: start; gap: 1rem; h3 { margin: 0; overflow-wrap: anywhere; } .t-btn { flex: none; } }
   .t-result1 { padding: .4rem .8rem; background: var(--fill); overflow-wrap: anywhere; }

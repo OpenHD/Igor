@@ -1,0 +1,41 @@
+import { Text } from './tester-data';
+
+/** Who a page is for. Testers, the team, and the people who run Igor. */
+export type World = 'tester' | 'team' | 'admin';
+/** What a page is about. Every topic has its own colour, whoever looks at it. */
+export type Topic = 'cockpit' | 'problems' | 'measure' | 'hangar' | 'release' | 'admin';
+const x = (en: string, de: string): Text => ({ en, de });
+
+export const WORLDS: { id: World; link: string; icon: string; label: Text }[] = [
+  { id: 'tester', link: '/test', icon: 'bi-airplane', label: x('Tester', 'Tester') },
+  { id: 'team', link: '/test/team', icon: 'bi-people', label: x('Team', 'Team') },
+  { id: 'admin', link: '/test/admin', icon: 'bi-gear', label: x('Admin', 'Admin') },
+];
+
+export interface Place { link: string; world: World; topic: Topic; icon: string; label: Text; hint: Text; sub?: { match: RegExp; label: Text }[]; }
+export const PLACES: Place[] = [
+  { link: '/test', world: 'tester', topic: 'cockpit', icon: 'bi-compass', label: x('Cockpit', 'Cockpit'), hint: x('Your setup and what to do next', 'Dein Aufbau und was ansteht') },
+  { link: '/test/problems', world: 'tester', topic: 'problems', icon: 'bi-exclamation-triangle', label: x('Problems', 'Probleme'), hint: x('Report something, follow your reports', 'Etwas melden, Meldungen verfolgen'),
+    sub: [{ match: /^new$/, label: x('Report a problem', 'Problem melden') }, { match: /\/edit$/, label: x('Change report', 'Meldung ändern') }, { match: /./, label: x('Problem', 'Problem') }] },
+  { link: '/test/measure', world: 'tester', topic: 'measure', icon: 'bi-speedometer2', label: x('Measure', 'Messen'), hint: x('Enter values and compare versions', 'Werte eintragen und Versionen vergleichen') },
+  { link: '/test/setups', world: 'tester', topic: 'hangar', icon: 'bi-hdd-network', label: x('Hangar', 'Hangar'), hint: x('Your setups', 'Deine Aufbauten'),
+    sub: [{ match: /^new$/, label: x('New setup', 'Neuer Aufbau') }, { match: /./, label: x('Edit setup', 'Aufbau bearbeiten') }] },
+  { link: '/test/team/problems', world: 'team', topic: 'problems', icon: 'bi-inboxes', label: x('Problems', 'Probleme'), hint: x('Everything testers reported', 'Alles, was Tester gemeldet haben'),
+    sub: [{ match: /^new$/, label: x('New problem', 'Neues Problem') }, { match: /\/edit$/, label: x('Edit problem', 'Problem bearbeiten') }] },
+  { link: '/test/team/tasks', world: 'team', topic: 'cockpit', icon: 'bi-crosshair', label: x('Requests', 'Aufträge'), hint: x('Ask testers to try something', 'Tester um etwas bitten') },
+  { link: '/test/team/release', world: 'team', topic: 'release', icon: 'bi-rocket-takeoff', label: x('Release', 'Freigabe'), hint: x('Can this version go out?', 'Kann diese Version raus?') },
+  { link: '/test/team/values', world: 'team', topic: 'measure', icon: 'bi-graph-up', label: x('Results', 'Messwerte'), hint: x('What testers measured', 'Was Tester gemessen haben') },
+  { link: '/test/admin/images', world: 'admin', topic: 'admin', icon: 'bi-hdd-stack', label: x('Images', 'Images'), hint: x('What people can download', 'Was man herunterladen kann'),
+    sub: [{ match: /^new$/, label: x('New image', 'Neues Image') }, { match: /./, label: x('Edit image', 'Image bearbeiten') }] },
+  { link: '/test/admin/categories', world: 'admin', topic: 'admin', icon: 'bi-tags', label: x('Categories', 'Kategorien'), hint: x('How images are grouped', 'Wie Images gruppiert sind') },
+  { link: '/test/admin/lists', world: 'admin', topic: 'admin', icon: 'bi-collection', label: x('Lists', 'Listen'), hint: x('What the ImageWriter loads', 'Was der ImageWriter lädt') },
+  { link: '/test/admin/users', world: 'admin', topic: 'admin', icon: 'bi-person-gear', label: x('Users', 'Benutzer'), hint: x('Who may change what', 'Wer was ändern darf') },
+];
+
+/** The page an address belongs to, and the name of the page below it, if any. */
+export function placeOf(url: string): { place: Place; sub?: Text } {
+  const full = url.split(/[?#]/)[0].replace(/\/$/, ''), path = full === '/test/admin/login' ? '/test/admin/images' : full;
+  const place = PLACES.filter(p => path === p.link || path.startsWith(p.link + '/')).sort((a, b) => b.link.length - a.link.length)[0] ?? PLACES[0];
+  const rest = path.slice(place.link.length + 1);
+  return { place, sub: rest ? place.sub?.find(s => s.match.test(rest))?.label : undefined };
+}

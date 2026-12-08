@@ -10,21 +10,15 @@ import { TesterStore } from './tester-store';
   selector: 'app-tester-thread',
   imports: [RouterLink, TesterSpecs],
   template: `
-    <main class="t-flow">
-      <nav class="t-pickcol t-wide-only" [attr.aria-label]="store.l('Known problems', 'Bekannte Probleme')">
-        <div class="t-tiles">
-          @for (x of store.problems(); track x.id) {
-            <a class="t-tile" [class.on]="x.id === id()" [routerLink]="['/test/problems', x.id]">{{ store.t(x.text) }}</a>
-          }
-        </div>
-      </nav>
+    <main class="t-flow start">
       <div class="t-detail t-card t-thread">
-        <a class="t-back" routerLink="/test/problems"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Problems', 'Probleme') }}</a>
         @if (thread(); as t) {
-          <h1>{{ t.title }}</h1>
+          <h2 class="t-title">{{ t.title }}</h2>
           <p class="t-state {{ group() }}"><b>{{ groupName() }}</b> {{ store.isDone(t.problem) ? store.t(states.confirmed.say) : store.say(t.problem) }}</p>
           @if (needsUpdate()) { <p class="t-quiet">{{ store.l('To check it, first install:', 'Zum Testen erst installieren:') }} {{ store.versionName(store.fixIn(t.problem)) }}</p> }
           @if (t.mine) { <p class="t-quiet">{{ used(t.mine.used) }}@if (store.extras(t.mine.used).length) { · {{ store.extras(t.mine.used).join(' · ') }} }@if (t.mine.file) { · {{ t.mine.file }} }</p> }
+          @if (t.problem.details?.length) { <dl class="t-facts">@for (d of t.problem.details; track $index) { <div><dt>{{ store.detailName(d) }}</dt><dd>{{ store.detailText(d) }}</dd></div> }</dl> }
+          @if (t.mine) { <a class="t-btn t-second" [routerLink]="['/test/problems', t.mine.id, 'edit']"><i class="bi bi-pencil" aria-hidden="true"></i> {{ store.l('Change report', 'Meldung ändern') }}</a> }
           <ol class="t-posts" aria-live="polite">
             @for (p of t.posts; track p.id) {
               <li [class.team]="p.team">
@@ -53,7 +47,7 @@ import { TesterStore } from './tester-store';
             </div>
           </form>
         } @else {
-          <h1>{{ store.l('This problem no longer exists.', 'Dieses Problem gibt es nicht mehr.') }}</h1>
+          <h2>{{ store.l('This problem no longer exists.', 'Dieses Problem gibt es nicht mehr.') }}</h2>
         }
       </div>
       <aside class="t-aside t-card"><app-tester-specs [u]="store.used()!" [title]="store.setupName(store.setup())" /></aside>

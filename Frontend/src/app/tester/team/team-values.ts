@@ -7,7 +7,7 @@ import { TesterStore } from '../tester-store';
   selector: 'app-team-values',
   template: `
     <main>
-      <header class="t-head"><h1>{{ store.l('Results', 'Messwerte') }}</h1>
+      <header class="t-head">
         <div class="t-tabs" role="group" [attr.aria-label]="store.l('Measurement', 'Messung')">@for (b of benchmarks; track b.id) { <button type="button" [attr.aria-pressed]="bench().id === b.id" (click)="bench.set(b); group.set('')">{{ store.t(b.label) }}</button> }</div></header>
       <label class="t-groupsel">{{ store.l('Same hardware', 'Gleiche Hardware') }}<select (change)="group.set($any($event.target).value)">@for (g of groups(); track g) { <option [value]="g" [selected]="g === current()">{{ g }}</option> }</select></label>
       <section class="t-card">

@@ -9,7 +9,7 @@ import { TesterStore } from '../tester-store';
   imports: [RouterLink],
   template: `
     <main>
-      <header class="t-head"><h1>{{ store.l('Release', 'Freigabe') }}</h1>
+      <header class="t-head">
         <div class="t-tabs" role="group" [attr.aria-label]="store.l('Version', 'Version')">@for (v of versions; track v.id) { <button type="button" [attr.aria-pressed]="version() === v.id" (click)="version.set(v.id); said.set(''); sure.set(false)">{{ store.t(v.label) }}</button> }</div></header>
       <section class="t-card t-gate" [class.ready]="ready() === rows().length">
         <div><strong>{{ ready() }}<small>/{{ rows().length }}</small></strong><span>{{ store.l('devices ready', 'Geräte bereit') }}</span></div>

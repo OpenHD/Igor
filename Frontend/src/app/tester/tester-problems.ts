@@ -1,7 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Problem } from './tester-data';
+import { AREAS, Group, Problem, STATUSES } from './tester-data';
 import { TesterStore } from './tester-store';
 
 /** Everything about problems in one place: report one, follow your own, see what is known. */
@@ -10,8 +10,8 @@ import { TesterStore } from './tester-store';
   imports: [RouterLink],
   template: `
     <main>
-      <header class="t-head"><h1>{{ store.l('Problems', 'Probleme') }}</h1>
-        <a class="t-btn t-primary" routerLink="/test/problems/new"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ store.l('Report a problem', 'Problem melden') }}</a></header>
+      <header class="t-head t-end">
+        <a class="t-btn t-primary" routerLink="/test/problems/new"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ store.s().draft ? store.l('Continue your report', 'Meldung fortsetzen') : store.l('Report a problem', 'Problem melden') }}</a></header>
       <nav class="t-views" [attr.aria-label]="store.l('View', 'Ansicht')">
         @for (v of views(); track v.id) {
           <a routerLink="/test/problems" [queryParams]="{ view: v.id }" [attr.aria-current]="view() === v.id ? 'page' : null">{{ v.label }} <b class="t-count">{{ v.count }}</b></a>
@@ -21,10 +21,11 @@ import { TesterStore } from './tester-store';
       @if (view() !== 'mine') { <p class="t-quiet">{{ store.l('For your setup', 'Für deinen Aufbau') }}: {{ store.setupName(store.setup()) }}</p> }
       <ul class="t-plist">
         @for (p of list(); track p.id) {
-          <li>
+          <li class="g-{{ group(p) }}">
+            <i class="t-topic bi {{ icon(p) }}" aria-hidden="true"></i>
             <a [routerLink]="['/test/problems', p.id]"><strong>{{ store.t(p.text) }}</strong>
               @if (view() === 'mine') { <small>{{ store.reported(p) ? store.l('Reported by you', 'Von dir gemeldet') : store.l('You joined in', 'Du machst mit') }} · {{ store.replies(p.id) }}</small> }
-              @else { <small>{{ view() === 'rest' || p.status === 'failed' ? store.say(p) + ' · ' : '' }}{{ store.replies(p.id) }}</small> }
+              @else { <small><span class="t-pill">{{ groupName(p) }}</span> {{ p.status === 'failed' ? store.say(p) + ' · ' : '' }}{{ store.replies(p.id) }}</small> }
             </a>
             @if (view() === 'mine') {
               <div class="t-track4 {{ store.queue(p) }}"><span class="t-prog" aria-hidden="true">@for (n of [1, 2, 3, 4]; track n) { <span [class.on]="n <= store.step(p)"></span> }</span><b>{{ progress(p) }}</b></div>
@@ -59,6 +60,12 @@ export class TesterProblems {
     { id: 'rest', label: this.store.l('Later or fixed', 'Später oder behoben'), count: this.lists().rest.length },
   ]);
   readonly list = computed(() => { const q = this.search().trim().toLowerCase(); return this.lists()[this.view()].filter(p => this.store.t(p.text).toLowerCase().includes(q)); });
+  group(p: Problem): Group { return this.store.isDone(p) ? 'done' : STATUSES[p.status].group; }
+  groupName(p: Problem): string {
+    const l = this.store.l.bind(this.store);
+    return { need: l('We need you', 'Wir brauchen dich'), test: l('Please test', 'Bitte testen'), open: l('Open', 'Offen'), later: this.store.say(p), done: l('Fixed', 'Behoben') }[this.group(p)];
+  }
+  icon(p: Problem): string { return AREAS.find(a => a.id === this.store.areas(p)[0])!.icon; }
   progress(p: Problem): string {
     const l = this.store.l.bind(this.store);
     if (this.store.queue(p) === 'later') return this.store.say(p);
