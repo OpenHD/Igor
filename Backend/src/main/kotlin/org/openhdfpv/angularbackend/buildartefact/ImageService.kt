@@ -6,6 +6,7 @@ import org.openhdfpv.angularbackend.special.EntityNotFoundException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.openhdfpv.angularbackend.requeststats.LogRequest
+import org.openhdfpv.angularbackend.release.ImageStore
 import org.springframework.stereotype.Service
 import org.springframework.web.context.request.RequestAttributes
 import org.springframework.web.context.request.RequestContextHolder
@@ -18,7 +19,8 @@ import org.slf4j.LoggerFactory
 class ImageService(
     private val buildImagesRepository: BuildImagesRepository,
     private val imageListService: ImageListService, // Instead of ImagesListRepository
-    private val osCategoryService: OsCategoryService
+    private val osCategoryService: OsCategoryService,
+    private val imageStore: ImageStore
 ) {
 
     private val logger = LoggerFactory.getLogger(ImageService::class.java)
@@ -45,7 +47,7 @@ class ImageService(
     }
 
     fun findBySha256(sha256: String): ImageEntity? =
-        buildImagesRepository.findByExtractSha256(sha256)
+        buildImagesRepository.findFirstByIsDeletedFalseAndExtractSha256(sha256)
 
     fun findById(id: UUID): ImageEntity =
         buildImagesRepository.findById(id)
@@ -244,6 +246,7 @@ class ImageService(
      * Check if a URL is reachable
      */
     private fun isUrlReachable(url: String): Boolean {
+        if (imageStore.owns(url)) return imageStore.exists(url)
         return try {
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 5000

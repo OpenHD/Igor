@@ -1,5 +1,7 @@
 package org.openhdfpv.angularbackend.security
 
+import org.openhdfpv.angularbackend.release.CiTokenFilter
+import org.openhdfpv.angularbackend.release.CiTokenService
 import org.openhdfpv.angularbackend.user.UserService
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -33,7 +35,8 @@ class SecurityConfig(
     private val userService: UserService,
     private val jwtUtil: JwtUtil,
     private val rateLimitFilter: RateLimitFilter,
-    private val passwordEncoder: PasswordEncoder
+    private val passwordEncoder: PasswordEncoder,
+    private val ciTokenService: CiTokenService
 ) {
 
     @Bean
@@ -82,6 +85,9 @@ class SecurityConfig(
                     // IP addresses and statistics: not for every account
                     .requestMatchers("/requests", "/requests/**", "/download/image/summary")
                     .hasAnyAuthority("ADMIN", "OWNER")
+                    .requestMatchers("/api/ci/**").hasAuthority(CiTokenFilter.AUTHORITY)
+                    .requestMatchers("/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**")
+                    .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers(
                         "/api/auth/**",
                         "/image_list/**",
@@ -104,6 +110,7 @@ class SecurityConfig(
             }
             .authenticationProvider(authenticationProvider())
             .addFilterBefore(JwtFilter(jwtUtil, userService), UsernamePasswordAuthenticationFilter::class.java)
+            .addFilterBefore(CiTokenFilter(ciTokenService), JwtFilter::class.java)
             .addFilterBefore(rateLimitFilter, JwtFilter::class.java)
         return http.build()
     }

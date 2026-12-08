@@ -44,6 +44,15 @@ dependencies {
     implementation("org.postgresql:postgresql")
     runtimeOnly("com.h2database:h2")
 
+    // Image storage (S3)
+    implementation(platform("software.amazon.awssdk:bom:2.60.1"))
+    implementation("software.amazon.awssdk:s3") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+    }
+    implementation("software.amazon.awssdk:url-connection-client")
+
     // GraphQL
     implementation("com.graphql-java:graphql-java-extended-scalars")
 
@@ -55,6 +64,7 @@ dependencies {
     // Utilities
     implementation("org.jspecify:jspecify:1.0.1")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
+    implementation("tools.jackson.module:jackson-module-kotlin") // Jackson 3, used by Spring Boot 4
     implementation("org.apache.httpcomponents.client5:httpclient5")
     implementation("org.apache.httpcomponents.core5:httpcore5")
     implementation("org.springframework.retry:spring-retry:2.0.13")

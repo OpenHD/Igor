@@ -10,7 +10,8 @@ import java.util.UUID
 
 @Repository
 interface BuildImagesRepository : JpaRepository<ImageEntity, UUID> {
-    fun findByExtractSha256(extractSha256: String): ImageEntity?
+    // Several images may have the same content
+    fun findFirstByIsDeletedFalseAndExtractSha256(extractSha256: String): ImageEntity?
 
     // In the database, so that simultaneous downloads are all counted
     @Transactional

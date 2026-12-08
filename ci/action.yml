@@ -1,0 +1,35 @@
+name: Publish to Igor
+description: Uploads OpenHD images to Igor and publishes them as nightly, testing version or release
+inputs:
+  url: {description: Address of Igor, required: true}
+  token: {description: CI token created in Igor, required: true}
+  channel: {description: "nightly, testing or release", required: true}
+  version: {description: "e.g. 2.7.0-nightly.20261208", required: true}
+  files: {description: "Image files, one per line; leave empty to publish a draft", default: ''}
+  category: {description: Group in the ImageWriter, default: ''}
+  name: {description: Name in the ImageWriter, default: ''}
+  description: {description: Text in the ImageWriter, default: ''}
+  icon: {description: Address of the icon, default: ''}
+  draft: {description: "true: upload only, publish in a later step", default: 'false'}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # Only as environment variables: inserted into the script, inputs could run commands
+      env:
+        IGOR_URL: ${{ inputs.url }}
+        IGOR_TOKEN: ${{ inputs.token }}
+        CHANNEL: ${{ inputs.channel }}
+        VERSION: ${{ inputs.version }}
+        FILES: ${{ inputs.files }}
+        CATEGORY: ${{ inputs.category }}
+        NAME: ${{ inputs.name }}
+        DESCRIPTION: ${{ inputs.description }}
+        ICON: ${{ inputs.icon }}
+        DRAFT: ${{ inputs.draft }}
+        SCRIPT: ${{ github.action_path }}/igor-publish.sh
+      run: |
+        args=(--channel "$CHANNEL" --version "$VERSION" --category "$CATEGORY" --name "$NAME" --description "$DESCRIPTION" --icon "$ICON")
+        [ "$DRAFT" != true ] || args+=(--draft)
+        mapfile -t files < <(grep -v '^[[:space:]]*$' <<<"$FILES" || true)
+        bash "$SCRIPT" "${args[@]}" -- "${files[@]}"

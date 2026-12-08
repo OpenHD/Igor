@@ -29,6 +29,40 @@ Never run the `dev` profile on real data: it recreates the database at every sta
 The rate limits (10 logins per minute and address) rely on `X-Forwarded-For`: the ingress must overwrite
 that header, not pass on what the client sent. If the ingress hides the real address, all users share one limit.
 
+## Image storage (S3)
+
+Any S3-compatible server. Without `S3_BUCKET` Igor works as before, but CI cannot publish.
+
+| Variable | |
+|---|---|
+| `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | bucket and login (secret) |
+| `S3_ENDPOINT` | address used by the backend |
+| `S3_UPLOAD_ENDPOINT` | address used by CI, if different |
+| `S3_DOWNLOAD_URL` | public address of the bucket; objects must be readable without login |
+| `S3_REGION` | default `us-east-1` |
+| `S3_CREATE_BUCKET` | `true` creates the bucket (default `false`) |
+| `NIGHTLY_KEEP_DAYS`, `NIGHTLY_KEEP_COUNT` | a nightly is deleted once it is older than 30 days and not among the newest 3 |
+
+## Publishing from CI
+
+Create a token in Igor under “Releases” and store it as a secret of the pipeline. Then, in GitHub Actions:
+
+    - uses: OpenHD/Igor/ci@main
+      with:
+        url: https://igor.example.org
+        token: ${{ secrets.IGOR_TOKEN }}
+        channel: nightly            # or testing, release
+        version: 2.7.0-nightly.${{ github.run_number }}
+        category: Raspberry Pi
+        files: deploy/openhd-pi-${{ github.run_number }}.img.xz
+
+Elsewhere use `ci/igor-publish.sh`. File names must be unique, so put the version into them.
+Files go straight to S3 (at most 5 GiB each); Igor checks size and checksum before publishing.
+Several jobs can fill one version with `draft: true`; a last step without files publishes it.
+
+The ImageWriter lists are `/image_lists/nightly`, `/image_lists/testing` and `/image_lists/release`.
+Admins can move a version to another channel (“Releases”) without building it again.
+
 ## Frontend settings
 
 | Variable | |

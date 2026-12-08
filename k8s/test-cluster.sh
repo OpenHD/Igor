@@ -21,6 +21,13 @@ up() {
     --from-literal=db-password="$(openssl rand -hex 16)" \
     --from-literal=jwt-secret="$(openssl rand -hex 32)" \
     --from-literal=admin-password="$(openssl rand -hex 8)"
+  if ! k get secret igor-s3 >/dev/null 2>&1; then
+    local key; key=$(openssl rand -hex 24)
+    # Downloads are public, everything else needs the key
+    k create secret generic igor-s3 --from-literal=secret-key="$key" --from-literal=s3.json='{"identities":[
+      {"name":"igor","credentials":[{"accessKey":"igor","secretKey":"'"$key"'"}],"actions":["Admin","Read","Write","List"]},
+      {"name":"anonymous","actions":["Read:igor-images"]}]}'
+  fi
   deploy
 }
 
@@ -31,6 +38,7 @@ deploy() {
   k apply -k k8s/test
   k rollout restart deployment/backend deployment/frontend
   k rollout status statefulset/postgres --timeout=300s
+  k rollout status statefulset/s3 --timeout=300s
   k rollout status deployment/backend --timeout=300s
   k rollout status deployment/frontend --timeout=300s
   echo "Ready: http://igor.localhost:$PORT (user admin, password: $0 password)"
