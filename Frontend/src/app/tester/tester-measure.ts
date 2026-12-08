@@ -41,7 +41,7 @@ import { BENCHMARKS, MCS, Radio, UNKNOWN, VERSIONS, WIDTHS, isWorse, median } fr
           }
           @if (worse()) {
             <div class="t-warn"><p><strong>{{ store.l('Worse than the stable version', 'Schlechter als die stabile Version') }}</strong></p>
-              <a class="t-btn t-outline" routerLink="/test/problem" [queryParams]="{ area: b.id === 'latency' ? 'picture' : 'radio', new: 1, text: problemText() }">{{ store.l('Report as a problem', 'Als Problem melden') }}</a></div>
+              <a class="t-btn t-outline" routerLink="/test/problems/new" [queryParams]="{ area: b.id === 'latency' ? 'picture' : 'radio', new: 1, text: problemText() }">{{ store.l('Report as a problem', 'Als Problem melden') }}</a></div>
           }
           <a class="t-btn t-primary" routerLink="/test">{{ store.l('Done', 'Fertig') }}</a>
         } @else {

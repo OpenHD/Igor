@@ -18,18 +18,19 @@ interface State {
   states: Record<string, TeamState>; merged: Record<string, string>; warnings: Record<string, string>;
   tasks: Task[]; closedTasks: string[]; taskAnswers: TaskAnswer[];
 }
-const KEY = 'igor-tester-mockup-3', OLD_KEY = 'igor-tester-mockup-2';
+const KEY = 'igor-tester-mockup-4', OLD_KEYS = ['igor-tester-mockup-3', 'igor-tester-mockup-2'];
 const copy = (s: Station): Station => ({ ...s, modules: [...s.modules], parts: s.parts?.map(p => ({ ...p })) });
 
 function fresh(): State {
-  const de = typeof navigator !== 'undefined' && navigator.language?.startsWith('de');
-  return { lang: de ? 'de' : 'en', name: '', stations: [], setups: [], active: '', works: [], meToo: [], checks: {},
+  return { lang: 'en', name: '', stations: [], setups: [], active: '', works: [], meToo: [], checks: {},
            reports: [], posts: [], measurements: [], radio: { ...EXAMPLE_RADIO }, hintClosed: false, states: {},
            merged: {}, warnings: {}, tasks: [], closedTasks: [], taskAnswers: [] };
 }
 function load(): State {
   try {
-    const state: State = { ...fresh(), ...JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY) ?? '{}') };
+    const now = localStorage.getItem(KEY), old = OLD_KEYS.map(k => localStorage.getItem(k)).find(Boolean);
+    const state: State = { ...fresh(), ...JSON.parse(now ?? old ?? '{}') };
+    if (!now) state.lang = 'en'; // the preview is shown to everyone now; German is one tap away
     // Setups from the first preview had no pictures and could leave things out.
     state.stations = state.stations.map(x => ({ ...x, picture: x.picture || PICTURES[x.side][0],
       modules: x.modules.length ? x.modules : [UNKNOWN], camera: x.camera || (x.side === 'air' ? UNKNOWN : '') }));
@@ -66,9 +67,20 @@ export class TesterStore {
     const r = this.s().reports.find(x => x.id === id);
     return r?.used.air.id === u.air.id && r.used.ground.id === u.ground.id;
   }
+  reported(p: Problem): boolean { return this.s().reports.some(r => this.resolve(r.id) === p.id); }
+  /** Reported by this tester, or they said something about it. With any setup. */
+  readonly myProblems = computed(() => {
+    const s = this.s(), ids = [...s.reports.map(x => x.id), ...s.posts.filter(x => !x.team).map(x => x.problem), ...[...s.meToo, ...Object.keys(s.checks)].map(x => x.split('@')[0])].map(x => this.resolve(x));
+    return this.all().filter(p => ids.includes(p.id));
+  });
+  /** 1 reported, 2 the team is on it, 3 to be tested, 4 fixed. */
+  step(p: Problem): number {
+    const g = STATUSES[p.status].group;
+    return this.isDone(p) ? 4 : g === 'test' ? 3 : g === 'need' || p.owner || p.status === 'failed' ? 2 : 1;
+  }
   inGroup(g: Group): Problem[] { return this.problems().filter(p => STATUSES[p.status].group === g); }
   /** The sentence under a problem: the team's question, else what the state means. */
-  say(p: Problem): string { return p.ask ? this.t(p.ask) : this.t(STATUSES[p.status].say).replace('{v}', this.versionName(this.fixIn(p))); }
+  say(p: Problem): string { return p.ask ? this.t(p.ask) : this.t(STATUSES[p.status].say).replace('{v}', this.inline(this.fixIn(p))); }
   fixIn(p: Problem): string { return p.fixIn ?? VERSIONS[0].id; }
   confirmed(p: Problem): number { return POSTS.filter(x => x.problem === p.id && x.kind === 'fixed').length + (this.check(p) === 'yes' ? 1 : 0); }
   isDone(p: Problem): boolean { return p.status === 'confirmed' || STATUSES[p.status].group === 'test' && this.confirmed(p) >= CONFIRMATIONS; }
@@ -127,10 +139,10 @@ export class TesterStore {
   readonly missions = computed<Mission[]>(() => {
     const u = this.used();
     if (!u) return [];
-    const install = (v: string) => `${this.l('First install', 'Erst installieren')}: ${this.versionName(v)}`;
+    const install = (v: string) => this.l(`Install ${this.inline(v)} first`, `Erst installieren: ${this.versionName(v)}`);
     const list: Mission[] = [];
     if (this.outdated()) list.push({ id: 'update', kind: 'update', icon: 'bi-box-arrow-in-down', done: false, locked: '',
-      title: `${this.t(this.best().label)} ${this.l('install', 'installieren')}`, sub: this.l('New version', 'Neue Version') });
+      title: this.l(`Install ${this.inline(this.best().id)}`, `${this.best().label.de} installieren`), sub: this.l('New version', 'Neue Version') });
     for (const p of this.inGroup('need')) {
       const since = this.s().states[p.id]?.asked ?? 0;
       list.push({ id: p.id, kind: 'need', icon: 'bi-chat-dots', title: this.say(p), sub: this.t(p.text), problem: p, locked: '',
@@ -204,6 +216,8 @@ export class TesterStore {
   }
   modules(x: Station): string { return x.modules.length === 1 ? this.word(x.modules[0]) : modulesText(x.modules.map(m => this.word(m))); }
   station(x: Station): string { return `${x.device} · ${this.modules(x)}`; }
+  /** In the middle of a sentence. */
+  inline(id: string): string { const n = this.versionName(id); return this.s().lang === 'en' ? n.charAt(0).toLowerCase() + n.slice(1) : n; }
   versionName(id: string): string { return id === UNKNOWN ? this.word(id) : this.t((VERSIONS.find(v => v.id === id) ?? VERSIONS[0]).label); }
   /** "Test version 12" or, if the two sides differ, both. */
   versionsText(u: Snapshot): string {
@@ -284,7 +298,7 @@ export class TesterStore {
   }
   replies(id: string): string {
     const n = this.thread(id)?.posts.length ?? 0;
-    return n ? `${n} ${n === 1 ? this.l('reply', 'Antwort') : this.l('replies', 'Antworten')}` : this.l('Reply', 'Antworten');
+    return n ? `${n} ${n === 1 ? this.l('reply', 'Antwort') : this.l('replies', 'Antworten')}` : this.l('No replies yet', 'Noch keine Antworten');
   }
   teamReply(problem: string, text: string): void {
     this.set({ posts: [...this.s().posts, { id: `t${Date.now()}`, problem, kind: 'note', text, file: '', team: true }] });

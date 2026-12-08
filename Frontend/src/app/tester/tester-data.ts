@@ -10,7 +10,7 @@ export const DEVICES = ['X20', 'X21', 'Raspberry Pi', 'Radxa Zero 3W', 'Rock 5',
 export const AREAS: { id: Area; icon: string; label: Text }[] = [
   { id: 'picture', icon: 'bi-camera-video', label: x('Picture', 'Bild') },
   { id: 'radio', icon: 'bi-broadcast', label: x('Radio link', 'Funk') },
-  { id: 'telemetry', icon: 'bi-speedometer2', label: x('Telemetry', 'Telemetrie') },
+  { id: 'telemetry', icon: 'bi-activity', label: x('Telemetry', 'Telemetrie') },
   { id: 'recording', icon: 'bi-record-circle', label: x('Recording', 'Aufnahme') },
   { id: 'start', icon: 'bi-power', label: x('Starting up', 'Start') },
   { id: 'ui', icon: 'bi-phone', label: x('Menus', 'Bedienung') },

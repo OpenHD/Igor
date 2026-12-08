@@ -8,7 +8,7 @@ import { TesterStore } from './tester-store';
   imports: [RouterLink, TesterSpecs],
   template: `
     <main>
-      <div class="t-head"><h1>{{ store.l('My setups', 'Meine Aufbauten') }}</h1>
+      <div class="t-head"><h1>Hangar <small>{{ store.l('Your setups', 'Deine Aufbauten') }}</small></h1>
         <a class="t-btn t-primary" routerLink="/test/setups/new"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ store.l('New setup', 'Neuer Aufbau') }}</a></div>
       <div class="t-cards">
         @for (x of store.s().setups; track x.id) {
@@ -28,6 +28,6 @@ export class TesterSetups {
   readonly store = inject(TesterStore);
   private readonly router = inject(Router);
   // Only known pages, never an address from the link itself.
-  readonly back = ['/test/problem', '/test/measure'].find(p => p === inject(ActivatedRoute).snapshot.queryParamMap.get('back')) ?? '/test';
+  readonly back = ['/test/problems/new', '/test/measure'].find(p => p === inject(ActivatedRoute).snapshot.queryParamMap.get('back')) ?? '/test';
   pick(id: string): void { this.store.set({ active: id }); this.router.navigate([this.back]); }
 }

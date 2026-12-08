@@ -1,6 +1,8 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, linkedSignal, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { UNKNOWN } from './tester-data';
 import { TesterSpecs } from './tester-specs';
 import { Mission, TesterStore } from './tester-store';
 
@@ -21,34 +23,29 @@ import { Mission, TesterStore } from './tester-store';
         </div>
       </header>
 
-      @if (store.alarm(); as a) {
-        <section class="t-alarm" role="alert"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i><div><h2>{{ store.l('Do not fly with', 'Nicht fliegen mit') }} {{ store.versionName(a.version) }}</h2><p>{{ a.text }}</p></div>
-          @if (store.best().id !== a.version) { <button type="button" class="t-btn t-second" (click)="view.set('version')">{{ store.l('Switch to', 'Wechseln zu') }} {{ store.t(store.best().label) }}</button> }</section>
-      }
-
-      <section class="t-bridge" [class.good]="store.works()">
+      <section class="t-bridge" [class.good]="store.works() && !store.alarm()">
         <app-tester-specs [u]="store.used()!">
           <div class="t-console">
             <div class="t-beam" aria-hidden="true"></div>
-            <h2>{{ store.l('How is it going?', 'Wie läuft es?') }}</h2>
+            <h2>{{ question() }}</h2>
             <div class="t-two">
-              <button type="button" class="t-big t-good" [class.on]="store.works()" [attr.aria-pressed]="store.works()" (click)="store.toggleWorks()">
+              <button type="button" class="t-big t-good" [class.on]="store.works()" [disabled]="!!store.alarm()" [attr.aria-pressed]="store.works()" (click)="store.toggleWorks()">
                 <i class="bi" [class.bi-hand-thumbs-up]="!store.works()" [class.bi-check-lg]="store.works()" aria-hidden="true"></i>{{ store.l('Works', 'Läuft') }}</button>
-              <a class="t-big t-bad" routerLink="/test/problem"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>{{ store.l('Problem', 'Problem') }}</a>
+              <a class="t-big t-bad" routerLink="/test/problems/new"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>{{ store.l('Problem', 'Problem') }}</a>
             </div>
-            <p class="t-note" aria-live="polite">{{ store.works() ? store.l('Thanks! Tap again to undo.', 'Danke! Nochmal tippen zum Zurücknehmen.') : store.l('One tap is enough.', 'Einmal tippen reicht.') }}</p>
+            <p class="t-note" aria-live="polite">{{ store.alarm() ? store.l('Locked because of the flight warning.', 'Wegen der Flugwarnung gesperrt.') : store.works() ? store.l('Thanks! Tap again to undo.', 'Danke! Nochmal tippen zum Zurücknehmen.') : store.l('One tap is enough.', 'Einmal tippen reicht.') }}</p>
           </div>
         </app-tester-specs>
       </section>
 
-      <div class="t-views" role="group" [attr.aria-label]="store.l('View', 'Ansicht')">
+      <nav class="t-views" [attr.aria-label]="store.l('View', 'Ansicht')">
         @for (v of views(); track v.id) {
-          <button type="button" [attr.aria-pressed]="view() === v.id" (click)="view.set(v.id)">{{ v.label }}@if (v.count) { <b class="t-count">{{ v.count }}</b> }</button>
+          <a routerLink="/test" [queryParams]="{ view: v.id }" [attr.aria-current]="view() === v.id ? 'page' : null">{{ v.label }}@if (v.count) { <b class="t-count">{{ v.count }}</b> }</a>
         }
         @if (view() === 'missions' && store.missions().length) {
           <div class="t-prog" role="img" [attr.aria-label]="doneCount() + ' / ' + store.missions().length">@for (m of store.missions(); track m.id) { <span [class.on]="$index < doneCount()"></span> }</div>
         }
-      </div>
+      </nav>
 
       @switch (view()) {
         @case ('missions') {
@@ -59,7 +56,7 @@ import { Mission, TesterStore } from './tester-store';
               @if (m.id === current()?.id) {
                 <div class="t-brief t-card"><div class="t-briefbody">
                   <small class="t-label">{{ kindName(m) }}</small>
-                  <h2>{{ m.title }}</h2><p class="t-quiet">{{ m.sub }}</p>
+                  <div class="t-briefhead"><h2>{{ m.title }}</h2><p class="t-quiet">{{ m.sub }}</p></div>
                   @if (m.locked) {
                     <p class="t-first">{{ m.locked }}</p>
                   } @else if (m.kind === 'update') {
@@ -90,27 +87,6 @@ import { Mission, TesterStore } from './tester-store';
             } @empty { <p class="t-card t-quiet">{{ store.l('Nothing to do. Enjoy flying!', 'Gerade nichts zu tun. Guten Flug!') }}</p> }
           </section>
         }
-        @case ('known') {
-          <section class="t-card t-kno">
-            <ul class="t-known">
-              @for (p of store.inGroup('open'); track p.id) {
-                <li><a [routerLink]="['/test/problems', p.id]">{{ store.t(p.text) }}<small>{{ p.status === 'failed' ? store.say(p) + ' · ' : '' }}{{ store.replies(p.id) }}</small></a>
-                  @if (p.mine) { <span class="t-tag">{{ store.l('From you', 'Von dir') }}</span> } @else {
-                  <span class="t-mebuttons">
-                  <button type="button" class="t-me" [class.on]="store.isMeToo(p)" [attr.aria-pressed]="store.isMeToo(p)" (click)="store.toggleMeToo(p)">
-                    @if (store.isMeToo(p)) { <i class="bi bi-check-lg" aria-hidden="true"></i> }{{ store.l('Me too', 'Ich auch') }}</button>
-                  <a class="t-me" [routerLink]="['/test/problems', p.id]" [queryParams]="{ but: 1 }">{{ store.l('But …', 'Aber …') }}</a></span> }</li>
-              } @empty { <li class="t-quiet">{{ store.l('Nothing known for your devices.', 'Für deine Geräte ist nichts bekannt.') }}</li> }
-            </ul>
-            @for (g of folded; track g.group) {
-              @if (store.inGroup(g.group).length) {
-                <details><summary>{{ store.l(g.en, g.de) }} ({{ store.inGroup(g.group).length }})</summary>
-                  <ul class="t-known">@for (p of store.inGroup(g.group); track p.id) { <li><a [routerLink]="['/test/problems', p.id]">{{ store.t(p.text) }}<small>{{ store.say(p) }}</small></a></li> }</ul>
-                </details>
-              }
-            }
-          </section>
-        }
         @default { <section class="t-card t-version"><h2>{{ store.t(store.best().label) }}</h2><ng-container [ngTemplateOutlet]="version" /></section> }
       }
 
@@ -134,13 +110,19 @@ import { Mission, TesterStore } from './tester-store';
 })
 export class TesterHome {
   readonly store = inject(TesterStore);
-  readonly folded = [{ group: 'later', en: 'Later', de: 'Später' }, { group: 'done', en: 'Fixed', de: 'Behoben' }] as const;
   readonly loaded = signal('');
   readonly note = signal('');
-  readonly view = signal<'missions' | 'known' | 'version'>('missions');
+  private readonly route = inject(ActivatedRoute);
+  private readonly params = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+  readonly view = computed(() => this.params().get('view') === 'version' ? 'version' : 'missions');
+  /** Says exactly what a tap on "works" confirms. */
+  readonly question = computed(() => {
+    const u = this.store.used()!, v = u.air.version;
+    const what = v === u.ground.version && v !== UNKNOWN ? this.store.inline(v) : '';
+    return what ? this.store.l(`Does ${what} work for you?`, `Läuft ${what} bei dir?`) : this.store.l('Does this setup work for you?', 'Läuft dieser Aufbau bei dir?');
+  });
   readonly views = computed(() => [
     { id: 'missions' as const, label: this.store.l('Missions', 'Missionen'), count: this.store.openMissions() },
-    { id: 'known' as const, label: this.store.l('Known problems', 'Bekannte Probleme'), count: 0 },
     { id: 'version' as const, label: this.store.t(this.store.best().label), count: 0 },
   ]);
   /** Another setup starts with its own first mission. */

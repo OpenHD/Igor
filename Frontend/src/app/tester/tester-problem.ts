@@ -16,18 +16,19 @@ import { AREAS } from './tester-data';
         <i class="bi bi-check-circle" aria-hidden="true"></i>
         <h1>{{ store.l('Thanks, got it!', 'Danke, ist notiert!') }}</h1>
         <p>{{ store.l('We will ask you again once it should be fixed.', 'Wir fragen dich wieder, sobald es behoben sein sollte.') }}</p>
-        <a class="t-btn t-primary" routerLink="/test" replaceUrl>{{ store.l('Done', 'Fertig') }}</a>
+        <div class="t-donebuttons"><a class="t-btn t-primary" routerLink="/test" replaceUrl>{{ store.l('Done', 'Fertig') }}</a>
+        <a class="t-btn t-second" routerLink="/test/problems" [queryParams]="{ view: 'mine' }" replaceUrl>{{ store.l('My reports', 'Meine Meldungen') }}</a></div>
       </main>
     } @else {
       <main class="t-flow" [class.start]="step() === 'area'">
         <div class="t-pickcol" [class.t-wide-only]="step() !== 'area'">
-          <a class="t-ctx" routerLink="/test/setups" [queryParams]="{ back: '/test/problem' }">{{ store.setupName(store.setup()) }} <b>{{ store.l('Switch', 'Wechseln') }}</b></a>
+          <a class="t-ctx" routerLink="/test/setups" [queryParams]="{ back: '/test/problems/new' }">{{ store.setupName(store.setup()) }} <b>{{ store.l('Switch', 'Wechseln') }}</b></a>
           <h1>{{ store.l('What is wrong?', 'Wo klemmt es?') }}</h1>
           <div class="t-tiles">
             @for (a of areas; track a.id) {
-              <a class="t-tile" [class.on]="areaId() === a.id" routerLink="/test/problem" [queryParams]="{ area: a.id }" (click)="clear()"><i class="bi {{ a.icon }}" aria-hidden="true"></i>{{ store.t(a.label) }}</a>
+              <a class="t-tile" [class.on]="areaId() === a.id" routerLink="/test/problems/new" [queryParams]="{ area: a.id }" (click)="clear()"><i class="bi {{ a.icon }}" aria-hidden="true"></i>{{ store.t(a.label) }}</a>
             }
-            <a class="t-tile" [class.on]="areaId() === 'other'" routerLink="/test/problem" [queryParams]="{ area: 'other', new: 1 }" (click)="clear()"><i class="bi bi-three-dots" aria-hidden="true"></i>{{ store.l('Something else', 'Etwas anderes') }}</a>
+            <a class="t-tile" [class.on]="areaId() === 'other'" routerLink="/test/problems/new" [queryParams]="{ area: 'other', new: 1 }" (click)="clear()"><i class="bi bi-three-dots" aria-hidden="true"></i>{{ store.l('Something else', 'Etwas anderes') }}</a>
           </div>
         </div>
         @if (step() !== 'area') {
@@ -41,7 +42,7 @@ import { AREAS } from './tester-data';
                 <a class="t-row" [routerLink]="['/test/problems', p.id]"><span>{{ store.t(p.text) }}<small>{{ store.replies(p.id) }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
               }
             </div>
-            <a class="t-btn t-outline" routerLink="/test/problem" [queryParams]="{ area: areaId(), new: 1 }">{{ store.l('No, something different', 'Nein, etwas anderes') }}</a>
+            <a class="t-btn t-outline" routerLink="/test/problems/new" [queryParams]="{ area: areaId(), new: 1 }">{{ store.l('No, something different', 'Nein, etwas anderes') }}</a>
           }
           @default {
             <h2><label for="t-what">{{ store.l('What happens?', 'Was passiert?') }}</label></h2>
@@ -57,7 +58,7 @@ import { AREAS } from './tester-data';
         }
         </div>
         }
-        <aside class="t-aside t-card"><app-tester-specs [u]="store.used()!" [title]="store.setupName(store.setup())" back="/test/problem" /></aside>
+        <aside class="t-aside t-card"><app-tester-specs [u]="store.used()!" [title]="store.setupName(store.setup())" back="/test/problems/new" /></aside>
       </main>
     }`,
 })

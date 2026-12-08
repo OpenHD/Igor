@@ -1,4 +1,4 @@
-import { Component, ViewEncapsulation, computed, inject } from '@angular/core';
+import { Component, ViewEncapsulation, computed, inject, linkedSignal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -21,12 +21,20 @@ import { TesterStore } from './tester-store';
         </nav>
       }
       <div class="t-col">
+        @if (!team() && nav() && store.alarm(); as a) {
+          <section class="t-alarm" role="alert"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i><div><h2>{{ store.l('Do not fly with', 'Nicht fliegen mit') }} {{ store.inline(a.version) }}</h2><p>{{ a.text }}</p></div>
+            @if (store.best().id !== a.version) { <a class="t-btn" routerLink="/test" [queryParams]="{ view: 'version' }">{{ store.l('Switch to', 'Wechseln zu') }} {{ store.inline(store.best().id) }}</a> }</section>
+        }
         <router-outlet />
         <footer class="t-foot">
           <span>{{ store.l('Preview. Nothing is sent.', 'Vorschau. Es wird nichts gesendet.') }}</span>
           <button type="button" (click)="store.set({ lang: store.s().lang === 'de' ? 'en' : 'de' })">{{ store.s().lang === 'de' ? 'English' : 'Deutsch' }}</button>
           @if (store.s().name) {
-            <button type="button" (click)="restart()">{{ store.l('Start over', 'Neu anfangen') }}</button>
+            @if (sure()) {
+              <span class="t-sure" role="alert">{{ store.l('Delete all your setups and reports?', 'Alle deine Aufbauten und Meldungen löschen?') }}
+                <button type="button" class="t-danger" (click)="restart()">{{ store.l('Yes, delete', 'Ja, löschen') }}</button>
+                <button type="button" (click)="sure.set(false)">{{ store.l('Cancel', 'Abbrechen') }}</button></span>
+            } @else { <button type="button" (click)="sure.set(true)">{{ store.l('Start over', 'Neu anfangen') }}</button> }
           }
         </footer>
       </div>
@@ -47,10 +55,12 @@ export class TesterShell {
       { link: '/test/team/values', icon: 'bi-graph-up', label: l('Results', 'Messwerte'), count: 0 },
     ] : [
       { link: '/test', icon: 'bi-compass', label: 'Cockpit', count: this.store.openMissions() },
-      { link: '/test/problem', icon: 'bi-exclamation-triangle', label: l('Problem', 'Problem'), count: 0 },
+      { link: '/test/problems', icon: 'bi-exclamation-triangle', label: l('Problems', 'Probleme'), count: 0 },
       { link: '/test/measure', icon: 'bi-speedometer2', label: l('Measure', 'Messen'), count: 0 },
       { link: '/test/setups', icon: 'bi-hdd-network', label: 'Hangar', count: 0 },
     ];
   });
-  restart(): void { this.store.reset(); this.router.navigate(['/test/join']); }
+  /** Asked again on every page. */
+  readonly sure = linkedSignal({ source: () => this.url(), computation: () => false });
+  restart(): void { this.sure.set(false); this.store.reset(); this.router.navigate(['/test/join']); }
 }

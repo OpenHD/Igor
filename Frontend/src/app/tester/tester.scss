@@ -121,7 +121,7 @@
   // Forms
   form { display: grid; gap: .75rem; }
   label { font-weight: 500; }
-  input:not([type=file]), textarea, select { width: 100%; min-height: max(var(--tap), 2.5rem); padding: .4rem .75rem; border: 1px solid #315f77; border-radius: 0; background: #0e2230; color: var(--ink); font: inherit; &:focus { border-color: #168df3; outline: 1px solid #168df3; } &::placeholder { color: var(--soft); } }
+  input:not([type=file]), textarea, select { width: 100%; min-height: max(var(--tap), 2.5rem); padding: .4rem .75rem; border: 1px solid #5688a4; border-radius: 0; background: #0e2230; color: var(--ink); font: inherit; &:focus { border-color: #168df3; outline: 1px solid #168df3; } &::placeholder { color: var(--soft); } }
   @media (pointer: coarse) { input, textarea, select { font-size: 16px !important; } }
   .t-file { position: relative; overflow-wrap: anywhere; cursor: pointer; input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; } &:focus-within { outline: 2px solid var(--link); } }
   .t-value { display: flex; align-items: center; gap: .75rem; font-size: 1.3rem; font-weight: 700; input { max-width: 9rem; } }
@@ -144,7 +144,7 @@
   --cy: #45c8ff; --cut: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   .t-hhead { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin-bottom: .8rem; }
   input.t-callsign:not([type=file]) { flex: 0 1 20rem; width: 0; min-width: 8rem; background: none; border: 0; border-bottom: 1px solid #315f77; border-radius: 0; padding-left: 0; font-size: 1.25rem !important; font-weight: 700; }
-  .t-prog { display: flex; gap: 4px; margin-left: auto; span { width: 18px; height: 10px; transform: skewX(-20deg); background: #1b3142; transition: background .3s; &.on { background: var(--cy); box-shadow: 0 0 8px #45c8ff88; } } }
+  .t-prog { display: flex; gap: 4px; margin-left: auto; span { width: 18px; height: 10px; transform: skewX(-20deg); background: #1b3142; box-shadow: inset 0 0 0 1px #5688a4; transition: background .3s; &.on { background: var(--cy); box-shadow: 0 0 8px #45c8ff88; } } }
   &:has(.complete) .t-prog span.on { background: var(--green); box-shadow: 0 0 8px #5bd69b88; }
   .t-deck { display: grid; gap: .8rem; grid-template-columns: minmax(0, 1fr); }
   .t-bay { position: relative; padding: .9rem; border: 1px solid #1d4058; background: radial-gradient(120% 60% at 50% 30%, #16445f 0, #0d2231 55%, #0b1822 100%);
@@ -165,13 +165,13 @@
   .t-slot { display: flex; align-items: center; gap: .7rem; min-height: 3.4rem; padding: .35rem .8rem; font-weight: 600; scroll-margin-top: 1rem; > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.2; } i { color: var(--cy); font-size: 1.2rem; }
     &.empty { background: #3a2c17; color: var(--amber); i { color: inherit; } animation: t-pulse 1.8s ease-in-out infinite; }
     &.extra { background: #10273680; color: var(--soft); font-weight: 400; }
-    &.sel { background: #0b73b8; box-shadow: inset 4px 0 0 #fff; animation: none; color: #fff; i, small { color: #fff; } }
+    &.sel { animation: none; color: var(--ink); }
     &:disabled { opacity: .4; cursor: default; } }
   .t-bay .t-quiet { margin-top: .5rem; }
   .t-inv { min-width: 0; display: none; padding: .9rem; border: 1px solid #1d4058; background: #0c1d29; &.open { display: block; } }
   .t-invhead { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: .5rem; h2 { margin: 0; outline: 0; } }
   .t-items { display: grid; gap: .45rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); h3 { grid-column: 1 / -1; margin: .3rem 0 0; font: inherit; font-size: .9em; color: var(--soft); } }
-  .t-item { min-height: 3.1rem; padding: .4rem .8rem; font-weight: 600; overflow-wrap: anywhere; &[aria-pressed=true] { background: #0b73b8; small { color: #fff; } } }
+  .t-item { min-height: 3.1rem; padding: .4rem .8rem; font-weight: 600; overflow-wrap: anywhere;  }
   .t-other { grid-column: 1 / -1; display: flex; gap: .5rem; input { flex: 1; min-width: 0; } }
   .t-go { display: grid; justify-items: center; align-content: center; gap: .4rem; min-height: 100%; text-align: center; i { font-size: 3.5rem; line-height: 1; color: var(--green); } h2 { margin: 0; font-size: 1.4rem; } }
   .t-launch { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .6rem 1rem; margin-top: .9rem; .t-danger:first-child { margin-right: auto; } .t-save { min-width: 12rem; min-height: 3rem; clip-path: var(--cut); border: 0; border-radius: 0; } }

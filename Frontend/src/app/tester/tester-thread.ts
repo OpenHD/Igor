@@ -19,7 +19,7 @@ import { TesterStore } from './tester-store';
         </div>
       </nav>
       <div class="t-detail t-card t-thread">
-        <a class="t-back" routerLink="/test"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Back', 'Zurück') }}</a>
+        <a class="t-back" routerLink="/test/problems"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('Problems', 'Probleme') }}</a>
         @if (thread(); as t) {
           <h1>{{ t.title }}</h1>
           <p class="t-state {{ group() }}"><b>{{ groupName() }}</b> {{ store.isDone(t.problem) ? store.t(states.confirmed.say) : store.say(t.problem) }}</p>
