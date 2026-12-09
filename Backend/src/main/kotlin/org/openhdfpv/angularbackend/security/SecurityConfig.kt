@@ -87,12 +87,14 @@ class SecurityConfig(
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers("/api/ci/**").hasAuthority(CiTokenFilter.AUTHORITY)
                     .requestMatchers("/api/stats", "/api/stats/**", "/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**",
-                        "/api/storage", "/api/storage/**",
+                        "/api/storage", "/api/storage/**", "/api/catalog/**",
                         "/api/tester-team/**")
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers(
                         "/api/auth/**",
                         "/api/tester/**", // checks the token of the tester itself
+                        "/api/devices",
+                        "/api/imagewriter/**",
                         "/image_list/**",
                         "/image_lists/**",
                         "/download/**",

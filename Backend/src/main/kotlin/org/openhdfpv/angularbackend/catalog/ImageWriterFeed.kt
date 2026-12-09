@@ -1,0 +1,87 @@
+package org.openhdfpv.angularbackend.catalog
+
+import jakarta.servlet.http.HttpServletRequest
+import org.openhdfpv.angularbackend.imager.ImagesListRepository
+import org.openhdfpv.angularbackend.release.Channel
+import org.openhdfpv.angularbackend.release.ReleaseFile
+import org.openhdfpv.angularbackend.requeststats.LogRequest
+import org.openhdfpv.angularbackend.storage.StorageRole
+import org.openhdfpv.angularbackend.storage.StorageService
+import org.openhdfpv.angularbackend.tester.TesterController
+import org.openhdfpv.angularbackend.tester.TesterService
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder
+import java.time.ZoneOffset
+import java.util.UUID
+
+/**
+ * What the ImageWriter shows, with everything it needs spelled out: no guessing from names.
+ * Without invitation only released versions; testers (X-Igor-Tester) also get testing and nightly builds.
+ */
+@RestController
+class ImageWriterFeed(
+    private val catalog: CatalogService,
+    private val storage: StorageService,
+    private val devices: DeviceService,
+    private val testers: TesterService,
+    private val lists: ImagesListRepository
+) {
+    private fun tester(token: String?) = token?.let { try { testers.tester(it) } catch (e: Exception) { null } }
+
+    /** Locations people may download from, the primary first */
+    private fun downloadable() = storage.all().filter { it.enabled && it.role != StorageRole.SOURCE }.sortedBy { it.role.ordinal }
+
+    private fun where(file: ReleaseFile): String? {
+        val copies = catalog.copiesOf(file).filter { it.state == CopyState.OK }.associateBy { it.locationId }
+        return downloadable().firstNotNullOfOrNull { l -> copies[l.id]?.let { storage.bucket(l).url(it.objectKey ?: file.objectKey) } }
+    }
+
+    @LogRequest(type = "LIST", origin = "ImageWriterCatalog", description = "ImageWriter catalog")
+    @GetMapping("/api/imagewriter/catalog")
+    fun catalog(@RequestHeader(TesterController.HEADER, required = false) token: String?): Map<String, Any?> {
+        val tester = tester(token)
+        val channels = if (tester != null) Channel.entries.toSet() else setOf(Channel.RELEASE)
+        val known = devices.all()
+        val byslug = known.associateBy { it.slug }
+        val base = ServletUriComponentsBuilder.fromCurrentContextPath().toUriString()
+        val offered = catalog.present().filter { it.offered && it.release.channel in channels && where(it) != null }
+        val release = lists.findByEndpoint(Channel.RELEASE.endpoint)
+        return mapOf(
+            "imager" to mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: "")),
+            "tester" to tester?.let { mapOf("name" to it.name) },
+            "devices" to known.map {
+                mapOf("slug" to it.slug, "name" to it.name, "manufacturer" to it.manufacturer, "manufacturer_name" to it.manufacturerName,
+                    "description" to it.description, "icon" to it.icon, "position" to it.position)
+            },
+            "images" to offered.sortedWith(compareByDescending<ReleaseFile> { it.release.publishedAt }.thenBy { it.filename }).map { f ->
+                val device = byslug[f.device]
+                mapOf(
+                    "id" to f.id, "name" to f.name, "description" to f.description, "version" to f.release.version,
+                    "channel" to when (f.release.channel) { Channel.RELEASE -> "stable"; Channel.TESTING -> "testing"; Channel.NIGHTLY -> "development" },
+                    "kind" to f.kind.name.lowercase(),
+                    "device" to f.device, "platform" to f.device, "board_name" to device?.name,
+                    "manufacturer" to device?.manufacturer, "manufacturer_name" to device?.manufacturerName,
+                    "category" to f.category,
+                    "url" to "$base/download/file/${f.id}/${f.filename}",
+                    "extract_size" to f.extractSize, "extract_sha256" to f.extractSha256, "image_download_size" to f.size,
+                    "release_date" to f.release.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString(),
+                    "init_format" to f.initFormat, "icon" to f.icon
+                )
+            }
+        )
+    }
+
+    /** Sends people to a storage location that has the file, and counts the download */
+    @LogRequest(type = "DOWNLOAD", origin = "CatalogDownload", relatedEntity = true, description = "Catalog file")
+    @GetMapping("/download/file/{id}/{filename}")
+    fun download(@PathVariable id: UUID, @PathVariable filename: String, request: HttpServletRequest): ResponseEntity<Any> {
+        val file = try { catalog.file(id) } catch (e: Exception) { null }
+        if (file == null || !file.offered || file.filename != filename) return ResponseEntity.status(HttpStatus.NOT_FOUND).build()
+        val url = where(file) ?: return ResponseEntity.status(HttpStatus.GONE).build()
+        file.imageId?.let { request.setAttribute(LogRequest.IMAGE_ID, it) }
+        catalog.countDownload(file)
+        return ResponseEntity.status(HttpStatus.FOUND).header("Location", url).build()
+    }
+}

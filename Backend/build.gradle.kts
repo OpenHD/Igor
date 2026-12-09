@@ -52,6 +52,8 @@ dependencies {
         exclude(group = "software.amazon.awssdk", module = "apache5-client")
     }
     implementation("software.amazon.awssdk:url-connection-client")
+    // Unpacking .xz images to compute what the ImageWriter checks
+    implementation("org.tukaani:xz:1.10")
 
     // Country of downloads, looked up locally
     implementation("com.maxmind.db:maxmind-db:4.2.0")

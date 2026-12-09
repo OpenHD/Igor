@@ -12,6 +12,12 @@ enum class Channel(val endpoint: String) {
 
 enum class ReleaseStatus { DRAFT, PUBLISHED, DELETED }
 
+/** IMAGE: written to a card by the ImageWriter. UPDATE: an update package for a running system. */
+enum class FileKind { IMAGE, UPDATE }
+
+/** UPLOADING: parts arrive. CHECKING: Igor computes the checksums. READY: can be published. FAILED: see message. */
+enum class FileState { UPLOADING, CHECKING, READY, FAILED }
+
 /** One version with its image files: created and filled by CI, then published. */
 @Entity
 @Table(name = "image_release")
@@ -26,6 +32,8 @@ class Release(
     var status: ReleaseStatus = ReleaseStatus.DRAFT,
     @Column(nullable = false) var createdAt: Instant = Instant.now(),
     var publishedAt: Instant? = null,
+    /** Published as soon as all files are checked (uploads in the admin pages) */
+    @Column(columnDefinition = "boolean default false not null") var autoPublish: Boolean = false,
     @OneToMany(mappedBy = "release", cascade = [CascadeType.ALL], orphanRemoval = true, fetch = FetchType.EAGER)
     var files: MutableList<ReleaseFile> = mutableListOf(),
     /** Two simultaneous changes: the second one fails */
@@ -50,8 +58,26 @@ class ReleaseFile(
     @Column(nullable = false) var category: String,
     @Column(nullable = false) var initFormat: String,
     var imageId: UUID? = null,
+    /** Slug of a Device; null for files from before devices existed */
+    var device: String? = null,
+    @Enumerated(EnumType.STRING) @Column(columnDefinition = "varchar(20) default 'IMAGE' not null") var kind: FileKind = FileKind.IMAGE,
+    @Enumerated(EnumType.STRING) @Column(columnDefinition = "varchar(20) default 'READY' not null") var state: FileState = FileState.READY,
+    /** Never removed by retention rules */
+    @Column(columnDefinition = "boolean default false not null") var pinned: Boolean = false,
+    /** In the trash: not offered any more, removed from storage later */
+    var trashedAt: Instant? = null,
+    /** Removed from all storage */
+    var purgedAt: Instant? = null,
+    @Column(columnDefinition = "bigint default 0 not null") var downloads: Long = 0,
+    /** Running multipart upload */
+    var uploadId: String? = null,
+    @Column(length = 500) var message: String? = null,
+    var createdAt: Instant? = Instant.now(),
     @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
-)
+) {
+    /** Offered to people: published, checked, not in the trash */
+    val offered get() = release.status == ReleaseStatus.PUBLISHED && state == FileState.READY && trashedAt == null && purgedAt == null
+}
 
 interface ReleaseRepository : JpaRepository<Release, UUID> {
     fun findByChannelAndVersionAndStatusNot(channel: Channel, version: String, status: ReleaseStatus): Release?
