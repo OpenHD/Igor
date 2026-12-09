@@ -18,6 +18,7 @@ data class ReleaseView(val id: UUID, val version: String, val channel: Channel, 
 }
 data class FileUpload(val file: FileView, val upload: Upload)
 data class Promotion(val channel: Channel, val reason: String? = null)
+data class PublishRequest(val files: Set<UUID>? = null)
 
 /** For build pipelines, see ci/igor-publish.sh */
 @RestController
@@ -49,9 +50,9 @@ class CiReleaseController(private val service: ReleaseService) {
     }
 
     @PostMapping("/{id}/publish")
-    fun publish(@PathVariable id: UUID, @AuthenticationPrincipal token: CiToken): ReleaseView {
+    fun publish(@PathVariable id: UUID, @RequestBody(required = false) request: PublishRequest?, @AuthenticationPrincipal token: CiToken): ReleaseView {
         token.mayUse(service.get(id).channel)
-        return ReleaseView(service.publish(id))
+        return ReleaseView(service.publish(id, request?.files?.takeIf { it.isNotEmpty() }))
     }
 }
 

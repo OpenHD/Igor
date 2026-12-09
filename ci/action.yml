@@ -12,6 +12,8 @@ inputs:
   name: {description: Name in the ImageWriter, default: ''}
   description: {description: Text in the ImageWriter, default: ''}
   icon: {description: Address of the icon, default: ''}
+  build: {description: "Build the files come from; default: run id and attempt", default: ''}
+  branch: {description: "Git branch of the build; default: the branch of the run", default: ''}
   draft: {description: "true: upload only, publish in a later step", default: 'false'}
 runs:
   using: composite
@@ -31,9 +33,13 @@ runs:
         DESCRIPTION: ${{ inputs.description }}
         ICON: ${{ inputs.icon }}
         DRAFT: ${{ inputs.draft }}
+        BUILD: ${{ inputs.build }}
+        BRANCH: ${{ inputs.branch }}
         SCRIPT: ${{ github.action_path }}/igor-publish.sh
       run: |
         args=(--channel "$CHANNEL" --version "$VERSION" --device "$DEVICE" --kind "$KIND" --category "$CATEGORY" --name "$NAME" --description "$DESCRIPTION" --icon "$ICON")
         [ "$DRAFT" != true ] || args+=(--draft)
+        [ -z "$BUILD" ] || args+=(--build "$BUILD")
+        [ -z "$BRANCH" ] || args+=(--branch "$BRANCH")
         mapfile -t files < <(grep -v '^[[:space:]]*$' <<<"$FILES" || true)
         bash "$SCRIPT" "${args[@]}" -- "${files[@]}"

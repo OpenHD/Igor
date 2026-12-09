@@ -166,30 +166,36 @@ class ReleaseService(
         if (taken) fail(HttpStatus.CONFLICT, "There already is a file with the name $filename")
     }
 
-    fun publish(id: UUID): Release {
+    /**
+     * Checks the uploaded files and offers them. [only]: just these files, so that each build job can publish its own
+     * and a failed job does not hold back the others.
+     */
+    fun publish(id: UUID, only: Set<UUID>? = null): Release {
         val location = primary()
         val bucket = storage.bucket(location)
         val release = get(id)
+        only?.let { ids -> check(ids.all { i -> release.files.any { it.id == i } }, "These files are not part of ${release.version}") }
+        val waiting = release.files.filter { it.state == FileState.UPLOADING && (only == null || it.id in only) }
         // A published test or nightly release with files of a new build
-        val again = release.status == ReleaseStatus.PUBLISHED && open(release) && release.files.any { it.state == FileState.UPLOADING }
+        val again = release.status == ReleaseStatus.PUBLISHED && open(release) && waiting.isNotEmpty()
         if (!again) draft(id)
         check(release.files.isNotEmpty(), "The release has no files")
-        for (file in release.files.filter { it.state == FileState.UPLOADING }) {
+        for (file in waiting) {
             requireUniqueFilename(file.filename, release)
             val stored = bucket.inspect(file.objectKey) ?: fail(HttpStatus.CONFLICT, "${file.filename} has not been uploaded")
             if (stored.size != file.size || stored.sha256 != file.sha256) fail(HttpStatus.CONFLICT, "${file.filename} was not uploaded correctly")
             file.state = FileState.READY
             catalog.stored(file, location)
         }
-        if (release.files.any { it.state != FileState.READY && it.purgedAt == null }) fail(HttpStatus.CONFLICT, "Some files are still being checked")
-        if (again) {
-            release.files.forEach { activate(it) }
-            return releases.save(release)
+        val chosen = if (only == null) release.files else release.files.filter { it.id in only }
+        if (chosen.any { it.state != FileState.READY && it.purgedAt == null }) fail(HttpStatus.CONFLICT, "Some files are still being checked")
+        if (!again) {
+            release.status = ReleaseStatus.PUBLISHED
+            // An older image taken over keeps the day it was released
+            release.publishedAt = release.publishedAt ?: Instant.now()
         }
-        release.status = ReleaseStatus.PUBLISHED
-        // An older image taken over keeps the day it was released
-        release.publishedAt = release.publishedAt ?: Instant.now()
-        release.files.forEach { activate(it) }
+        // Files offered before are not offered twice
+        (if (again) waiting else release.files).forEach { activate(it) }
         return releases.save(release)
     }
 

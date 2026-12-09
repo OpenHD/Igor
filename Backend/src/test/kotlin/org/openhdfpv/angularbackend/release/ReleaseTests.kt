@@ -265,4 +265,23 @@ class ReleaseTests : ApiTest() {
         assertEquals(204, send("DELETE", "/api/catalog/manufacturers/${acme["id"].asText()}", admin).first)
         assertEquals(200, send("PUT", "/api/catalog/manufacturers/$id", admin, jsonOf("slug" to "openhd", "name" to "OpenHD Hardware", "icon" to "openhd", "position" to 10)).first)
     }
+
+    @Test
+    fun `each build job publishes its own files`() {
+        val id = send("POST", "/api/ci/releases", ci, jsonOf("version" to "8.0", "channel" to "NIGHTLY", "build" to "9-1")).second["id"].asText()
+        val ids = listOf("pi.img.xz", "x20.img.xz").map { f ->
+            send("POST", "/api/ci/releases/$id/files", ci, jsonOf("filename" to f, "size" to 10, "sha256" to sha, "extractSize" to 20,
+                "extractSha256" to sha, "name" to "Image", "category" to "Pi", "build" to "9-1")).second["file"]["id"].asText()
+        }
+        main.files[keyOf(id, "pi.img.xz")] = content
+        // The x20 job is still building
+        assertEquals(409, publish(id))
+        assertEquals(200, send("POST", "/api/ci/releases/$id/publish", ci, jsonOf("files" to listOf(ids[0]))).first)
+        assertEquals(listOf("pi.img.xz"), listed("nightly"))
+        main.files[keyOf(id, "x20.img.xz")] = content
+        assertEquals(200, send("POST", "/api/ci/releases/$id/publish", ci, jsonOf("files" to listOf(ids[1]))).first)
+        assertEquals(setOf("pi.img.xz", "x20.img.xz"), listed("nightly").toSet())
+        // Same build: nothing replaced, and nothing listed twice
+        assertEquals(2, listed("nightly").size)
+    }
 }

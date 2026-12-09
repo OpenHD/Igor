@@ -13,23 +13,30 @@ Usage: IGOR_URL=https://… IGOR_TOKEN=igor_ci_… igor-publish.sh OPTIONS FILE.
   --category NAME                     group in older ImageWriters (default: the name of the device); required without --device
   --name NAME                         shown in the ImageWriter (default: file name)
   --description TEXT, --icon URL, --init-format FORMAT
-  --draft                             upload only, publish later (several build jobs for one version)
-Without files: publish what has been uploaded with --draft.
+  --build ID                          build the files come from (default on GitHub: run id and attempt); a new build of a
+                                      published testing or nightly version replaces the files of the older build
+  --branch NAME                       git branch of the build (default on GitHub: the branch of the run)
+  --draft                             upload only, publish later
+With files: publishes just these files, so parallel build jobs do not wait for each other and a failed job holds back nothing.
+Without files: publishes everything that has been uploaded with --draft.
 U
   exit 2
 }
 
 channel='' version='' category='' name='' description='' icon='' init=systemd publish=true device='' kind=IMAGE
-files=() devices=() kinds=()
+build='' branch=''
+[ -z "${GITHUB_RUN_ID:-}" ] || build="$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
+[ "${GITHUB_REF_TYPE:-}" != branch ] || branch=${GITHUB_REF_NAME:-}
+files=() devices=() kinds=() own=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --draft) publish=false; shift ;;
-    --channel|--version|--category|--name|--description|--icon|--init-format|--device|--kind)
+    --channel|--version|--category|--name|--description|--icon|--init-format|--device|--kind|--build|--branch)
       [ $# -ge 2 ] || usage
       case "$1" in
         --channel) channel=${2^^} ;; --version) version=$2 ;; --category) category=$2 ;; --name) name=$2 ;;
         --description) description=$2 ;; --icon) icon=$2 ;; --init-format) init=$2 ;;
-        --device) device=$2 ;; --kind) kind=${2^^}; [[ $kind =~ ^(IMAGE|UPDATE)$ ]] || usage ;;
+        --device) device=$2 ;; --build) build=$2 ;; --branch) branch=$2 ;; --kind) kind=${2^^}; [[ $kind =~ ^(IMAGE|UPDATE)$ ]] || usage ;;
       esac
       shift 2 ;;
     --) shift; for f in "$@"; do files+=("$f") devices+=("$device") kinds+=("$kind"); done; break ;;
@@ -59,8 +66,9 @@ unpack() {
 
 build_url=''
 [ -z "${GITHUB_RUN_ID:-}" ] || build_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-answer=$(api '' "$(jq -n --arg v "$version" --arg c "$channel" --arg s "${GITHUB_SHA:-}" --arg b "$build_url" \
-  '{version:$v, channel:$c, commit:$s} + (if $b == "" then {} else {buildUrl:$b} end)')") || { echo "$answer" >&2; exit 1; }
+answer=$(api '' "$(jq -n --arg v "$version" --arg c "$channel" --arg s "${GITHUB_SHA:-}" --arg b "$build_url" --arg build "$build" --arg branch "$branch" \
+  '{version:$v, channel:$c, commit:$s} + (if $b == "" then {} else {buildUrl:$b} end)
+   + (if $build == "" then {} else {build:$build} end) + (if $branch == "" then {} else {branch:$branch} end)')") || { echo "$answer" >&2; exit 1; }
 id=$(jq -er .id <<<"$answer")
 
 for i in "${!files[@]}"; do
@@ -73,8 +81,9 @@ for i in "${!files[@]}"; do
   answer=$(api "/$id/files" "$(jq -n --arg filename "$file" --argjson size "$(stat -c %s "$f")" --arg sha256 "$sha" \
     --argjson extractSize "$(tr -d ' ' <"$tmp/size")" --arg extractSha256 "$(cat "$tmp/sha")" --arg name "${name:-$file}" \
     --arg description "$description" --arg icon "$icon" --arg category "$category" --arg initFormat "$init" \
-    --arg device "${devices[$i]}" --arg kind "${kinds[$i]}" \
-    '$ARGS.named | if .device == "" then del(.device) else . end')") || { echo "$answer" >&2; exit 1; }
+    --arg device "${devices[$i]}" --arg kind "${kinds[$i]}" --arg build "$build" \
+    '$ARGS.named | if .device == "" then del(.device) else . end | if .build == "" then del(.build) else . end')") || { echo "$answer" >&2; exit 1; }
+  own+=("$(jq -er .file.id <<<"$answer")")
   rm -r "$tmp"
   headers=()
   while IFS= read -r h; do headers+=(-H "$h"); done < <(jq -r '.upload.headers | to_entries[] | "\(.key): \(.value)"' <<<"$answer")
@@ -83,7 +92,7 @@ for i in "${!files[@]}"; do
 done
 
 if $publish; then
-  answer=$(api "/$id/publish" '{}') || { echo "$answer" >&2; exit 1; }
+  answer=$(api "/$id/publish" "$(printf '%s\n' "${own[@]}" | jq -R . | jq -sc '{files: map(select(. != ""))}')") || { echo "$answer" >&2; exit 1; }
   echo "Published $version to ${channel,,}" >&2
 else
   echo "Uploaded to draft $version" >&2
