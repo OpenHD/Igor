@@ -228,6 +228,19 @@ class CatalogTests : ApiTest() {
     }
 
     @Test
+    fun `a file deleted for good from a draft can be uploaded again`() {
+        // Keeps the release a draft, as in a long import: a second file of it is still being uploaded
+        send("POST", "/api/catalog/uploads", admin, jsonOf("file" to meta("3.0", "RELEASE", "x20"), "filename" to "OpenHD-image-x20-other.img", "size" to image.size))
+        val first = upload("OpenHD-image-x20-again.img", image, version = "3.0", device = "x20")
+        val release = entry(first)["releaseId"].asText()
+        assertEquals("DRAFT", entry(first)["releaseStatus"].asText())
+        send("POST", "/api/catalog/files/$first/trash", admin)
+        assertEquals(204, send("DELETE", "/api/catalog/files/$first", admin).first)
+        val second = upload("OpenHD-image-x20-again.img", image, version = "3.0", device = "x20")
+        assertEquals(release, entry(second)["releaseId"].asText())
+    }
+
+    @Test
     fun `files from before are found in storage`() {
         val id = upload("before.img", image)
         storage("mirror", "MIRROR")

@@ -82,7 +82,8 @@ class ReleaseService(
         check(listOf(new.name, new.description, new.icon, category, new.initFormat).all { it.length <= 255 }, "texts may have 255 characters")
         requireUniqueFilename(new.filename, release)
         release.files.filter { it.filename == new.filename }.forEach { old ->
-            if (old.state != FileState.UPLOADING && old.state != FileState.FAILED) fail(HttpStatus.CONFLICT, "${new.filename} is already there")
+            // A file deleted for good is only a record; uploading it again replaces it
+            if (old.purgedAt == null && old.state != FileState.UPLOADING && old.state != FileState.FAILED) fail(HttpStatus.CONFLICT, "${new.filename} is already there")
             catalog.forget(old)
             release.files.remove(old)
         }
