@@ -15,6 +15,7 @@ import { AdminCategories } from './admin/admin-categories';
 import { AdminDevices } from './admin/admin-devices';
 import { AdminRules } from './admin/admin-rules';
 import { AdminStorage } from './admin/admin-storage';
+import { AdminGithub } from './admin/admin-github';
 import { AdminImageEdit } from './admin/admin-image-edit';
 import { AdminImages } from './admin/admin-images';
 import { AdminLists } from './admin/admin-lists';
@@ -57,6 +58,7 @@ export const testerRoutes: Routes = [{
     { path: 'admin/devices', component: AdminDevices, canActivate: [adminGuard] },
     { path: 'admin/storage', component: AdminStorage, canActivate: [adminGuard] },
     { path: 'admin/rules', component: AdminRules, canActivate: [adminGuard] },
+    { path: 'admin/github', component: AdminGithub, canActivate: [adminGuard] },
     { path: 'admin/login', component: AdminLogin },
     { path: 'admin/images', component: AdminImages, canActivate: [adminGuard] },
     { path: 'admin/images/new', component: AdminImageEdit, canActivate: [adminGuard] },

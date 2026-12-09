@@ -1,21 +1,27 @@
 package org.openhdfpv.angularbackend.security
 
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.Id
+import jakarta.persistence.Table
 import jakarta.servlet.http.Cookie
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import org.openhdfpv.angularbackend.storage.SecretBox
 import org.openhdfpv.angularbackend.user.Role
 import org.openhdfpv.angularbackend.user.User
 import org.openhdfpv.angularbackend.user.UserPersistenceRepository
 import org.openhdfpv.angularbackend.user.UserPrincipal
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import org.springframework.web.bind.annotation.GetMapping
-import org.springframework.web.bind.annotation.RequestMapping
-import org.springframework.web.bind.annotation.RequestParam
-import org.springframework.web.bind.annotation.RestController
+import org.springframework.http.HttpStatus
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -27,41 +33,111 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.SecureRandom
 import java.time.Duration
+import java.time.Instant
 import java.util.Base64
+
+/** The settings of the GitHub sign-in, one row, changed on the admin page. Without a row the environment gives the start values. */
+@Entity
+@Table(name = "github_settings")
+class GithubSettings(
+    @Id var id: Int = 1,
+    var enabled: Boolean = false,
+    var clientId: String = "",
+    @Column(length = 1024) var clientSecret: String = "",
+    var org: String = "OpenHD",
+    var adminTeam: String = "",
+    /** Ask GitHub every hour whether the people are still members, with the stored (refreshed) tokens */
+    var recheck: Boolean = true,
+)
+
+interface GithubSettingsRepository : JpaRepository<GithubSettings, Int>
+
+/** What the admin page sees; the secret never leaves Igor. */
+data class GithubSettingsView(val enabled: Boolean, val clientId: String, val secretSet: Boolean, val secretReadable: Boolean,
+                              val org: String, val adminTeam: String, val recheck: Boolean, val accounts: Int)
+data class GithubSettingsInput(val enabled: Boolean, val clientId: String, val clientSecret: String?, val org: String, val adminTeam: String, val recheck: Boolean)
+
+/** The settings as used, secret opened. */
+data class GithubConfig(val enabled: Boolean, val clientId: String, val clientSecret: String, val org: String, val adminTeam: String, val recheck: Boolean) {
+    val usable get() = enabled && clientId.isNotBlank() && clientSecret.isNotBlank() && org.isNotBlank()
+}
+
+@Service
+class GithubSettingsService(
+    private val repo: GithubSettingsRepository,
+    private val box: SecretBox,
+    private val users: UserPersistenceRepository,
+    @Value("\${igor.github.client-id:}") private val envClientId: String,
+    @Value("\${igor.github.client-secret:}") private val envClientSecret: String,
+    @Value("\${igor.github.org:OpenHD}") private val envOrg: String,
+    @Value("\${igor.github.admin-team:}") private val envAdminTeam: String,
+) {
+    private fun stored() = repo.findById(1).orElse(null)
+
+    fun config(): GithubConfig = stored()?.let { GithubConfig(it.enabled, it.clientId, box.open(it.clientSecret).orEmpty(), it.org, it.adminTeam, it.recheck) }
+        ?: GithubConfig(envClientId.isNotBlank(), envClientId, envClientSecret, envOrg, envAdminTeam, true)
+
+    fun view(): GithubSettingsView {
+        val s = stored(); val c = config()
+        return GithubSettingsView(c.enabled, c.clientId, c.clientSecret.isNotBlank() || (s?.clientSecret?.isNotBlank() == true),
+            s == null || s.clientSecret.isBlank() || box.open(s.clientSecret) != null, c.org, c.adminTeam, c.recheck, users.findByGithubIdNotNull().size)
+    }
+
+    @Transactional
+    fun save(input: GithubSettingsInput): GithubSettingsView {
+        val old = config()
+        val secret = input.clientSecret?.takeIf { it.isNotBlank() }?.trim() ?: old.clientSecret
+        if (input.enabled && (input.clientId.isBlank() || secret.isBlank() || input.org.isBlank()))
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Client ID, client secret and organisation are needed to switch the GitHub sign-in on")
+        repo.save(GithubSettings(1, input.enabled, input.clientId.trim(), if (secret.isBlank()) "" else box.seal(secret),
+            input.org.trim(), input.adminTeam.trim().removePrefix("@").substringAfterLast('/'), input.recheck))
+        return view()
+    }
+}
 
 /** Who GitHub says signed in, and what that person may do in Igor. */
 data class GithubPerson(val id: Long, val login: String, val admin: Boolean)
+/** Tokens from GitHub; the expiry times are null for tokens that do not expire. */
+data class GithubTokens(val access: String, val accessExpires: Instant?, val refresh: String?)
 
-/** Talks to GitHub: code → token → person, membership of the organisation and of the admin team. */
+/** Talks to GitHub: code → tokens, tokens → person, membership of the organisation and of the admin team. */
 @Service
 class GithubClient(
-    @Value("\${igor.github.client-id:}") val clientId: String,
-    @Value("\${igor.github.client-secret:}") private val clientSecret: String,
-    @Value("\${igor.github.org:OpenHD}") val org: String,
-    @Value("\${igor.github.admin-team:}") private val adminTeam: String,
     @Value("\${igor.github.web-url:https://github.com}") val webUrl: String,
     @Value("\${igor.github.api-url:https://api.github.com}") private val apiUrl: String,
     private val json: JsonMapper,
 ) {
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
-    val enabled get() = clientId.isNotBlank() && clientSecret.isNotBlank()
 
     class NotMember(val githubId: Long) : RuntimeException()
+    /** The token is no longer accepted (revoked, app removed, refresh token used up) */
+    class Rejected : RuntimeException()
 
-    /** null: GitHub gave no person for this code. Throws [NotMember] for people outside the organisation. */
-    fun person(code: String, redirectUri: String): GithubPerson? {
-        val form = mapOf("client_id" to clientId, "client_secret" to clientSecret, "code" to code, "redirect_uri" to redirectUri)
+    fun exchange(c: GithubConfig, code: String, redirectUri: String) = tokens(c, mapOf("code" to code, "redirect_uri" to redirectUri))
+    fun refresh(c: GithubConfig, refreshToken: String) = tokens(c, mapOf("grant_type" to "refresh_token", "refresh_token" to refreshToken))
+
+    private fun tokens(c: GithubConfig, extra: Map<String, String>): GithubTokens? {
+        val form = (mapOf("client_id" to c.clientId, "client_secret" to c.clientSecret) + extra)
             .entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, UTF_8)}" }
-        val answer = send(HttpRequest.newBuilder(URI("$webUrl/login/oauth/access_token"))
-            .header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString(form)))
-        val token = answer.second?.path("access_token")?.asString()?.takeIf { it.isNotBlank() } ?: return null
-        val me = get("/user", token).takeIf { it.first == 200 }?.second ?: return null
-        val id = me.path("id").asLong(0).takeIf { it > 0 } ?: return null
-        val login = me.path("login").asString()
+        val a = send(HttpRequest.newBuilder(URI("$webUrl/login/oauth/access_token"))
+            .header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString(form))).second ?: return null
+        val access = a.path("access_token").asString("").takeIf { it.isNotBlank() } ?: return null
+        val now = Instant.now()
+        return GithubTokens(access, a.path("expires_in").asLong(0).takeIf { it > 0 }?.let { now.plusSeconds(it) },
+            a.path("refresh_token").asString("").takeIf { it.isNotBlank() })
+    }
+
+    /** null: GitHub gave no person. Throws [NotMember] for people outside the organisation, [Rejected] for a dead token. */
+    fun person(c: GithubConfig, token: String): GithubPerson {
+        val me = get("/user", token)
+        if (me.first == 401) throw Rejected()
+        val id = me.second?.path("id")?.asLong(0)?.takeIf { me.first == 200 && it > 0 } ?: throw IllegalStateException("GitHub answered ${me.first}")
+        val login = me.second!!.path("login").asString()
         // Also sees hidden memberships; needs the read:org scope
-        if (!active(get("/user/memberships/orgs/${path(org)}", token))) throw NotMember(id)
-        val admin = adminTeam.isNotBlank() &&
-            active(get("/orgs/${path(org)}/teams/${path(adminTeam)}/memberships/${path(login)}", token))
+        val org = get("/user/memberships/orgs/${path(c.org)}", token)
+        if (org.first !in setOf(200, 403, 404)) throw IllegalStateException("GitHub answered ${org.first}")
+        if (!active(org)) throw NotMember(id)
+        val admin = c.adminTeam.isNotBlank() && active(get("/orgs/${path(c.org)}/teams/${path(c.adminTeam)}/memberships/${path(login)}", token))
         return GithubPerson(id, login, admin)
     }
 
@@ -76,24 +152,78 @@ class GithubClient(
     }
 }
 
-/** Turns a GitHub person into an Igor account. The roles follow GitHub at every sign-in; OWNER is only given in Igor. */
+/** Turns a GitHub person into an Igor account. The roles follow GitHub; OWNER is only given in Igor. */
 @Service
-class GithubAccounts(private val users: UserPersistenceRepository, private val encoder: PasswordEncoder) {
+class GithubAccounts(
+    private val users: UserPersistenceRepository,
+    private val encoder: PasswordEncoder,
+    private val box: SecretBox,
+    private val github: GithubClient,
+    private val settings: GithubSettingsService,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     @Transactional
-    fun signIn(p: GithubPerson): User {
+    fun signIn(p: GithubPerson, tokens: GithubTokens): User {
         val user = users.findByGithubId(p.id) ?: User(freeName(p.login), unusablePassword()).also { it.githubId = p.id }
+        apply(user, p)
+        keep(user, tokens)
+        return users.save(user)
+    }
+
+    private fun apply(user: User, p: GithubPerson) {
         if (user.getUsername() != p.login && users.findByUsername(p.login) == null) user.updateUsername(p.login)
         user.githubLogin = p.login
         val owner = Role.OWNER in user.roles
         user.updateRoles(buildSet { add(Role.USER); if (p.admin) add(Role.ADMIN); if (owner) add(Role.OWNER) })
-        return users.save(user)
+        user.githubCheckedAt = Instant.now()
     }
 
-    /** Someone with an account who is no longer in the organisation keeps no rights beyond USER. */
+    private fun keep(user: User, t: GithubTokens?) {
+        user.githubToken = t?.let { box.seal(it.access) }
+        user.githubTokenExpires = t?.accessExpires
+        user.githubRefreshToken = t?.refresh?.let { box.seal(it) }
+    }
+
+    /** Someone who is no longer in the organisation, or whose access is gone, keeps no rights beyond USER. */
     @Transactional
-    fun left(githubId: Long) {
-        val user = users.findByGithubId(githubId) ?: return
-        if (Role.OWNER !in user.roles) { user.updateRoles(setOf(Role.USER)); users.save(user) }
+    fun left(githubId: Long) { users.findByGithubId(githubId)?.let { drop(it); users.save(it) } }
+
+    private fun drop(user: User) {
+        if (Role.OWNER !in user.roles) user.updateRoles(setOf(Role.USER))
+        keep(user, null)
+    }
+
+    /** Asks GitHub again for everyone with a stored token. Returns how many accounts were checked, and how many lost their rights. */
+    @Scheduled(cron = "\${igor.github.recheck-cron:0 17 * * * *}")
+    fun recheckAll(): Pair<Int, Int> {
+        val c = settings.config()
+        if (!c.usable || !c.recheck) return 0 to 0
+        var checked = 0; var dropped = 0
+        for (u in users.findByGithubIdNotNull().filter { it.githubToken != null }) {
+            when (recheck(c, u)) { true -> checked++; false -> { checked++; dropped++ }; null -> {} }
+        }
+        if (checked > 0) log.info("GitHub check: {} accounts, {} lost their rights", checked, dropped)
+        return checked to dropped
+    }
+
+    /** true: still a member (roles updated); false: rights taken; null: GitHub could not be asked, nothing changed. */
+    @Transactional
+    fun recheck(c: GithubConfig, stale: User): Boolean? {
+        val user = users.findById(stale.id!!).orElse(null) ?: return null
+        try {
+            var token = user.githubToken?.let { box.open(it) }
+            val expired = user.githubTokenExpires?.isBefore(Instant.now().plusSeconds(300)) == true
+            if (token == null || expired) {
+                val fresh = user.githubRefreshToken?.let { box.open(it) }?.let { github.refresh(c, it) } ?: throw GithubClient.Rejected()
+                keep(user, fresh); token = fresh.access
+            }
+            apply(user, github.person(c, token))
+            users.save(user); return true
+        } catch (e: Exception) {
+            if (e !is GithubClient.NotMember && e !is GithubClient.Rejected) { log.warn("GitHub check of {} failed: {}", user.githubLogin, e.toString()); return null }
+            drop(user); users.save(user); return false
+        }
     }
 
     // A local account with the same name is never taken over: it is someone else until proven otherwise
@@ -103,11 +233,21 @@ class GithubAccounts(private val users: UserPersistenceRepository, private val e
     private fun unusablePassword() = encoder.encode(Base64.getEncoder().encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) }))!!
 }
 
+/** The admin page for the GitHub sign-in; only owners, since it decides who becomes admin. See SecurityConfig. */
+@RestController
+@RequestMapping("/api/github-settings")
+class GithubSettingsController(private val settings: GithubSettingsService, private val accounts: GithubAccounts) {
+    @GetMapping fun get() = settings.view()
+    @PutMapping fun put(@RequestBody input: GithubSettingsInput) = settings.save(input)
+    @PostMapping("/check") fun check() = accounts.recheckAll().let { mapOf("checked" to it.first, "dropped" to it.second) }
+}
+
 /** Sign in with GitHub: /start sends the browser to GitHub, /callback brings it back to the login page with a token. */
 @RestController
 @RequestMapping("/api/auth/github")
 class GithubLoginController(
     private val github: GithubClient,
+    private val settings: GithubSettingsService,
     private val accounts: GithubAccounts,
     private val jwt: JwtUtil,
     @Value("\${igor.github.redirect-uri:}") private val fixedRedirectUri: String,
@@ -116,16 +256,17 @@ class GithubLoginController(
     private val random = SecureRandom()
 
     @GetMapping
-    fun info() = mapOf("enabled" to github.enabled, "org" to github.org)
+    fun info() = settings.config().let { mapOf("enabled" to it.usable, "org" to it.org) }
 
     @GetMapping("/start")
     fun start(@RequestParam(required = false) next: String?, request: HttpServletRequest, response: HttpServletResponse) {
-        if (!github.enabled) return back(response, "off", null)
+        val c = settings.config()
+        if (!c.usable) return back(response, "off", null)
         val nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(24).also { random.nextBytes(it) })
         val state = jwt.signNote(PURPOSE, mapOf("nonce" to nonce, "next" to safeNext(next).orEmpty()), TEN_MINUTES)
         // Ties the answer to this browser, so nobody can sign someone else in with their own GitHub account
         response.addCookie(Cookie(COOKIE, nonce).apply { path = "/api/auth/github"; isHttpOnly = true; secure = request.isSecure; maxAge = 600; setAttribute("SameSite", "Lax") })
-        val q = mapOf("client_id" to github.clientId, "redirect_uri" to redirectUri(), "scope" to "read:org", "state" to state, "allow_signup" to "false")
+        val q = mapOf("client_id" to c.clientId, "redirect_uri" to redirectUri(), "scope" to "read:org", "state" to state, "allow_signup" to "false")
             .entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, UTF_8)}" }
         response.sendRedirect("${github.webUrl}/login/oauth/authorize?$q")
     }
@@ -139,8 +280,11 @@ class GithubLoginController(
         if (note == null || nonce == null || note["nonce"] != nonce) return back(response, "expired", null)
         val next = note["next"]?.takeIf { it.isNotEmpty() }
         if (code.isNullOrBlank()) return back(response, "cancelled", next)
-        val person = try {
-            github.person(code, redirectUri()) ?: return back(response, "error", next)
+        val c = settings.config()
+        if (!c.usable) return back(response, "off", next)
+        val (person, tokens) = try {
+            val tokens = github.exchange(c, code, redirectUri()) ?: return back(response, "error", next)
+            github.person(c, tokens.access) to tokens
         } catch (e: GithubClient.NotMember) {
             accounts.left(e.githubId)
             return back(response, "denied", next)
@@ -148,7 +292,7 @@ class GithubLoginController(
             log.warn("GitHub sign-in failed: {}", e.toString())
             return back(response, "error", next)
         }
-        val user = accounts.signIn(person)
+        val user = accounts.signIn(person, tokens)
         log.info("GitHub sign-in of {} as {} ({})", person.login, user.getUsername(), user.roles.joinToString())
         back(response, null, next, jwt.generateToken(UserPrincipal(user)))
     }

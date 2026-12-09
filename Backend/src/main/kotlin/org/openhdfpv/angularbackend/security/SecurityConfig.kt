@@ -86,6 +86,8 @@ class SecurityConfig(
                     .requestMatchers("/requests", "/requests/**", "/download/image/summary")
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers("/api/ci/**").hasAuthority(CiTokenFilter.AUTHORITY)
+                    // Decides who becomes admin: owners only
+                    .requestMatchers("/api/github-settings", "/api/github-settings/**").hasAuthority("OWNER")
                     .requestMatchers("/api/stats", "/api/stats/**", "/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**",
                         "/api/storage", "/api/storage/**", "/api/catalog/**",
                         "/api/tester-team/**")

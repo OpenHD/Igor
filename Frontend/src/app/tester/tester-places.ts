@@ -33,6 +33,7 @@ export const PLACES: Place[] = [
   { link: '/test/admin/releases', world: 'admin', topic: 'release', icon: 'bi-box-seam', label: x('Releases', 'Releases'), hint: x('What CI published, and its tokens', 'Was CI veröffentlicht hat, und die Schlüssel dafür') },
   { link: '/test/admin/stats', world: 'admin', topic: 'measure', icon: 'bi-bar-chart', label: x('Statistics', 'Statistik'), hint: x('How often images are downloaded', 'Wie oft Images geladen werden') },
   { link: '/test/admin/users', world: 'admin', topic: 'admin', icon: 'bi-person-gear', label: x('Users', 'Benutzer'), hint: x('Who may change what', 'Wer was ändern darf') },
+  { link: '/test/admin/github', world: 'admin', topic: 'admin', icon: 'bi-github', label: x('GitHub sign-in', 'GitHub-Login'), hint: x('Who may sign in with GitHub, who becomes admin', 'Wer sich mit GitHub anmelden darf, wer Admin wird') },
   { link: '/test/admin/images', world: 'admin', old: true, topic: 'admin', icon: 'bi-link-45deg', label: x('Images (old)', 'Images (alt)'), hint: x('Images by address, for older lists', 'Images mit Adressen, für die alten Listen'),
     sub: [{ match: /^new$/, label: x('New image', 'Neues Image') }, { match: /./, label: x('Edit image', 'Image bearbeiten') }] },
   { link: '/test/admin/categories', world: 'admin', old: true, topic: 'admin', icon: 'bi-tags', label: x('Categories (old)', 'Kategorien (alt)'), hint: x('How images are grouped', 'Wie Images gruppiert sind') },
