@@ -32,7 +32,6 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       if (error.status === 401 && isApiRequest) {
         console.warn('Authentication failed, logging out user');
         authService.logout();
-        router.navigate(['/login']);
       }
       return throwError(() => error);
     })

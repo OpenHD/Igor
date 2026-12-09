@@ -31,6 +31,11 @@ export class AuthService {
     );
   }
 
+  /** Who is signed in, according to Igor. */
+  whoAmI(): Observable<User> {
+    return this.http.get<User>(this.config.userEndpoint);
+  }
+
   fetchCurrentUser(): void {
     this.http.get<User>(this.config.userEndpoint).subscribe({
       next: (user) => this.currentUserSubject.next(user),
@@ -89,7 +94,7 @@ export class AuthService {
       localStorage.removeItem('auth_token');
     }
     this.currentUserSubject.next(null);
-    this.router.navigate(['/login']);
+    this.router.navigate(['/test/admin/login']);
   }
 
   getCurrentUser(): User | null {

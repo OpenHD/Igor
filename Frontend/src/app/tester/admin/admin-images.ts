@@ -19,14 +19,15 @@ import { AdminStore, Image } from './admin-store';
       <div class="t-views" role="group" [attr.aria-label]="t.l('List', 'Liste')">
         @for (x of tabs(); track x.id) { <button type="button" [attr.aria-pressed]="tab() === x.id" (click)="list.set(x.id)">{{ x.name }} <b class="t-count">{{ x.count }}</b></button> }
       </div>
+      @if (a.error()) { <p class="t-error a-group" role="alert">{{ a.error() }}</p> }
       @for (g of groups(); track g.id) {
         <section class="a-group">
           <h2>{{ g.name }} <small>{{ g.images.length }}</small></h2>
           <ul [class.a-grid]="a.s().view === 'grid'" [class.a-list]="a.s().view === 'list'">
             @for (x of g.images; track x.id) {
               <li [class.off]="!x.isEnabled">
-                <a class="a-name" [routerLink]="['/test/admin/images', x.id]">@if (x.icon) { <img [src]="x.icon" alt="" /> } @else { <i class="bi bi-hdd" aria-hidden="true"></i> }<span><strong>{{ x.name }}</strong><small>{{ x.description }}</small></span></a>
-                <select [attr.aria-label]="t.l('Category', 'Kategorie') + ': ' + x.name" (change)="a.patchImage(x.id, { categoryId: $any($event.target).value })"><option value="" [selected]="!x.categoryId">{{ t.l('No category', 'Ohne Kategorie') }}</option>@for (c of a.s().categories; track c.id) { <option [value]="c.id" [selected]="c.id === x.categoryId">{{ c.name }}</option> }</select>
+                <a class="a-name" [routerLink]="['/test/admin/images', x.id]">@if (a.icon(x.icon); as src) { <img [src]="src" alt="" /> } @else { <i class="bi bi-hdd" aria-hidden="true"></i> }<span><strong>{{ x.name }}</strong><small>{{ x.description }}</small></span></a>
+                <select [attr.aria-label]="t.l('Category', 'Kategorie') + ': ' + x.name" (change)="a.patchImage(x.id, { categoryId: $any($event.target).value })"><option value="" [selected]="!x.categoryId" [disabled]="a.live && !!x.categoryId">{{ t.l('No category', 'Ohne Kategorie') }}</option>@for (c of a.s().categories; track c.id) { <option [value]="c.id" [selected]="c.id === x.categoryId">{{ c.name }}</option> }</select>
                 <span class="a-stats"><span [class]="state(x)"><i class="bi {{ state(x) === 't-yes' ? 'bi-check-circle' : 'bi-exclamation-triangle' }}" aria-hidden="true"></i> {{ a.up(x) }}/{{ x.urls.length }} {{ t.l('available', 'erreichbar') }}</span>
                   <span><i class="bi bi-download" aria-hidden="true"></i> {{ x.redirectsCount }}<span class="visually-hidden"> Downloads</span></span></span>
                 <label class="a-switch"><input type="checkbox" role="switch" [checked]="x.isEnabled" (change)="a.patchImage(x.id, { isEnabled: $any($event.target).checked })" [attr.aria-label]="t.l('Offered', 'Angeboten') + ': ' + x.name" /> {{ x.isEnabled ? t.l('On', 'An') : t.l('Off', 'Aus') }}</label>
@@ -50,5 +51,5 @@ export class AdminImages {
     return [...this.a.s().categories, { id: '', name: this.t.l('No category', 'Ohne Kategorie') }].map(c => ({ id: c.id, name: c.name, images: here.filter(x => x.categoryId === c.id) })).filter(g => g.images.length);
   });
   state(x: Image): string { const n = this.a.up(x); return !n ? 't-no' : n < x.urls.length ? 't-wait' : 't-yes'; }
-  remove(x: Image): void { if (this.sure() !== x.id) { this.sure.set(x.id); return; } this.a.removeImage(x.id); this.sure.set(''); }
+  async remove(x: Image): Promise<void> { if (this.sure() !== x.id) { this.sure.set(x.id); return; } this.sure.set(''); await this.a.removeImage(x.id); }
 }

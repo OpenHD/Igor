@@ -13,9 +13,9 @@ import { AdminStore, Image, ImageUrl } from './admin-store';
         <section class="t-card"><h2>{{ t.l('About', 'Allgemein') }}</h2>
           <label>{{ t.l('Name', 'Name') }}<input [value]="x().name" (input)="patch({ name: $any($event.target).value })" /></label>
           <label>{{ t.l('Description', 'Beschreibung') }}<textarea rows="2" [value]="x().description" (input)="patch({ description: $any($event.target).value })"></textarea></label>
-          <label>{{ t.l('Category', 'Kategorie') }}<select (change)="patch({ categoryId: $any($event.target).value })"><option value="" [selected]="!x().categoryId">{{ t.l('No category', 'Ohne Kategorie') }}</option>@for (c of a.s().categories; track c.id) { <option [value]="c.id" [selected]="c.id === x().categoryId">{{ c.name }}</option> }</select></label>
+          <label>{{ t.l('Category', 'Kategorie') }}<select (change)="patch({ categoryId: $any($event.target).value })"><option value="" [selected]="!x().categoryId" [disabled]="a.live && !!old?.categoryId">{{ t.l('No category', 'Ohne Kategorie') }}</option>@for (c of a.s().categories; track c.id) { <option [value]="c.id" [selected]="c.id === x().categoryId">{{ c.name }}</option> }</select></label>
           <div class="a-icon"><label>{{ t.l('Icon address', 'Icon-Adresse') }}<input type="url" placeholder="https://" [value]="x().icon" (change)="patch({ icon: $any($event.target).value.trim() }); broken.set(false)" /></label>
-            @if (x().icon) { <img [src]="x().icon" alt="" (error)="broken.set(true)" (load)="broken.set(false)" /> }</div>
+            @if (a.icon(x().icon); as src) { <img [src]="src" alt="" (error)="broken.set(true)" (load)="broken.set(false)" /> }</div>
           @if (x().icon && broken()) { <p class="t-error">{{ t.l('The icon cannot be loaded.', 'Das Icon lässt sich nicht laden.') }}</p> }
           <label class="a-switch"><input type="checkbox" role="switch" [checked]="x().isEnabled" (change)="patch({ isEnabled: $any($event.target).checked })" /> {{ t.l('Offered for download', 'Zum Download angeboten') }}</label>
         </section>
@@ -37,7 +37,7 @@ import { AdminStore, Image, ImageUrl } from './admin-store';
           <label>SHA-256<input class="a-mono" [value]="x().extractSha256" (input)="patch({ extractSha256: $any($event.target).value.trim() })" [attr.aria-invalid]="badHash()" /></label>
           @if (badHash()) { <p class="t-error">{{ t.l('A SHA-256 has 64 characters (0–9, a–f).', 'Eine SHA-256 hat 64 Zeichen (0–9, a–f).') }}</p> }
         </section>
-        <footer class="t-sendbar"><small></small><a class="t-btn t-second" routerLink="/test/admin/images">{{ t.l('Cancel', 'Abbrechen') }}</a><button type="submit" class="t-btn t-primary" [disabled]="!ready()">{{ t.l('Save', 'Speichern') }}</button></footer>
+        <footer class="t-sendbar"><small class="t-error" role="alert">{{ a.error() }}</small><a class="t-btn t-second" routerLink="/test/admin/images">{{ t.l('Cancel', 'Abbrechen') }}</a><button type="submit" class="t-btn t-primary" [disabled]="!ready() || busy()">{{ busy() ? t.l('Saving …', 'Speichern …') : t.l('Save', 'Speichern') }}</button></footer>
       </form> }
     </main>`,
 })
@@ -45,9 +45,9 @@ export class AdminImageEdit {
   readonly t = inject(TesterStore); readonly a = inject(AdminStore);
   private readonly router = inject(Router);
   private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id') ?? '';
-  private readonly old = this.a.s().images.find(x => x.id === this.id);
+  readonly old = this.a.s().images.find(x => x.id === this.id);
   readonly missing = !!this.id && !this.old;
-  readonly broken = signal(false);
+  readonly broken = signal(false); readonly busy = signal(false);
   readonly x = signal<Image>(this.old ?? { id: this.a.newId(), name: '', description: '', icon: '', urls: [], extractSize: 0, extractSha256: '', imageDownloadSize: 0, isEnabled: true,
     releaseDate: new Date().toISOString().slice(0, 10), redirectsCount: 0, categoryId: '', imagesLists: [] });
   readonly badHash = computed(() => !!this.x().extractSha256 && !/^[0-9a-f]{64}$/i.test(this.x().extractSha256));
@@ -60,10 +60,12 @@ export class AdminImageEdit {
   drop(i: number): void { this.urls(this.x().urls.filter((_, n) => n !== i)); }
   more(input: HTMLInputElement): void { const url = input.value.trim(); if (!url) return; this.urls([...this.x().urls, { url, isDefault: false, isAvailable: null }]); input.value = ''; }
   toggle(id: string): void { const l = this.x().imagesLists; this.patch({ imagesLists: l.includes(id) ? l.filter(y => y !== id) : [...l, id] }); }
-  save(event: Event): void {
+  async save(event: Event): Promise<void> {
     event.preventDefault();
-    if (!this.ready()) return;
-    this.a.set({ images: this.a.put(this.a.s().images, { ...this.x(), name: this.x().name.trim() }) });
-    this.router.navigate(['/test/admin/images']);
+    if (!this.ready() || this.busy()) return;
+    this.busy.set(true);
+    const ok = await this.a.saveImage({ ...this.x(), name: this.x().name.trim() });
+    this.busy.set(false);
+    if (ok) this.router.navigate(['/test/admin/images']);
   }
 }

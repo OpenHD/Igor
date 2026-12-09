@@ -52,7 +52,7 @@ export const appConfig: ApplicationConfig = {
 
               if (isPlatformBrowser(platformId)) {
                 localStorage.removeItem('auth_token');
-                window.location.href = '/login';
+                window.location.href = '/test/admin/login';
               }
             }
           });
@@ -65,7 +65,7 @@ export const appConfig: ApplicationConfig = {
             console.warn('Network authentication failed, logging out user');
             if (isPlatformBrowser(platformId)) {
               localStorage.removeItem('auth_token');
-              window.location.href = '/login';
+              window.location.href = '/test/admin/login';
             }
           }
         } else if (error && !CombinedGraphQLErrors.is(error)) {
