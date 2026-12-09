@@ -80,7 +80,8 @@ export class AdminApps {
   async save(event: Event): Promise<void> {
     event.preventDefault();
     const e = this.edit(); if (!e) return;
-    if (await this.r.saveApp(e)) this.edit.set(null);
+    // Only the draft that was saved closes; one opened meanwhile stays
+    if (await this.r.saveApp(e) && this.edit() === e) this.edit.set(null);
   }
   async remove(a: AppInfo): Promise<void> {
     if (this.sure() !== a.id) { this.sure.set(a.id ?? null); return; }

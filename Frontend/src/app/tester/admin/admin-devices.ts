@@ -82,19 +82,20 @@ export class AdminDevices {
   async save(event: Event): Promise<void> {
     event.preventDefault(); const e = this.edit(); if (!e) return;
     const { id, ...device } = e;
-    if (await this.c.saveDevice(id, device)) this.edit.set(null);
+    if (await this.c.saveDevice(id, device) && this.edit() === e) this.edit.set(null);
   }
   patchMaker(p: Partial<MakerDraft>): void { this.maker.update(m => m && { ...m, ...p }); }
   async saveMaker(event: Event): Promise<void> {
     event.preventDefault(); const m = this.maker(); if (!m) return;
     const { id, ...rest } = m;
-    if (await this.c.saveMaker(id, rest)) this.maker.set(null);
+    // Only the draft that was saved closes; one opened meanwhile stays
+    if (await this.c.saveMaker(id, rest) && this.maker() === m) this.maker.set(null);
   }
   async removeMaker(m: MakerDraft): Promise<void> {
     if (!m.id) return;
     if (this.sure() !== m.id) { this.sure.set(m.id); return; }
     this.sure.set('');
-    if (await this.c.removeMaker(m.id)) this.maker.set(null);
+    if (await this.c.removeMaker(m.id) && this.maker()?.id === m.id) this.maker.set(null);
   }
   async remove(d: Device): Promise<void> { if (this.sure() !== d.id) { this.sure.set(d.id); return; } this.sure.set(''); await this.c.removeDevice(d.id); }
 }

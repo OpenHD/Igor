@@ -15,7 +15,7 @@ Usage: IGOR_URL=https://… IGOR_TOKEN=igor_ci_… igor-publish.sh OPTIONS FILE.
   --category NAME                     group in older ImageWriters (default: the name of the device); required without --device
   --name NAME                         shown in the ImageWriter (default: file name)
   --description TEXT, --icon URL, --init-format FORMAT
-  --build ID                          build the files come from (default on GitHub: run id and attempt); a new build of a
+  --build ID                          build the files come from (default on GitHub: run id and attempt, for stable only the run id); a new build of a
                                       published testing or nightly version replaces the files of the older build
   --branch NAME                       git branch of the build (default on GitHub: the branch of the run)
   --draft                             upload only, publish later
@@ -28,6 +28,7 @@ U
 channel='' version='' category='' name='' description='' icon='' init=systemd publish=true device='' kind=IMAGE product=openhd
 build='' branch=''
 [ -z "${GITHUB_RUN_ID:-}" ] || build="$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
+own_build=false
 [ "${GITHUB_REF_TYPE:-}" != branch ] || branch=${GITHUB_REF_NAME:-}
 files=() devices=() kinds=() own=()
 while [ $# -gt 0 ]; do
@@ -38,7 +39,7 @@ while [ $# -gt 0 ]; do
       case "$1" in
         --channel) channel=${2^^} ;; --version) version=$2 ;; --category) category=$2 ;; --name) name=$2 ;;
         --description) description=$2 ;; --icon) icon=$2 ;; --init-format) init=$2 ;;
-        --device) device=$2 ;; --build) build=$2 ;; --branch) branch=$2 ;; --kind) kind=${2^^}; [[ $kind =~ ^(IMAGE|UPDATE)$ ]] || usage ;;
+        --device) device=$2 ;; --build) build=$2; own_build=true ;; --branch) branch=$2 ;; --kind) kind=${2^^}; [[ $kind =~ ^(IMAGE|UPDATE)$ ]] || usage ;;
         --product) product=${2,,}; [[ $product =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage ;;
       esac
       shift 2 ;;
@@ -47,6 +48,9 @@ while [ $# -gt 0 ]; do
     *) files+=("$1") devices+=("$device") kinds+=("$kind"); shift ;;
   esac
 done
+# A stable release takes the jobs of one build only: re-running a failed job (a new attempt) must stay that build,
+# while nightly and testing builds of a new attempt replace the earlier one
+if [ "$channel" = RELEASE ] && ! $own_build && [ -n "${GITHUB_RUN_ID:-}" ]; then build=$GITHUB_RUN_ID; fi
 : "${IGOR_URL:?}" "${IGOR_TOKEN:?}"
 [ -n "$channel" ] && [ -n "$version" ] || usage
 app=false

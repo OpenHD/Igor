@@ -10,7 +10,7 @@ val Release.isApp get() = product != IMAGES
 
 /** The builds a release offers now, e.g. "100-1+101-1"; the tester portal compares confirmations with it. Null without builds. */
 fun buildStamp(release: Release): String? = release.files
-    .filter { it.trashedAt == null && it.purgedAt == null }.mapNotNull { it.build }.distinct().sorted()
+    .filter { it.trashedAt == null && it.purgedAt == null && it.state == FileState.READY }.mapNotNull { it.build }.distinct().sorted()
     .joinToString("+").ifEmpty { null }
 
 /**

@@ -262,8 +262,9 @@ export const age = (version: string): number => VERSIONS.findIndex(v => v.id ===
 export const atLeast = (version: string, wanted: string): boolean => age(version) >= 0 && age(version) <= age(wanted);
 
 /** Which builds a release offers now; the same as Igor's build stamp. Empty without builds (e.g. uploaded by hand). */
-export const buildStamp = (files: { build?: string | null; trashed?: boolean }[]): string =>
-  [...new Set(files.filter(f => !f.trashed && f.build).map(f => f.build!))].sort().join('+');
+export const buildStamp = (files: { build?: string | null; trashed?: boolean; state?: string | null }[]): string =>
+  // Only what can be downloaded: a build still uploading does not change what testers confirm
+  [...new Set(files.filter(f => !f.trashed && f.build && (!f.state || f.state === 'READY')).map(f => f.build!))].sort().join('+');
 
 /** The newest stable version, which test versions are compared with. */
 export const stableVersion = (): string => VERSIONS.find(v => v.stable)?.id ?? '';

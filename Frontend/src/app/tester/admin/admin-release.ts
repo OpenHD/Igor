@@ -6,7 +6,7 @@ import { map } from 'rxjs';
 import { WORKS_NEEDED, buildStamp } from '../tester-data';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
-import { Form, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
+import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
 
 /** One release from plan to publication: text, builds, files, what testers say, and going out. */
 @Component({
@@ -52,9 +52,9 @@ import { Form, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, R
                   <label>Branch<select (change)="ref.set($any($event.target).value); loadForm()">@for (b of branches(); track b) { <option [value]="b" [selected]="b === ref()">{{ b }}</option> }</select></label>
                   @for (i of f.inputs; track i.name) {
                     @if (i.filledByIgor) { <label>{{ i.name }}<input class="a-mono" disabled [value]="igorValue(i.name, x)" /><small class="t-quiet">{{ t.l('filled in by Igor', 'füllt Igor aus') }}</small></label> }
-                    @else if (i.options.length) { <label [title]="i.description">{{ i.description || i.name }}<select (change)="set(i.name, $any($event.target).value)">@for (o of i.options; track o) { <option [value]="o" [selected]="o === value(i.name, i.default)">{{ o }}</option> }</select></label> }
-                    @else if (i.type === 'boolean') { <label class="a-switch"><input type="checkbox" [checked]="value(i.name, i.default) === 'true'" (change)="set(i.name, $any($event.target).checked ? 'true' : 'false')" /> {{ i.description || i.name }}</label> }
-                    @else { <label [title]="i.description">{{ i.description || i.name }}<input [value]="value(i.name, i.default)" (input)="set(i.name, $any($event.target).value)" [required]="i.required" /></label> }
+                    @else if (i.options.length) { <label [title]="i.description">{{ i.description || i.name }}<select (change)="set(i.name, $any($event.target).value)">@for (o of i.options; track o) { <option [value]="o" [selected]="o === shown(i)">{{ o }}</option> }</select></label> }
+                    @else if (i.type === 'boolean') { <label class="a-switch"><input type="checkbox" [checked]="shown(i) === 'true'" (change)="set(i.name, $any($event.target).checked ? 'true' : 'false')" /> {{ i.description || i.name }}</label> }
+                    @else { <label [title]="i.description">{{ i.description || i.name }}<input [value]="shown(i)" (input)="set(i.name, $any($event.target).value)" [required]="i.required" /></label> }
                   }
                 }
               </div>
@@ -180,6 +180,8 @@ export class AdminRelease {
     return ({ version: x.version, channel: x.channel.toLowerCase(), igor_release: x.id, branch: this.ref(), igor_request: this.t.l('(new for each build)', '(neu für jeden Build)') } as Record<string, string>)[name] ?? '';
   }
   value(name: string, fallback?: string | null): string { return this.inputs()[name] ?? fallback ?? ''; }
+  /** What the control shows is what is sent: a choice without a default shows (and sends) its first option, a switch "false" */
+  shown(i: FormInput): string { return this.value(i.name, i.default) || (i.options.length ? i.options[0] : i.type === 'boolean' ? 'false' : ''); }
   set(name: string, value: string): void { this.inputs.update(i => ({ ...i, [name]: value })); }
 
   /** Which workflow and branch the loaded form belongs to; only that one may start a build */
@@ -206,7 +208,7 @@ export class AdminRelease {
     const f = this.form(); if (!f) return;
     this.starting.set(true);
     const inputs: Record<string, string> = {};
-    for (const i of f.inputs.filter(y => !y.filledByIgor)) { const v = this.value(i.name, i.default); if (v !== '') inputs[i.name] = v; }
+    for (const i of f.inputs.filter(y => !y.filledByIgor)) { const v = this.shown(i); if (v !== '') inputs[i.name] = v; }
     await this.r.dispatch(this.workflow(), this.ref(), inputs, x.id);
     this.starting.set(false);
     // GitHub needs a moment to list the run

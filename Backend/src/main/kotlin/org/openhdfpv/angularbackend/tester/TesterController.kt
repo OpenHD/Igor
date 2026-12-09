@@ -116,7 +116,7 @@ class TesterService(
         .sortedByDescending { it.publishedAt }
         // A test version that became a release appears once, as the release
         .groupBy { it.version }.values.map { same -> same.firstOrNull { it.channel == Channel.RELEASE } ?: same.first() }
-        .map { r -> VersionView(r.version, r.channel == Channel.RELEASE, r.publishedAt!!, r.files.mapNotNull { f -> f.imageId?.let { VersionFile(f.name, it) } }, buildStamp(r)) }
+        .map { r -> VersionView(r.version, r.channel == Channel.RELEASE, r.publishedAt!!, r.files.filter { it.offered }.mapNotNull { f -> f.imageId?.let { VersionFile(f.name, it) } }, buildStamp(r)) }
         .sortedByDescending { it.date }.take(20)
 
     fun invites() = invites.findAll().sortedByDescending { it.expiresAt }.map { InviteView(it.id!!, it.code, it.label, it.expiresAt, it.joined) }

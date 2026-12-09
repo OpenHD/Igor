@@ -73,6 +73,31 @@ class AppTests : ApiTest() {
         assertTrue(Versions.compare("4.10", "4.9.9") > 0)
         assertEquals(0, Versions.compare("4.2.1", "4.2.1"))
         assertTrue(Versions.compare("4.2", "4.2.1") < 0)
+        // One order, no circles: 4.2.1a < 4.2.9 < 4.2.10
+        val sorted = listOf("4.2.10", "4.2.1a", "4.2.9").sortedWith(Versions)
+        assertEquals(listOf("4.2.1a", "4.2.9", "4.2.10"), sorted)
+        assertTrue(Versions.compare("4.2.1a", "4.2.10") < 0 && Versions.compare("4.2.9", "4.2.10") < 0 && Versions.compare("4.2.1a", "4.2.9") < 0)
+    }
+
+    @Autowired lateinit var defaults: org.openhdfpv.angularbackend.catalog.DefaultApps
+    @Autowired lateinit var settings: org.openhdfpv.angularbackend.ci.ReleaseSettingsRepository
+
+    @Test
+    fun `the ImageWriter is put in once and stays deleted when an admin removed it`() {
+        val id = apps.findBySlug("imagewriter")!!.id
+        assertEquals(204, send("DELETE", "/api/catalog/apps/$id", admin).first)
+        defaults.create()
+        assertNull(apps.findBySlug("imagewriter"))
+        // A fresh database gets it
+        settings.save(settings.findById(1).get().also { it.appsCreated = false })
+        defaults.create()
+        assertEquals(5, apps.findBySlug("imagewriter")!!.platforms.size)
+    }
+
+    @Test
+    fun `app slugs fit the release column`() {
+        val long = "a".repeat(61)
+        assertEquals(400, send("POST", "/api/catalog/apps", admin, jsonOf("slug" to long, "name" to "Long", "repo" to "OpenHD/Long", "platforms" to emptyList<Any>())).first)
     }
 
     @Test

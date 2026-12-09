@@ -9,6 +9,7 @@ import {
 } from '../../graphql/generated';
 import { AuthService } from '../../services/auth.service';
 import { LIVE } from '../tester-live';
+import { ReleaseStore } from './release-store';
 
 // The same fields as Igor's GraphQL schema. In the demo, all values are invented.
 export type Role = 'USER' | 'ADMIN' | 'OWNER';
@@ -102,6 +103,8 @@ export class AdminStore {
     try { localStorage.removeItem('auth_token'); } catch { /* private mode */ }
     this.loading = undefined; this.myself.set(null); this.loaded.set(false);
     this.set({ images: [], categories: [], lists: [], users: [] });
+    // Nothing of this account stays for the next one
+    this.injector.get(ReleaseStore).reset();
     void this.apollo.client.clearStore();
   }
   /** Once per sign-in, before the first admin page. */

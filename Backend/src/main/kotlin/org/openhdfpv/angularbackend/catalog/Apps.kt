@@ -1,5 +1,7 @@
 package org.openhdfpv.angularbackend.catalog
 
+import org.openhdfpv.angularbackend.ci.ReleaseSettings
+import org.openhdfpv.angularbackend.ci.ReleaseSettingsRepository
 import org.openhdfpv.angularbackend.release.*
 import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
@@ -42,14 +44,23 @@ data class AppFeedView(val product: String, val name: String, val page: String,
                        /** The newest installer for each platform */
                        val platforms: List<AppPlatformView>)
 
-/** Compares versions like 4.2.117 by their numbers; what is not a number compares as text */
+/**
+ * Compares versions like 4.2.117 by their numbers. A part is its leading number and the rest (1a = 1 and "a");
+ * parts without a number come before those with one. One order for all, so sorting never goes round in circles.
+ */
 object Versions : Comparator<String> {
+    private val PART = Regex("^(\\d{1,18})(.*)$")
     private fun parts(v: String) = v.split('.', '-', '_', '+')
+    private fun part(p: String, q: String): Int {
+        val m = PART.find(p); val n = PART.find(q)
+        if (m == null || n == null) return if (m == null && n == null) p.compareTo(q) else if (m == null) -1 else 1
+        return compareValuesBy(m, n, { it.groupValues[1].toLong() }, { it.groupValues[2] })
+    }
     override fun compare(a: String, b: String): Int {
         val x = parts(a); val y = parts(b)
         for (i in 0 until maxOf(x.size, y.size)) {
             val p = x.getOrNull(i) ?: return -1; val q = y.getOrNull(i) ?: return 1
-            val c = when { p.toLongOrNull() != null && q.toLongOrNull() != null -> p.toLong().compareTo(q.toLong()); else -> p.compareTo(q) }
+            val c = part(p, q)
             if (c != 0) return c
         }
         return 0
@@ -74,7 +85,8 @@ class AppFeed(private val catalog: CatalogService, private val links: FileLinks,
             .filter { it.offered && it.release.product == app.slug && it.release.channel in channels && it.kind == FileKind.APP }
             .mapNotNull { f -> links.where(f)?.let { f } }
         if (files.isEmpty()) return null
-        val newest = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }.reversed()
+        // Two installers for one platform in one release: the later one
+        val newest = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }.thenBy { it.createdAt }.reversed()
         val releases = files.map { it.release }.distinctBy { it.id }
             .sortedWith(compareBy<Release, String>(Versions) { it.version }.thenBy { it.publishedAt }.reversed())
             .map { view(it) }
@@ -119,6 +131,8 @@ class AppService(private val apps: AppRepository, private val platforms: AppPlat
     fun save(id: UUID?, input: AppInput): App {
         val slug = input.slug.trim()
         if (!DeviceService.SLUG.matches(slug) || slug == IMAGES) fail(HttpStatus.BAD_REQUEST, "the slug has lowercase letters, digits and dashes, and is not $IMAGES")
+        // Releases keep it in a column of 60
+        if (slug.length > 60) fail(HttpStatus.BAD_REQUEST, "the slug may have 60 characters")
         if (input.name.isBlank()) fail(HttpStatus.BAD_REQUEST, "name is required")
         if (input.repo.isNotBlank() && !REPO.matches(input.repo.trim())) fail(HttpStatus.BAD_REQUEST, "repo is owner/name")
         if (listOf(input.name, input.description, input.icon).any { it.length > 255 }) fail(HttpStatus.BAD_REQUEST, "texts may have 255 characters")
@@ -159,10 +173,15 @@ class AppService(private val apps: AppRepository, private val platforms: AppPlat
 
 /** The ImageWriter, so that it can update itself from the start; changed or removed in the admin pages like any app */
 @Component
-class DefaultApps(private val apps: AppRepository, private val service: AppService) {
+class DefaultApps(private val apps: AppRepository, private val service: AppService, private val settings: ReleaseSettingsRepository) {
     @EventListener(ApplicationReadyEvent::class)
     @Transactional
     fun create() {
+        // Only once: an app an admin deleted stays deleted
+        val done = settings.findById(1).orElseGet { ReleaseSettings() }
+        if (done.appsCreated) return
+        done.appsCreated = true
+        settings.save(done)
         if (apps.count() > 0) return
         service.save(null, AppInput("imagewriter", "ImageWriter", "OpenHD/OpenHD-ImageWriter", "Writes OpenHD images to cards", "bi-sd-card", 10, listOf(
             PlatformInput("imagewriter-windows", "Windows", "windows", "x86", 10),

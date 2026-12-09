@@ -317,6 +317,18 @@ class ReleaseTests : ApiTest() {
     }
 
     @Test
+    fun `a replaced build does not reopen a stable release`() {
+        val id = build("5.3", "A", "a-5.3.img.xz")
+        build("5.3", "B", "b-5.3.img.xz")
+        assertEquals(200, send("POST", "/api/releases/$id/promote", admin, jsonOf("channel" to "RELEASE", "reason" to "tested by the team")).first)
+        ci = token(Channel.RELEASE)["token"].asText()
+        val again = { run: String -> send("POST", "/api/ci/releases", ci, jsonOf("version" to "5.3", "channel" to "RELEASE", "build" to run)).first }
+        assertEquals(409, again("A"))
+        // The build on offer may still bring its remaining jobs
+        assertEquals(200, again("B"))
+    }
+
+    @Test
     fun `a new build may keep the file name`() {
         val id = build("5.1", "100-1", "same.img.xz")
         assertEquals(id, build("5.1", "101-1", "same.img.xz"))

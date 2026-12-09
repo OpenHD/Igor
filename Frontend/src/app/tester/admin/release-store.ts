@@ -133,12 +133,23 @@ export class ReleaseStore {
     try { if (this.live) await live(); else demo(); this.error.set(''); await this.load(); return true; } catch (e) { this.fail(e); return false; }
   }
 
+  /** After signing out */
+  reset(): void {
+    this.loads++;
+    this.releases.set([]); this.workflows.set([]); this.runs.set([]); this.tokens.set([]); this.apps.set([]); this.error.set('');
+  }
+
+  /** Each load gets a number; an older one that finishes late does not overwrite a newer one */
+  private loads = 0;
+
   async load(): Promise<void> {
     if (!this.live) { this.apps.set(this.demo.apps); this.releases.set(this.demo.releases); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
     // Each on its own: when GitHub's runs cannot be read, the releases are still shown
     const parts: [string, (v: never) => void][] = [['/releases', v => this.releases.set(v)], ['/ci-workflows', v => this.workflows.set(v)],
       ['/ci-runs', v => this.runs.set(v)], ['/ci-tokens', v => this.tokens.set(v)], ['/apps', v => this.apps.set(v)]];
+    const load = ++this.loads;
     const answers = await Promise.allSettled(parts.map(([path]) => this.call<never>('GET', path)));
+    if (load !== this.loads) return;
     answers.forEach((a, i) => { if (a.status === 'fulfilled') parts[i][1](a.value); });
     const failed = answers.find(a => a.status === 'rejected');
     if (failed) this.fail((failed as PromiseRejectedResult).reason);

@@ -92,7 +92,9 @@ class ReleaseService(
      * and a stable release that the first job published still waits for the rest. Other builds stay out of it.
      */
     private fun open(r: Release, build: String?, except: ReleaseFile? = null) = open(r) ||
-        (r.status == ReleaseStatus.PUBLISHED && build != null && r.files.any { it !== except && it.build == build && it.purgedAt == null })
+        (r.status == ReleaseStatus.PUBLISHED && build != null &&
+            // A build that was replaced stays out, even though its files are still on record
+            r.files.any { it !== except && it.build == build && it.purgedAt == null && it.trashedAt == null })
 
     /** Made in Igor before anything is built, e.g. the next release with its text */
     fun plan(edit: ReleaseEdit, createdBy: String): Release {

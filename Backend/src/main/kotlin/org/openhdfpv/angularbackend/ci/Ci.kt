@@ -98,6 +98,8 @@ class BuildRequest(
 class ReleaseSettings(
     /** One per line: owner/repo@branch */
     @Column(nullable = false, columnDefinition = "text") var noteRepos: String = DEFAULT_NOTE_REPOS,
+    /** The ImageWriter was put in once (DefaultApps); not again after an admin removed it */
+    @Column(columnDefinition = "boolean default false not null") var appsCreated: Boolean = false,
     @Id var id: Int = 1
 ) {
     companion object {
@@ -245,19 +247,20 @@ class CiService(
             inputsOf(String(Base64.getMimeDecoder().decode(content.path("content").asString("")), UTF_8))
         }.associateBy { it.name }
         val request = requests.save(BuildRequest(w.id!!, d.ref, "{}", release?.id, user))
-        val inputs = linkedMapOf<String, String>()
-        for ((name, value) in d.inputs) {
-            val input = declared[name] ?: fail(HttpStatus.BAD_REQUEST, "The workflow has no input $name")
-            if (input.filledByIgor) continue
-            if (input.options.isNotEmpty() && value !in input.options) fail(HttpStatus.BAD_REQUEST, "$name must be one of ${input.options.joinToString()}")
-            if (value.length > 1000) fail(HttpStatus.BAD_REQUEST, "$name is too long")
-            inputs[name] = value
-        }
         // What Igor knows, for workflows that ask for it
         val known = mapOf(
             "version" to release?.version, "channel" to release?.channel?.name?.lowercase(),
             "igor_release" to release?.id?.toString(), "igor_request" to request.id.toString(), "branch" to d.ref
         )
+        val inputs = linkedMapOf<String, String>()
+        for ((name, value) in d.inputs) {
+            val input = declared[name] ?: fail(HttpStatus.BAD_REQUEST, "The workflow has no input $name")
+            // Igor's value wins where it has one; without a release, version and channel come from the caller
+            if (input.filledByIgor && known[name] != null) continue
+            if (input.options.isNotEmpty() && value !in input.options) fail(HttpStatus.BAD_REQUEST, "$name must be one of ${input.options.joinToString()}")
+            if (value.length > 1000) fail(HttpStatus.BAD_REQUEST, "$name is too long")
+            inputs[name] = value
+        }
         for ((name, value) in known) if (name in declared && value != null) inputs[name] = value
         declared.values.filter { it.required && it.name !in inputs && it.default == null }.firstOrNull()
             ?.let { fail(HttpStatus.BAD_REQUEST, "${it.name} is required") }
@@ -315,6 +318,9 @@ class CiService(
         val found = github.get("/repos/${w.repo}/actions/workflows/${GithubApi.enc(w.file)}/runs?per_page=30", token).path("workflow_runs")
         val open = requests.findByRunIdIsNullAndCreatedAtAfter(Instant.now() - Duration.ofHours(6)).filter { it.workflowId == w.id }
         val claimed = mutableSetOf<UUID>()
+        // Requests whose run names them: only that run may have them, never a guess by time
+        val titles = found.toList().map { it.path("display_title").asString(it.path("name").asString("")) }
+        val named = open.filter { q -> titles.any { q.id.toString() in it } }.mapNotNull { it.id }.toSet()
         for (r in found) {
             val runId = r.path("id").asLong()
             val run = runs.findByRunId(runId) ?: CiRun(runId, w.id!!, "", status = "", url = "", createdAt = Instant.now(), updatedAt = Instant.now())
@@ -330,7 +336,8 @@ class CiService(
             run.createdAt = runCatching { Instant.parse(r.path("created_at").asString()) }.getOrDefault(run.createdAt)
             run.updatedAt = runCatching { Instant.parse(r.path("updated_at").asString()) }.getOrDefault(run.updatedAt)
             if (run.requestId == null) {
-                val request = open.firstOrNull { q -> q.id !in claimed && matches(q, run, runId) }
+                val request = open.firstOrNull { q -> q.id !in claimed && exactly(q, run, runId) }
+                    ?: open.filter { q -> q.id !in claimed && q.id !in named && guessed(q, run) }.singleOrNull()
                     ?: requests.findAll().firstOrNull { it.runId == runId }
                 if (request != null) {
                     claimed += request.id!!
@@ -343,9 +350,11 @@ class CiService(
     }
 
     /** The run GitHub started for this request: its id, or the id in its title, or same person, branch and time */
-    private fun matches(q: BuildRequest, run: CiRun, runId: Long) = q.runId == runId || q.id.toString() in run.title ||
-        (run.event == "workflow_dispatch" && run.branch == q.ref && run.createdAt >= q.createdAt - Duration.ofSeconds(10) &&
-            run.createdAt <= q.createdAt + Duration.ofMinutes(5) && (q.githubLogin == null || q.githubLogin == run.actor))
+    private fun exactly(q: BuildRequest, run: CiRun, runId: Long) = q.runId == runId || q.id.toString() in run.title
+    /** Same person, branch and time; only taken when exactly one request fits */
+    private fun guessed(q: BuildRequest, run: CiRun) =
+        run.event == "workflow_dispatch" && run.branch == q.ref && run.createdAt >= q.createdAt - Duration.ofSeconds(10) &&
+            run.createdAt <= q.createdAt + Duration.ofMinutes(5) && (q.githubLogin == null || q.githubLogin == run.actor)
 
     fun settings(): ReleaseSettings = settings.findById(1).orElseGet { ReleaseSettings() }
 
