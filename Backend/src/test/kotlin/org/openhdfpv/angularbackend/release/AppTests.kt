@@ -54,6 +54,19 @@ class AppTests : ApiTest() {
         return id
     }
 
+    @Autowired lateinit var jdbc: org.springframework.jdbc.core.JdbcTemplate
+    @Autowired lateinit var fixes: org.openhdfpv.angularbackend.special.SchemaFixes
+
+    @Test
+    fun `databases made before apps take installers after the start`() {
+        // As Hibernate made it in existing installations
+        jdbc.execute("ALTER TABLE image_release_file DROP CONSTRAINT IF EXISTS image_release_file_kind_check")
+        jdbc.execute("ALTER TABLE image_release_file ADD CONSTRAINT image_release_file_kind_check CHECK (kind in ('IMAGE','UPDATE'))")
+        fixes.run()
+        published("4.2.1", "RELEASE", "iw-4.2.1.exe" to "imagewriter-windows")
+        fixes.run() // twice does no harm
+    }
+
     @Test
     fun `versions compare by their numbers`() {
         assertTrue(Versions.compare("4.2.117", "4.2.98") > 0)
