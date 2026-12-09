@@ -23,6 +23,8 @@ import { AdminLogin } from './admin/admin-login';
 import { adminGuard, usersGuard } from './admin/admin-store';
 import { AdminUsers } from './admin/admin-users';
 import { AdminReleases } from './admin/admin-releases';
+import { AdminRelease } from './admin/admin-release';
+import { AdminCi } from './admin/admin-ci';
 import { AdminStats } from './admin/admin-stats';
 import { TeamRelease } from './team/team-release';
 import { TeamTasks } from './team/team-tasks';
@@ -67,6 +69,8 @@ export const testerRoutes: Routes = [{
     { path: 'admin/lists', component: AdminLists, canActivate: [adminGuard] },
     { path: 'admin/users', component: AdminUsers, canActivate: [adminGuard, usersGuard] },
     { path: 'admin/releases', component: AdminReleases, canActivate: [adminGuard] },
+    { path: 'admin/releases/:id', component: AdminRelease, canActivate: [adminGuard] },
+    { path: 'admin/ci', component: AdminCi, canActivate: [adminGuard] },
     { path: 'admin/stats', component: AdminStats, canActivate: [adminGuard] },
     { path: '**', redirectTo: '' },
   ],
