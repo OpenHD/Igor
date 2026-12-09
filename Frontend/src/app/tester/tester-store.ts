@@ -201,11 +201,13 @@ export class TesterStore {
   affected(id: string): number { return this.evidence(id).filter(x => x.yes).length; }
 
   /** How far each device is from a release. */
-  readiness(version: string) {
+  /** [build]: the release's build stamp; then only confirmations of those builds count, older ones had another image */
+  readiness(version: string, build = '') {
+    const same = (y: Station) => y.version === version && (!build || y.build === build);
     return DEVICES.map(device => {
       const [said, downloads] = EXAMPLE_USE[version]?.[device] ?? [0, 0];
-      const me = this.s().setups.map(x => this.parts(x)).some(u => this.s().works.includes(this.keyOf(u)) && [u.air, u.ground].some(y => y.device === device && y.version === version));
-      const runs = (u: Snapshot) => [u.air, u.ground].some(y => y.device === device && y.version === version);
+      const me = this.s().setups.map(x => this.parts(x)).some(u => this.s().works.includes(this.keyOf(u)) && [u.air, u.ground].some(y => y.device === device && same(y)));
+      const runs = (u: Snapshot) => [u.air, u.ground].some(y => y.device === device && same(y));
       const works = said + (me ? 1 : 0) + new Set(this.of('WORKS').filter(e => runs(e.body.used)).map(e => e.who)).size;
       const open = this.all().filter(p => p.devices.includes(device) && this.queue(p) !== 'done');
       const blockers = open.filter(p => p.block);

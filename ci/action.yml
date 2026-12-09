@@ -8,10 +8,13 @@ inputs:
   files: {description: "Image files, one per line; leave empty to publish a draft", default: ''}
   device: {description: "Device of the files, see <url>/api/devices, e.g. x20 or raspberry-pi-5", default: ''}
   kind: {description: "image (default) or update", default: 'image'}
+  product: {description: "openhd (default) or the slug of an app made in Igor; for an app, device is one of its platforms, e.g. imagewriter-windows", default: 'openhd'}
   category: {description: "Group in older ImageWriters; default: name of the device", default: ''}
   name: {description: Name in the ImageWriter, default: ''}
   description: {description: Text in the ImageWriter, default: ''}
   icon: {description: Address of the icon, default: ''}
+  build: {description: "Build the files come from; default: run id and attempt", default: ''}
+  branch: {description: "Git branch of the build; default: the branch of the run", default: ''}
   draft: {description: "true: upload only, publish in a later step", default: 'false'}
 runs:
   using: composite
@@ -26,14 +29,19 @@ runs:
         FILES: ${{ inputs.files }}
         DEVICE: ${{ inputs.device }}
         KIND: ${{ inputs.kind }}
+        PRODUCT: ${{ inputs.product }}
         CATEGORY: ${{ inputs.category }}
         NAME: ${{ inputs.name }}
         DESCRIPTION: ${{ inputs.description }}
         ICON: ${{ inputs.icon }}
         DRAFT: ${{ inputs.draft }}
+        BUILD: ${{ inputs.build }}
+        BRANCH: ${{ inputs.branch }}
         SCRIPT: ${{ github.action_path }}/igor-publish.sh
       run: |
-        args=(--channel "$CHANNEL" --version "$VERSION" --device "$DEVICE" --kind "$KIND" --category "$CATEGORY" --name "$NAME" --description "$DESCRIPTION" --icon "$ICON")
+        args=(--channel "$CHANNEL" --version "$VERSION" --device "$DEVICE" --kind "$KIND" --product "$PRODUCT" --category "$CATEGORY" --name "$NAME" --description "$DESCRIPTION" --icon "$ICON")
         [ "$DRAFT" != true ] || args+=(--draft)
+        [ -z "$BUILD" ] || args+=(--build "$BUILD")
+        [ -z "$BRANCH" ] || args+=(--branch "$BRANCH")
         mapfile -t files < <(grep -v '^[[:space:]]*$' <<<"$FILES" || true)
         bash "$SCRIPT" "${args[@]}" -- "${files[@]}"

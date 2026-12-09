@@ -18,7 +18,10 @@ import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.server.ResponseStatusException
@@ -160,8 +163,30 @@ class GithubAccounts(
     private val box: SecretBox,
     private val github: GithubClient,
     private val settings: GithubSettingsService,
+    transactions: PlatformTransactionManager,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
+    /** Renewed tokens are kept even if what needed them fails afterwards: GitHub has already dropped the old pair */
+    private val own = TransactionTemplate(transactions).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
+    /** One renewal at a time: GitHub takes each refresh token only once, so two at once would make the second look rejected */
+    private val renewing = Any()
+
+    /**
+     * An access token valid for [seconds] more, renewed if needed and kept at once. Null: no such account or no token.
+     * Throws [GithubClient.Rejected] when GitHub no longer accepts the account's refresh token.
+     */
+    private fun fresh(c: GithubConfig, id: java.util.UUID, seconds: Long): String? = synchronized(renewing) {
+        own.execute {
+            // Read again under the lock: another renewal may have happened meanwhile
+            val user = users.findById(id).orElse(null) ?: return@execute null
+            val token = user.githubToken?.let { box.open(it) }
+            if (token != null && user.githubTokenExpires?.isBefore(Instant.now().plusSeconds(seconds)) != true) return@execute token
+            val renewed = user.githubRefreshToken?.let { box.open(it) }?.let { github.refresh(c, it) }
+                ?: if (token == null) return@execute null else throw GithubClient.Rejected()
+            keep(user, renewed); users.saveAndFlush(user)
+            renewed.access
+        }
+    }
 
     @Transactional
     fun signIn(p: GithubPerson, tokens: GithubTokens): User {
@@ -207,22 +232,29 @@ class GithubAccounts(
         return checked to dropped
     }
 
+    /** A token of this account that GitHub accepts now, renewed if needed; null without GitHub sign-in */
+    fun token(username: String): String? {
+        val id = users.findByUsername(username)?.takeIf { it.githubToken != null }?.id ?: return null
+        return try { fresh(settings.config(), id, 120) } catch (e: GithubClient.Rejected) { null }
+    }
+
+    /** Usernames of admins with a stored GitHub token, for reading CI in the background */
+    fun withToken(): List<String> = users.findByGithubIdNotNull()
+        .filter { it.githubToken != null && (Role.ADMIN in it.roles || Role.OWNER in it.roles) }
+        .sortedByDescending { it.githubCheckedAt }.map { it.getUsername() }
+
     /** true: still a member (roles updated); false: rights taken; null: GitHub could not be asked, nothing changed. */
-    @Transactional
     fun recheck(c: GithubConfig, stale: User): Boolean? {
-        val user = users.findById(stale.id!!).orElse(null) ?: return null
+        val id = stale.id!!
         try {
-            var token = user.githubToken?.let { box.open(it) }
-            val expired = user.githubTokenExpires?.isBefore(Instant.now().plusSeconds(300)) == true
-            if (token == null || expired) {
-                val fresh = user.githubRefreshToken?.let { box.open(it) }?.let { github.refresh(c, it) } ?: throw GithubClient.Rejected()
-                keep(user, fresh); token = fresh.access
-            }
-            apply(user, github.person(c, token))
-            users.save(user); return true
+            val token = fresh(c, id, 300) ?: throw GithubClient.Rejected()
+            val person = github.person(c, token)
+            own.execute { users.findById(id).orElse(null)?.let { apply(it, person); users.save(it) } }
+            return true
         } catch (e: Exception) {
-            if (e !is GithubClient.NotMember && e !is GithubClient.Rejected) { log.warn("GitHub check of {} failed: {}", user.githubLogin, e.toString()); return null }
-            drop(user); users.save(user); return false
+            if (e !is GithubClient.NotMember && e !is GithubClient.Rejected) { log.warn("GitHub check of {} failed: {}", stale.githubLogin, e.toString()); return null }
+            own.execute { users.findById(id).orElse(null)?.let { drop(it); users.save(it) } }
+            return false
         }
     }
 

@@ -24,7 +24,8 @@ data class DeviceView(
 
 @Service
 @Transactional
-class DeviceService(private val devices: DeviceRepository, private val files: ReleaseFileRepository) {
+class DeviceService(private val devices: DeviceRepository, private val files: ReleaseFileRepository, private val manufacturers: Manufacturers,
+                    private val platforms: org.openhdfpv.angularbackend.release.AppPlatformRepository) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
 
     fun all(): List<Device> = devices.findAllByOrderByPositionAscNameAsc()
@@ -33,15 +34,19 @@ class DeviceService(private val devices: DeviceRepository, private val files: Re
 
     fun save(id: UUID?, input: DeviceInput): Device {
         if (!SLUG.matches(input.slug) || !SLUG.matches(input.manufacturer)) fail(HttpStatus.BAD_REQUEST, "slugs have lowercase letters, digits and dashes")
-        if (input.name.isBlank() || input.manufacturerName.isBlank()) fail(HttpStatus.BAD_REQUEST, "name and manufacturer name are required")
+        if (input.name.isBlank()) fail(HttpStatus.BAD_REQUEST, "name is required")
+        if (input.manufacturerName.isBlank() && manufacturers.bySlug(input.manufacturer) == null) fail(HttpStatus.BAD_REQUEST, "a new manufacturer needs a name")
         if (listOf(input.name, input.manufacturerName, input.description, input.icon).any { it.length > 255 }) fail(HttpStatus.BAD_REQUEST, "texts may have 255 characters")
         val device = if (id == null) Device(input.slug, "", "", "") else devices.findById(id).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND) }
         if (device.slug != input.slug || id == null) {
             devices.findBySlug(input.slug)?.let { if (it.id != device.id) fail(HttpStatus.CONFLICT, "There already is a device ${input.slug}") }
+            platforms.findBySlug(input.slug)?.let { fail(HttpStatus.CONFLICT, "${input.slug} is a platform of ${it.app.name}") }
             if (id != null && used(device.slug)) fail(HttpStatus.CONFLICT, "Files use ${device.slug}, so it cannot be renamed")
         }
+        // The manufacturer list decides the name; a new one is made from what was typed
+        val maker = manufacturers.ensure(input.manufacturer, input.manufacturerName)
         device.apply {
-            slug = input.slug; name = input.name.trim(); manufacturer = input.manufacturer; manufacturerName = input.manufacturerName.trim()
+            slug = input.slug; name = input.name.trim(); manufacturer = maker.slug; manufacturerName = maker.name
             description = input.description.trim(); icon = input.icon.trim(); position = input.position
         }
         return devices.save(device)
@@ -62,6 +67,7 @@ class DeviceService(private val devices: DeviceRepository, private val files: Re
 @Component
 class DefaultDevices(private val devices: DeviceRepository) {
     @EventListener(ApplicationReadyEvent::class)
+    @org.springframework.core.annotation.Order(0) // before DefaultManufacturers
     @Transactional
     fun create() {
         if (devices.count() > 0) return

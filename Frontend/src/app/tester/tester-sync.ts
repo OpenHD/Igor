@@ -1,4 +1,4 @@
-import { Detail, Snapshot, hardwareKey } from './tester-data';
+import { Detail, Snapshot, Station, hardwareKey } from './tester-data';
 import type { State } from './tester-store';
 
 /** What a tester or the team said, as stored by Igor. The same owner, kind and ref is the same entry. */
@@ -8,7 +8,9 @@ export interface Entry { kind: Kind; ref: string; body: any; who: string; name: 
 export const TEAM_KINDS: Kind[] = ['STATE', 'MERGED', 'WARNING', 'TASK', 'CLOSED_TASK', 'TEAM_PROBLEM', 'TEAM_POST'];
 
 /** Identifies hardware and versions, so feedback starts over when something is swapped. */
-export const keyOf = (u: Snapshot): string => `${u.air.id}/${u.ground.id}:${hardwareKey(u)}:${u.air.camera}:${u.air.version}/${u.ground.version}`;
+/** Who used what; a station's build is part of it, so a confirmation of one build never counts for its replacement */
+const run = (s: Station): string => s.build ? `${s.version}#${s.build}` : s.version;
+export const keyOf = (u: Snapshot): string => `${u.air.id}/${u.ground.id}:${hardwareKey(u)}:${u.air.camera}:${run(u.air)}/${run(u.ground)}`;
 /** Ids start with a letter and the time. The rest keeps those of two people apart. */
 export const newId = (letter: string): string => `${letter}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 export const timeOf = (id: string): number => parseInt(id.slice(1), 10) || 0;

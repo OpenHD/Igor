@@ -54,6 +54,7 @@ dependencies {
     implementation("software.amazon.awssdk:url-connection-client")
     // Unpacking .xz images to compute what the ImageWriter checks
     implementation("org.tukaani:xz:1.10")
+    implementation("org.yaml:snakeyaml") // reads the inputs of GitHub workflows
 
     // Country of downloads, looked up locally
     implementation("com.maxmind.db:maxmind-db:4.2.0")

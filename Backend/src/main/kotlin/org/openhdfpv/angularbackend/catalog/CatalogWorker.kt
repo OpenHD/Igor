@@ -25,12 +25,13 @@ import java.util.zip.ZipInputStream
 data class Sums(val sha256: String, val extractSize: Long, val extractSha256: String)
 
 /** What the ImageWriter checks: the checksum and size of the unpacked image. Unknown formats get none. */
-fun sums(filename: String, input: InputStream): Sums {
+fun sums(filename: String, input: InputStream, unpack: Boolean = true): Sums {
     val fileDigest = MessageDigest.getInstance("SHA-256")
     val file = DigestInputStream(BufferedInputStream(input, 1 shl 20), fileDigest)
     val name = filename.lowercase()
     val plain = PLAIN.any { name.endsWith(it) }
     val unpacked: InputStream? = when {
+        !unpack -> null
         plain -> file
         name.endsWith(".xz") -> XZInputStream(file)
         name.endsWith(".gz") -> GZIPInputStream(file, 1 shl 16)
@@ -126,12 +127,13 @@ class CatalogWorker(
             if (file.purgedAt != null) continue
             val (location, key) = source(file) ?: continue
             try {
-                val sums = storage.bucket(location).open(key).use { sums(file.filename, it) }
+                val image = file.kind != FileKind.APP
+                val sums = storage.bucket(location).open(key).use { sums(file.filename, it, unpack = image) }
                 file.sha256 = sums.sha256
                 file.extractSize = sums.extractSize
                 file.extractSha256 = sums.extractSha256
                 file.state = FileState.READY
-                file.message = if (sums.extractSha256.isEmpty()) "Unknown format: the ImageWriter cannot check it after writing" else null
+                file.message = if (image && sums.extractSha256.isEmpty()) "Unknown format: the ImageWriter cannot check it after writing" else null
                 logger.info("Checked ${file.filename}")
             } catch (e: Exception) {
                 file.state = FileState.FAILED

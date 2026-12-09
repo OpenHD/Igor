@@ -13,8 +13,8 @@ enum class Channel(val endpoint: String) {
 
 enum class ReleaseStatus { DRAFT, PUBLISHED, DELETED }
 
-/** IMAGE: written to a card by the ImageWriter. UPDATE: an update package for a running system. */
-enum class FileKind { IMAGE, UPDATE }
+/** IMAGE: written to a card by the ImageWriter. UPDATE: an update package for a running system. APP: an installer of one of the apps. */
+enum class FileKind { IMAGE, UPDATE, APP }
 
 /** UPLOADING: parts arrive. CHECKING: Igor computes the checksums. READY: can be published. FAILED: see message. */
 enum class FileState { UPLOADING, CHECKING, READY, FAILED }
@@ -33,8 +33,20 @@ class Release(
     var status: ReleaseStatus = ReleaseStatus.DRAFT,
     @Column(nullable = false) var createdAt: Instant = Instant.now(),
     var publishedAt: Instant? = null,
+    /** Shown above the text, e.g. "Albatros beta 5" */
+    @Column(nullable = false, columnDefinition = "varchar(255) default '' not null") var title: String = "",
+    /** What is new, in Markdown; written in Igor, shown once the release is published */
+    @Column(nullable = false, columnDefinition = "text default '' not null") var notes: String = "",
+    /** Git branch the images were built from; dev builds can come from several branches */
+    var branch: String? = null,
+    /** Why it went out although testers had not confirmed every device */
+    @Column(length = 500) var overrideReason: String? = null,
     /** Published as soon as all files are checked (uploads in the admin pages) */
     @Column(columnDefinition = "boolean default false not null") var autoPublish: Boolean = false,
+    /** Made in Igor ahead of its builds; not cleaned up like drafts that CI left behind */
+    @Column(columnDefinition = "boolean default false not null") var planned: Boolean = false,
+    /** IMAGES, or the slug of an App */
+    @ColumnDefault("'openhd'") @Column(nullable = false, length = 60) var product: String = IMAGES,
     @OneToMany(mappedBy = "release", cascade = [CascadeType.ALL], orphanRemoval = true, fetch = FetchType.EAGER)
     var files: MutableList<ReleaseFile> = mutableListOf(),
     /** Two simultaneous changes: the second one fails */
@@ -59,6 +71,8 @@ class ReleaseFile(
     @Column(nullable = false) var category: String,
     @Column(nullable = false) var initFormat: String,
     var imageId: UUID? = null,
+    /** CI build the file comes from (run id); a newer build of the same release replaces the files of older ones */
+    @Column(length = 100) var build: String? = null,
     /** Slug of a Device; null for files from before devices existed */
     var device: String? = null,
     @Enumerated(EnumType.STRING) @ColumnDefault("'IMAGE'") @Column(nullable = false, columnDefinition = "varchar(20)") var kind: FileKind = FileKind.IMAGE,
@@ -81,7 +95,7 @@ class ReleaseFile(
 }
 
 interface ReleaseRepository : JpaRepository<Release, UUID> {
-    fun findByChannelAndVersionAndStatusNot(channel: Channel, version: String, status: ReleaseStatus): Release?
+    fun findByProductAndChannelAndVersionAndStatusNot(product: String, channel: Channel, version: String, status: ReleaseStatus): Release?
     fun findByStatusNotOrderByCreatedAtDesc(status: ReleaseStatus): List<Release>
-    fun findByChannelAndStatusOrderByPublishedAtDesc(channel: Channel, status: ReleaseStatus): List<Release>
+    fun findByProductAndChannelAndStatusOrderByPublishedAtDesc(product: String, channel: Channel, status: ReleaseStatus): List<Release>
 }

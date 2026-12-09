@@ -7,14 +7,19 @@ import org.springframework.web.server.ResponseStatusException
 import java.time.Instant
 import java.util.UUID
 
-data class FileView(val id: UUID, val filename: String, val name: String, val size: Long, val sha256: String, val imageId: UUID?)
+data class FileView(val id: UUID, val filename: String, val name: String, val size: Long, val sha256: String, val imageId: UUID?,
+                    val device: String? = null, val build: String? = null, val state: FileState? = null, val trashed: Boolean = false)
 data class ReleaseView(val id: UUID, val version: String, val channel: Channel, val status: ReleaseStatus, val commit: String?,
-                       val buildUrl: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val files: List<FileView>) {
+                       val buildUrl: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val files: List<FileView>,
+                       val title: String = "", val notes: String = "", val branch: String? = null, val planned: Boolean = false, val overrideReason: String? = null,
+                       val product: String = IMAGES) {
     constructor(r: Release) : this(r.id!!, r.version, r.channel, r.status, r.commitId, r.buildUrl, r.createdBy, r.createdAt, r.publishedAt,
-        r.files.map { FileView(it.id!!, it.filename, it.name, it.size, it.sha256, it.imageId) })
+        r.files.filter { it.purgedAt == null }.map { FileView(it.id!!, it.filename, it.name, it.size, it.sha256, it.imageId, it.device, it.build, it.state, it.trashedAt != null) },
+        r.title, r.notes, r.branch, r.planned, r.overrideReason, r.product)
 }
 data class FileUpload(val file: FileView, val upload: Upload)
-data class Promotion(val channel: Channel)
+data class Promotion(val channel: Channel, val reason: String? = null)
+data class PublishRequest(val files: Set<UUID>? = null)
 
 /** For build pipelines, see ci/igor-publish.sh */
 @RestController
@@ -46,9 +51,9 @@ class CiReleaseController(private val service: ReleaseService) {
     }
 
     @PostMapping("/{id}/publish")
-    fun publish(@PathVariable id: UUID, @AuthenticationPrincipal token: CiToken): ReleaseView {
+    fun publish(@PathVariable id: UUID, @RequestBody(required = false) request: PublishRequest?, @AuthenticationPrincipal token: CiToken): ReleaseView {
         token.mayUse(service.get(id).channel)
-        return ReleaseView(service.publish(id))
+        return ReleaseView(service.publish(id, request?.files?.takeIf { it.isNotEmpty() }))
     }
 }
 
@@ -59,8 +64,18 @@ class ReleaseController(private val service: ReleaseService, private val release
     @GetMapping
     fun list() = releases.findByStatusNotOrderByCreatedAtDesc(ReleaseStatus.DELETED).map { ReleaseView(it) }
 
+    /** The next release, before anything is built */
+    @PostMapping
+    fun plan(@RequestBody edit: ReleaseEdit, user: java.security.Principal) = ReleaseView(service.plan(edit, user.name))
+
+    @GetMapping("/{id}")
+    fun get(@PathVariable id: UUID) = ReleaseView(service.get(id))
+
+    @PutMapping("/{id}")
+    fun edit(@PathVariable id: UUID, @RequestBody edit: ReleaseEdit) = ReleaseView(service.edit(id, edit))
+
     @PostMapping("/{id}/promote")
-    fun promote(@PathVariable id: UUID, @RequestBody to: Promotion) = ReleaseView(service.promote(id, to.channel))
+    fun promote(@PathVariable id: UUID, @RequestBody to: Promotion) = ReleaseView(service.promote(id, to.channel, to.reason))
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

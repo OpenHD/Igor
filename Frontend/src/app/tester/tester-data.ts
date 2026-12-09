@@ -43,7 +43,7 @@ export interface Draft { text: string; areas: Area[]; harm: Harm | ''; details: 
 export type AttachmentType = 'IMAGE' | 'VIDEO' | 'LOG' | 'OTHER';
 export interface Attachment { id: string; name: string; type: AttachmentType; size: number; }
 
-export interface Version { id: string; label: Text; date: Text; news: Text[]; stable?: boolean; files?: { name: string; url: string }[]; }
+export interface Version { id: string; label: Text; date: Text; news: Text[]; stable?: boolean; files?: { name: string; url: string }[]; build?: string; }
 export const VERSIONS: Version[] = [
   {
     id: '12', label: x('Test version 12', 'Testversion 12'), date: x('5 December', '5. Dezember'),
@@ -178,7 +178,8 @@ export const PARTS: Record<string, { icon: string; label: Text; sides: Side[] }>
 };
 
 /** One physical unit. It can be part of several setups. */
-export interface Station { id: string; side: Side; device: string; modules: string[]; camera: string; version: string; picture: string; parts?: Part[]; }
+/** [build]: the builds of the version when the tester chose it (Igor's build stamp); a confirmation counts for those builds only */
+export interface Station { id: string; side: Side; device: string; modules: string[]; camera: string; version: string; build?: string; picture: string; parts?: Part[]; }
 export interface Setup { id: string; name: string; note?: string; air: string; ground: string; }
 /** What was really in use at that moment. Later changes to a setup must not touch it. */
 export interface Snapshot { air: Station; ground: Station; note?: string; }
@@ -259,6 +260,11 @@ export const EXAMPLE_USE: Record<string, Record<string, [number, number]>> = {
 /** 0 is the newest version, -1 is unknown. */
 export const age = (version: string): number => VERSIONS.findIndex(v => v.id === version);
 export const atLeast = (version: string, wanted: string): boolean => age(version) >= 0 && age(version) <= age(wanted);
+
+/** Which builds a release offers now; the same as Igor's build stamp. Empty without builds (e.g. uploaded by hand). */
+export const buildStamp = (files: { build?: string | null; trashed?: boolean; state?: string | null }[]): string =>
+  // Only what can be downloaded: a build still uploading does not change what testers confirm
+  [...new Set(files.filter(f => !f.trashed && f.build && (!f.state || f.state === 'READY')).map(f => f.build!))].sort().join('+');
 
 /** The newest stable version, which test versions are compared with. */
 export const stableVersion = (): string => VERSIONS.find(v => v.stable)?.id ?? '';

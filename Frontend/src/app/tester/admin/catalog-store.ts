@@ -12,10 +12,13 @@ export type FileState = 'UPLOADING' | 'CHECKING' | 'READY' | 'FAILED';
 export interface Copy { locationId: string; location: string; role: Role; state: 'OK' | 'FAILED'; message?: string | null; checkedAt: string; }
 export interface Entry {
   id: string; releaseId: string; version: string; channel: Channel; releaseStatus: 'DRAFT' | 'PUBLISHED' | 'DELETED'; filename: string; name: string;
-  description: string; device: string | null; category: string; kind: 'IMAGE' | 'UPDATE'; state: FileState; message?: string | null; size: number;
+  description: string; device: string | null; category: string; kind: 'IMAGE' | 'UPDATE' | 'APP'; state: FileState; message?: string | null; size: number;
   sha256: string; extractSize: number; extractSha256: string; pinned: boolean; trashedAt?: string | null; createdAt?: string | null;
   publishedAt?: string | null; downloads: number; createdBy: string; commit?: string | null; buildUrl?: string | null; copies: Copy[];
 }
+export interface Manufacturer { id: string; slug: string; name: string; description: string; icon: string; position: number; }
+/** Icons the ImageWriter has built in; copies in /manufacturers */
+export const MAKER_ICONS = ['openhd', 'raspberrypi', 'radxa', 'luckfox', 'orangepi', 'orqa', 'uxv', 'x86', 'more'];
 export interface Device { id: string; slug: string; name: string; manufacturer: string; manufacturerName: string; description: string; icon: string; position: number; }
 export interface Storage {
   id: string; name: string; endpoint: string; uploadEndpoint: string; region: string; bucket: string; prefix: string; publicUrl: string;
@@ -31,7 +34,8 @@ export interface Progress { name: string; done: number; total: number; error?: s
 export const CHANNELS: Channel[] = ['RELEASE', 'TESTING', 'NIGHTLY'];
 
 /** Invented, for the demo. */
-function example(): { entries: Entry[]; devices: Device[]; storage: Storage[]; rules: Rule[]; objects: SourceObject[] } {
+function example(): { entries: Entry[]; devices: Device[]; makers: Manufacturer[]; storage: Storage[]; rules: Rule[]; objects: SourceObject[] } {
+  const m = (slug: string, name: string, icon: string, description: string, position: number): Manufacturer => ({ id: 'm-' + slug, slug, name, icon, description, position });
   const d = (slug: string, name: string, manufacturer: string, manufacturerName: string, position: number): Device =>
     ({ id: 'd-' + slug, slug, name, manufacturer, manufacturerName, description: '', icon: '', position });
   const copy = (location: string, role: Role, state: 'OK' | 'FAILED' = 'OK'): Copy =>
@@ -41,6 +45,7 @@ function example(): { entries: Entry[]; devices: Device[]; storage: Storage[]; r
     kind: 'IMAGE', state: 'READY', size: 1_900_000_000, sha256: 'a'.repeat(64), extractSize: 7_800_000_000, extractSha256: 'b'.repeat(64), pinned: false,
     createdAt: '2026-12-01T10:00:00Z', publishedAt: '2026-12-01T10:00:00Z', downloads, createdBy: 'ImageBuilder', copies: [copy('Igor', 'PRIMARY'), copy('Theater', 'MIRROR')], ...more });
   return {
+    makers: [m('openhd', 'OpenHD Hardware', 'openhd', 'X20 and X21', 10), m('raspberry-pi', 'Raspberry Pi', 'raspberrypi', 'Pi 2–5 and Compute Modules', 20), m('radxa', 'Radxa', 'radxa', 'ROCK 3, ROCK 5, CM3, Cubie A7 and ZERO 3W', 30)],
     devices: [d('x20', 'X20', 'openhd', 'OpenHD Hardware', 10), d('raspberry-pi-2-4', 'Raspberry Pi 2–4', 'raspberry-pi', 'Raspberry Pi', 30), d('raspberry-pi-5', 'Raspberry Pi 5', 'raspberry-pi', 'Raspberry Pi', 60), d('zero3w', 'ZERO 3W', 'radxa', 'Radxa', 160)],
     entries: [
       e('f1', '2.6.4', 'RELEASE', 'raspberry-pi-2-4', 'OpenHD-image-pi-2.6.4.img.xz', 1204, { pinned: true }),
@@ -74,6 +79,7 @@ export class CatalogStore {
   private demo = example();
   readonly entries = signal<Entry[]>([]);
   readonly devices = signal<Device[]>([]);
+  readonly makers = signal<Manufacturer[]>([]);
   readonly storage = signal<Storage[]>([]);
   readonly rules = signal<Rule[]>([]);
   readonly error = signal('');
@@ -98,13 +104,13 @@ export class CatalogStore {
 
   async load(): Promise<void> {
     if (!LIVE) {
-      this.entries.set(structuredClone(this.demo.entries)); this.devices.set(structuredClone(this.demo.devices));
+      this.entries.set(structuredClone(this.demo.entries)); this.devices.set(structuredClone(this.demo.devices)); this.makers.set(structuredClone(this.demo.makers));
       this.storage.set(structuredClone(this.demo.storage)); this.rules.set(structuredClone(this.demo.rules)); return;
     }
     try {
-      const [e, d, s, r] = await Promise.all([this.call<Entry[]>('GET', '/catalog/entries'), this.call<Device[]>('GET', '/devices'),
-        this.call<Storage[]>('GET', '/storage'), this.call<Rule[]>('GET', '/catalog/rules')]);
-      this.entries.set(e); this.devices.set(d); this.storage.set(s); this.rules.set(r);
+      const [e, d, s, r, m] = await Promise.all([this.call<Entry[]>('GET', '/catalog/entries'), this.call<Device[]>('GET', '/devices'),
+        this.call<Storage[]>('GET', '/storage'), this.call<Rule[]>('GET', '/catalog/rules'), this.call<Manufacturer[]>('GET', '/manufacturers')]);
+      this.entries.set(e); this.devices.set(d); this.storage.set(s); this.rules.set(r); this.makers.set(m);
     } catch (e) { this.fail(e); }
   }
 
@@ -126,6 +132,15 @@ export class CatalogStore {
       () => id ? this.call('PUT', `/catalog/devices/${id}`, d) : this.call('POST', '/catalog/devices', d));
   }
   removeDevice(id: string) { return this.act(() => { this.demo.devices = this.demo.devices.filter(x => x.id !== id); }, () => this.call('DELETE', `/catalog/devices/${id}`)); }
+
+  saveMaker(id: string | null, m: Omit<Manufacturer, 'id'>) {
+    return this.act(() => {
+      const old = this.demo.makers.find(x => x.id === id);
+      this.demo.makers = id ? this.demo.makers.map(x => x.id === id ? { ...m, id } : x) : [...this.demo.makers, { ...m, id: 'm-' + m.slug }];
+      if (old) this.demo.devices = this.demo.devices.map(d => d.manufacturer === old.slug ? { ...d, manufacturer: m.slug, manufacturerName: m.name } : d);
+    }, () => id ? this.call('PUT', `/catalog/manufacturers/${id}`, m) : this.call('POST', '/catalog/manufacturers', m));
+  }
+  removeMaker(id: string) { return this.act(() => { this.demo.makers = this.demo.makers.filter(x => x.id !== id); }, () => this.call('DELETE', `/catalog/manufacturers/${id}`)); }
 
   saveStorage(id: string | null, s: StorageInput) {
     const { secretKey, ...shown } = s; void secretKey;

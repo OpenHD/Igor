@@ -1,139 +1,108 @@
 import { DatePipe } from '@angular/common';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
-import { ConfigService } from '../../services/config.service';
+import { Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
-import { AdminStore } from './admin-store';
+import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from './release-store';
 
-type Channel = 'NIGHTLY' | 'TESTING' | 'RELEASE';
-interface Release {
-  id: string; version: string; channel: Channel; status: 'DRAFT' | 'PUBLISHED'; commit?: string; buildUrl?: string;
-  createdBy: string; createdAt: string; publishedAt?: string; files: { id: string; filename: string; size: number }[];
-}
-interface CiToken { id: string; name: string; channels: Channel[]; createdAt: string; lastUsedAt?: string; token?: string; }
-
-/** Invented, for the demo. */
-const EXAMPLE = {
-  releases: [
-    { id: 'r1', version: '2.6.5-nightly.20261209', channel: 'NIGHTLY', status: 'PUBLISHED', commit: 'a1b2c3d4e5f6', createdBy: 'ImageBuilder', createdAt: '2026-12-09T03:12:00Z', files: [{ id: 'f1', filename: 'openhd-pi4.img.xz', size: 1_900_000_000 }] },
-    { id: 'r2', version: '2.6.5-rc1', channel: 'TESTING', status: 'PUBLISHED', commit: '0f9e8d7c6b5a', createdBy: 'ImageBuilder', createdAt: '2026-12-05T18:40:00Z', files: [{ id: 'f2', filename: 'openhd-pi4.img.xz', size: 1_900_000_000 }, { id: 'f3', filename: 'openhd-x20.img.xz', size: 1_200_000_000 }] },
-    { id: 'r3', version: '2.6.6-nightly.20261209', channel: 'NIGHTLY', status: 'DRAFT', createdBy: 'ImageBuilder', createdAt: '2026-12-09T04:02:00Z', files: [] },
-  ] as Release[],
-  tokens: [{ id: 't1', name: 'ImageBuilder', channels: ['NIGHTLY', 'TESTING'], createdAt: '2026-12-01T10:00:00Z', lastUsedAt: '2026-12-09T04:02:00Z' }] as CiToken[],
-};
-
-/** Versions published by CI, and the tokens CI needs for it. */
+/** Every version in one place: what is being prepared, what testers have, what is out, and dev builds by branch. */
 @Component({
   selector: 'app-admin-releases',
-  imports: [AdminMe, DatePipe],
+  imports: [AdminMe, DatePipe, RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me /></header>
-      @if (error()) { <p class="t-error" role="alert">{{ error() }}</p> }
-      <ul class="a-list a-releases">
-        @for (r of releases(); track r.id) {
-          <li>
-            <span class="a-name"><i class="bi bi-box-seam" aria-hidden="true"></i><span><strong>{{ r.version }}@if (r.status === 'DRAFT') { <span class="t-tag a-draft"> {{ t.l('not published', 'nicht veröffentlicht') }}</span> }</strong>
-              <small>{{ r.createdAt | date: 'yyyy-MM-dd HH:mm' }} · {{ r.createdBy }}@if (r.commit) { · <span class="a-mono">{{ r.commit.slice(0, 8) }}</span> }@if (r.buildUrl) { · <a [href]="r.buildUrl" target="_blank" rel="noopener">Build</a> }</small>
-              @for (f of r.files; track f.id) { <small>{{ f.filename }} ({{ size(f.size) }})</small> }</span></span>
-            @if (r.status === 'PUBLISHED') {
-              <select [attr.aria-label]="t.l('Channel', 'Kanal') + ': ' + r.version" (change)="ask(r, $any($event.target))">
-                @for (c of channels; track c) { <option [value]="c" [selected]="c === r.channel">{{ label(c) }}</option> }</select>
-            } @else { <span class="a-stats">{{ label(r.channel) }}</span> }
-            <button type="button" class="t-btn t-danger" [attr.aria-label]="(sure() === r.id ? t.l('Really delete', 'Wirklich löschen') : t.l('Delete', 'Löschen')) + ': ' + r.version" (click)="remove(r)">@if (sure() === r.id) { {{ t.l('Really?', 'Wirklich?') }} } @else { <i class="bi bi-trash" aria-hidden="true"></i> }</button>
-            @if (move(); as m) { @if (m.r.id === r.id) {
-              <p class="a-confirm" role="alert">{{ t.l('Move', 'Verschieben:') }} {{ r.version }} {{ t.l('from', 'von') }} {{ label(r.channel) }} {{ t.l('to', 'nach') }} {{ label(m.channel) }}?
-                <button type="button" class="t-btn t-primary" (click)="promote()">{{ t.l('Yes, move', 'Ja, verschieben') }}</button><button type="button" class="t-btn t-second" (click)="cancel()">{{ t.l('Cancel', 'Abbrechen') }}</button></p>
-            } }
-          </li>
-        } @empty { <li class="t-quiet">{{ t.l('No releases yet. A build pipeline publishes them, see ci/igor-publish.sh.', 'Noch keine Releases. Eine Build-Pipeline veröffentlicht sie, siehe ci/igor-publish.sh.') }}</li> }
-      </ul>
-
-      <section class="t-card a-tokens">
-        <h2>{{ t.l('CI tokens', 'CI-Schlüssel') }}</h2>
-        <p class="t-quiet">{{ t.l('A token lets a build pipeline publish, but only to the chosen channels.', 'Mit einem Schlüssel darf eine Build-Pipeline veröffentlichen, aber nur in die gewählten Kanäle.') }}</p>
-        @if (created(); as c) {
-          <div class="a-secret" role="status">{{ t.l('Token', 'Schlüssel') }} „{{ c.name }}“ – {{ t.l('copy it now, it is not shown again:', 'jetzt kopieren, er wird nicht noch einmal angezeigt:') }}
-            <input class="a-mono" readonly [attr.aria-label]="t.l('New token', 'Neuer Schlüssel')" [value]="c.token" #secret (focus)="secret.select()" /></div>
-        }
-        <form class="a-tokenform" (submit)="create($event, name)">
-          <input #name [placeholder]="t.l('Name, e.g. ImageBuilder', 'Name, z. B. ImageBuilder')" [attr.aria-label]="t.l('Name', 'Name')" maxlength="100" required />
-          <div class="t-chips">@for (c of channels; track c) { <button type="button" class="t-pick" [attr.aria-pressed]="chosen().has(c)" (click)="toggle(c)">{{ label(c) }}</button> }</div>
-          <button type="submit" class="t-btn t-primary" [disabled]="!chosen().size">{{ t.l('Create token', 'Schlüssel erstellen') }}</button>
+      <nav class="t-views" [attr.aria-label]="t.l('Product', 'Produkt')">
+        @for (p of r.products(); track p.slug) { <a [routerLink]="[]" [queryParams]="{ product: p.slug }" [attr.aria-current]="product() === p.slug ? 'page' : null"><i class="bi {{ p.icon }}" aria-hidden="true"></i>&nbsp;{{ p.name }}</a> }
+        <a routerLink="/test/admin/apps" class="a-addapp" [attr.aria-label]="t.l('Apps', 'Apps')"><i class="bi bi-plus-square" aria-hidden="true"></i></a>
+      </nav>
+      @if (app()) {
+        <p class="t-quiet a-channels">{{ t.l('Update channels: the app offers released versions to everyone. Testers can choose “testing” or “development” in its settings and then also get those builds. A channel includes the more stable ones. Move a build up by its page.',
+          'Update-Kanäle: Die App bietet allen die veröffentlichten Versionen an. Tester können in seinen Einstellungen „Testing“ oder „Entwicklung“ wählen und bekommen dann auch diese Builds. Ein Kanal enthält immer auch die stabileren. Einen Build hebt man auf seiner Seite eine Stufe höher.') }}</p>
+      }
+      <header class="t-head"><app-admin-me />
+        <button type="button" class="t-btn t-primary" (click)="planning.set(!planning())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ app() ? t.l('Plan the next version', 'Nächste Version planen') : t.l('Plan the next release', 'Nächstes Release planen') }}</button></header>
+      @if (planning()) {
+        <form class="t-card a-edit" (submit)="plan($event, version.value, title.value, branch.value)">
+          <label>{{ t.l('Version', 'Version') }}<input #version class="a-mono" [placeholder]="suggestion()" [value]="suggestion()" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" required /></label>
+          <label>{{ t.l('Title (optional)', 'Titel (freiwillig)') }}<input #title placeholder="Albatros" maxlength="255" /></label>
+          <label>{{ t.l('Branch (optional)', 'Branch (freiwillig)') }}<input #branch class="a-mono" placeholder="dev-release" /></label>
+          @if (!app()) { <p class="t-quiet">{{ t.l('The version is written into the images when they are built. Test builds of this release all carry it; they differ by build number. So what testers checked is exactly what goes out.',
+            'Die Version wird beim Bauen in die Images geschrieben. Alle Test-Builds dieses Releases tragen sie und unterscheiden sich nur in der Build-Nummer. So geht genau das raus, was die Tester geprüft haben.') }}</p> }
+          <div class="a-buttons"><button type="button" class="t-btn t-second" (click)="planning.set(false)">{{ t.l('Cancel', 'Abbrechen') }}</button><button type="submit" class="t-btn t-primary">{{ t.l('Plan', 'Planen') }}</button></div>
         </form>
-        <ul class="a-list">
-          @for (k of tokens(); track k.id) {
-            <li><span class="a-name"><i class="bi bi-key" aria-hidden="true"></i><span><strong>{{ k.name }}</strong><small>{{ names(k.channels) }} · {{ t.l('last used', 'zuletzt benutzt') }}: {{ k.lastUsedAt ? (k.lastUsedAt | date: 'yyyy-MM-dd HH:mm') : t.l('never', 'nie') }}</small></span></span>
-              <button type="button" class="t-btn t-danger" [attr.aria-label]="(sure() === k.id ? t.l('Really revoke', 'Wirklich sperren') : t.l('Revoke', 'Sperren')) + ': ' + k.name" (click)="revoke(k)">{{ sure() === k.id ? t.l('Really? Pipelines using it stop working', 'Wirklich? Pipelines damit hören auf') : t.l('Revoke', 'Sperren') }}</button></li>
-          } @empty { <li class="t-quiet">{{ t.l('No tokens yet.', 'Noch keine Schlüssel.') }}</li> }
-        </ul>
-      </section>
+      }
+      @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
+
+      @for (g of groups(); track g.key) {
+        <section class="a-group">
+          <h2>{{ g.label }}</h2>
+          <ul class="a-list a-releases">
+            @for (x of g.releases; track x.id) {
+              <li>
+                <a class="a-name" [routerLink]="['/test/admin/releases', x.id]"><i class="bi" [class]="icon(x)" aria-hidden="true"></i><span>
+                  <strong>{{ x.version }}@if (x.title) { – {{ x.title }} }@if (x.status === 'DRAFT') { <span class="t-tag a-draft">{{ x.files.length ? t.l('not published', 'nicht veröffentlicht') : t.l('planned', 'geplant') }}</span> }</strong>
+                  <small>{{ (x.publishedAt ?? x.createdAt) | date: 'yyyy-MM-dd' }}@if (x.branch) { · <span class="a-mono">{{ x.branch }}</span> } · {{ live(x) }} {{ t.l('files', 'Dateien') }}@if (builds(x); as b) { · {{ t.l('build', 'Build') }} {{ b }} }</small></span></a>
+                @if (lastRun(x); as run) { <a class="a-run" [class]="'a-' + state(run)" [href]="run.url" target="_blank" rel="noopener"><i class="bi" [class]="runIcon(run)" aria-hidden="true"></i> {{ stateLabel(run) }}</a> }
+              </li>
+            }
+          </ul>
+        </section>
+      } @empty { <p class="t-quiet">{{ t.l('No releases yet.', 'Noch keine Releases.') }}</p> }
     </main>`,
 })
 export class AdminReleases {
-  readonly t = inject(TesterStore); readonly a = inject(AdminStore);
-  private readonly http = inject(HttpClient);
-  private readonly api = inject(ConfigService).apiBaseUrl;
-  readonly channels: Channel[] = ['NIGHTLY', 'TESTING', 'RELEASE'];
-  readonly releases = signal<Release[]>([]); readonly tokens = signal<CiToken[]>([]);
-  readonly created = signal<CiToken | null>(null);
-  readonly chosen = signal<ReadonlySet<Channel>>(new Set<Channel>(['NIGHTLY']));
-  readonly error = signal(''); readonly sure = signal('');
-  readonly move = signal<{ r: Release; channel: Channel; select: HTMLSelectElement } | null>(null);
-  private demo = structuredClone(EXAMPLE);
-  constructor() { void this.load(); }
+  readonly t = inject(TesterStore); readonly r = inject(ReleaseStore);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  readonly planning = signal(false);
+  readonly product = toSignal(this.route.queryParamMap.pipe(map(q => q.get('product') || IMAGES)), { initialValue: IMAGES });
+  readonly app = computed(() => this.product() !== IMAGES);
+  private readonly mine = computed(() => this.r.releases().filter(x => productOf(x) === this.product()));
+  constructor() { void this.r.load(); }
 
-  label(c: Channel): string { return { NIGHTLY: 'Nightly', TESTING: this.t.l('Testing', 'Test'), RELEASE: 'Release' }[c]; }
-  names(cs: Channel[]): string { return cs.map(c => this.label(c)).join(', '); }
-  size(bytes: number): string { return bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.round(bytes / 1e6)} MB`; }
-  toggle(c: Channel): void { const next = new Set(this.chosen()); if (!next.delete(c)) next.add(c); this.chosen.set(next); }
+  /** The next minor version after the newest release */
+  readonly suggestion = computed(() => {
+    if (this.app()) {
+      // Apps count their builds: the next number after the newest one
+      const top = this.mine().map(x => x.version.split('.').map(Number)).filter(v => v.length === 3 && v.every(n => !isNaN(n)))
+        .sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
+      return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : '';
+    }
+    const out = this.mine().filter(x => x.channel === 'RELEASE').map(x => x.version.split(/[.-]/).map(Number)).filter(v => v.length >= 2 && v.every(n => !isNaN(n)));
+    const top = out.sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
+    return top ? `${top[0]}.${top[1] + 1}.0` : '';
+  });
 
-  private async call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: object): Promise<T> {
-    return firstValueFrom(this.http.request<T>(method, `${this.api}${path}`, { body }));
+  readonly groups = computed(() => {
+    const all = this.mine();
+    const g: { key: string; label: string; releases: Release[] }[] = [
+      { key: 'work', label: this.t.l('Being prepared and tested', 'In Vorbereitung und im Test'), releases: all.filter(x => x.channel === 'TESTING') },
+      { key: 'out', label: this.t.l('Released', 'Veröffentlicht'), releases: all.filter(x => x.channel === 'RELEASE') },
+    ];
+    const branches = new Map<string, Release[]>();
+    if (this.app()) { g.push({ key: 'dev', label: this.t.l('Development builds', 'Entwicklungs-Builds'), releases: all.filter(x => x.channel === 'NIGHTLY') }); return g.filter(x => x.releases.length); }
+    for (const x of all.filter(y => y.channel === 'NIGHTLY')) branches.set(x.branch ?? '', [...(branches.get(x.branch ?? '') ?? []), x]);
+    for (const [b, list] of [...branches].sort((a, c) => (a[0] === 'dev-release' ? -1 : c[0] === 'dev-release' ? 1 : a[0].localeCompare(c[0]))))
+      g.push({ key: 'n-' + b, label: `${this.t.l('Dev builds', 'Dev-Builds')} · ${b || this.t.l('branch unknown', 'Branch unbekannt')}`, releases: list });
+    return g.filter(x => x.releases.length);
+  });
+
+  live(x: Release): number { return x.files.filter(f => !f.trashed).length; }
+  builds(x: Release): string { return [...new Set(x.files.filter(f => !f.trashed && f.build).map(f => f.build!.split('-')[0]))].join(', '); }
+  icon(x: Release): string { return x.channel === 'RELEASE' ? 'bi-rocket-takeoff' : x.channel === 'TESTING' ? 'bi-clipboard-check' : 'bi-moon-stars'; }
+  lastRun(x: Release): Run | undefined { return this.r.runsOf(x.id)[0]; }
+  state(run: Run) { return runState(run); }
+  runIcon(run: Run): string { return { running: 'bi-arrow-repeat', waiting: 'bi-hourglass', ok: 'bi-check-circle', failed: 'bi-x-octagon', cancelled: 'bi-slash-circle' }[runState(run)]; }
+  stateLabel(run: Run): string {
+    const s = runState(run);
+    return { running: this.t.l('building', 'baut'), waiting: this.t.l('waiting', 'wartet'), ok: this.t.l('built', 'gebaut'), failed: this.t.l('build failed', 'Build fehlgeschlagen'), cancelled: this.t.l('cancelled', 'abgebrochen') }[s];
   }
-  async load(): Promise<void> {
-    if (!this.a.live) { this.releases.set(this.demo.releases); this.tokens.set(this.demo.tokens); return; }
-    try { const [r, k] = await Promise.all([this.call<Release[]>('GET', '/releases'), this.call<CiToken[]>('GET', '/ci-tokens')]); this.releases.set(r); this.tokens.set(k); }
-    catch (e) { this.fail(e); }
-  }
-  /** Igor first, then shown again. */
-  private async act(demo: () => void, live: () => Promise<unknown>): Promise<boolean> {
-    try { if (this.a.live) await live(); else demo(); this.error.set(''); await this.load(); return true; } catch (e) { this.fail(e); return false; }
-  }
-  async create(event: Event, name: HTMLInputElement): Promise<void> {
+
+  async plan(event: Event, version: string, title: string, branch: string): Promise<void> {
     event.preventDefault();
-    const value = name.value.trim(); if (!value || !this.chosen().size) return;
-    let made: CiToken | undefined;
-    const demo = (): void => { made = { id: `t${Date.now()}`, name: value, channels: [...this.chosen()], createdAt: new Date().toISOString(), token: 'igor_example_' + Math.random().toString(36).slice(2) }; this.demo.tokens = [...this.demo.tokens, { ...made, token: undefined }]; };
-    if (await this.act(demo, async () => { made = await this.call<CiToken>('POST', '/ci-tokens', { name: value, channels: [...this.chosen()] }); })) { this.created.set(made ?? null); name.value = ''; }
-  }
-  async revoke(k: CiToken): Promise<void> {
-    if (this.sure() !== k.id) { this.sure.set(k.id); return; }
-    this.sure.set('');
-    if (await this.act(() => { this.demo.tokens = this.demo.tokens.filter(x => x.id !== k.id); }, () => this.call('DELETE', `/ci-tokens/${k.id}`))) this.created.set(null);
-  }
-  /** Asked first: moving to Release puts it in front of everyone. */
-  ask(r: Release, select: HTMLSelectElement): void {
-    const m = this.move(); if (m && m.r.id !== r.id) m.select.value = m.r.channel;
-    this.move.set(select.value === r.channel ? null : { r, channel: select.value as Channel, select });
-  }
-  cancel(): void { const m = this.move(); if (m) m.select.value = m.r.channel; this.move.set(null); }
-  async promote(): Promise<void> {
-    const m = this.move(); if (!m) return;
-    this.move.set(null);
-    const ok = await this.act(() => { this.demo.releases = this.demo.releases.map(x => x.id === m.r.id ? { ...x, channel: m.channel } : x); },
-      () => this.call('POST', `/releases/${m.r.id}/promote`, { channel: m.channel }));
-    if (!ok) m.select.value = m.r.channel;
-  }
-  async remove(r: Release): Promise<void> {
-    if (this.sure() !== r.id) { this.sure.set(r.id); return; }
-    this.sure.set('');
-    await this.act(() => { this.demo.releases = this.demo.releases.filter(x => x.id !== r.id); }, () => this.call('DELETE', `/releases/${r.id}`));
-  }
-  private fail(e: unknown): void {
-    const x = e as HttpErrorResponse;
-    this.error.set(x.status === 403 ? this.t.l('Only admins can manage releases.', 'Nur Admins können Releases verwalten.') : x.error?.message || this.t.l('That did not work.', 'Das hat nicht geklappt.'));
+    const made = await this.r.plan({ version: version.trim(), title: title.trim(), branch: branch.trim() || undefined, channel: 'TESTING', product: this.product() });
+    if (made) { this.planning.set(false); void this.router.navigate(['/test/admin/releases', made.id]); }
   }
 }

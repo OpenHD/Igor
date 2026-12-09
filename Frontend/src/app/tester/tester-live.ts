@@ -20,7 +20,7 @@ export const LIVE: boolean = (() => {
 const TOKEN = 'igor-tester-token', SENT = 'igor-tester-sent', VERSIONS = 'igor-tester-versions';
 export interface Invite { id: string; code: string; label: string; expiresAt: string; joined: number; }
 export interface Member { id: string; name: string; invitedBy: string; createdAt: string; entries: number; }
-interface ServerVersion { id: string; stable: boolean; date: string; files: { name: string; imageId: string }[]; }
+interface ServerVersion { id: string; stable: boolean; date: string; files: { name: string; imageId: string }[]; build?: string | null; }
 interface Connected { get(): State; set(patch: Partial<State>): void; removed(): void; }
 const read = (key: string): string => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
 const write = (key: string, value: string): void => { try { value ? localStorage.setItem(key, value) : localStorage.removeItem(key); } catch { /* private mode */ } };
@@ -59,7 +59,7 @@ export class TesterLive {
     try { list = JSON.parse(read(VERSIONS) || '[]'); } catch { /* none yet */ }
     const day = (d: string, lang: string) => new Date(d).toLocaleDateString(lang, { day: 'numeric', month: 'long', year: 'numeric' });
     goLive(list.map((v): Version => ({ id: v.id, stable: v.stable, news: [], label: { en: `${v.stable ? 'Stable' : 'Test version'} ${v.id}`, de: `${v.stable ? 'Stabil' : 'Testversion'} ${v.id}` },
-      date: { en: day(v.date, 'en-GB'), de: day(v.date, 'de') }, files: v.files.map(f => ({ name: f.name, url: `${this.config.baseUrl}/download/image/id/${f.imageId}` })) })));
+      date: { en: day(v.date, 'en-GB'), de: day(v.date, 'de') }, files: v.files.map(f => ({ name: f.name, url: `${this.config.baseUrl}/download/image/id/${f.imageId}` })), build: v.build ?? undefined })));
   }
 
   /** Not HttpClient: its interceptor would send a tester without access to the login of Igor. */

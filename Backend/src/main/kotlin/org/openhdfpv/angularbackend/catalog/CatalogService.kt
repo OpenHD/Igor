@@ -21,7 +21,8 @@ data class EntryView(
     val kind: FileKind, val state: FileState, val message: String?, val size: Long, val sha256: String,
     val extractSize: Long, val extractSha256: String, val pinned: Boolean, val trashedAt: Instant?,
     val createdAt: Instant?, val publishedAt: Instant?, val downloads: Long, val createdBy: String,
-    val commit: String?, val buildUrl: String?, val copies: List<CopyView>
+    val commit: String?, val buildUrl: String?, val copies: List<CopyView>,
+    val branch: String? = null, val build: String? = null, val product: String = IMAGES
 )
 data class RuleInput(val channel: Channel? = null, val device: String? = null, val keepCount: Int = 0, val keepDays: Int = 0, val enabled: Boolean = true)
 data class RuleView(val id: UUID, val channel: Channel, val device: String?, val keepCount: Int, val keepDays: Int, val enabled: Boolean) {
@@ -29,6 +30,8 @@ data class RuleView(val id: UUID, val channel: Channel, val device: String?, val
 }
 /** A file a rule would put into the trash */
 data class PlannedRemoval(val fileId: UUID, val version: String, val channel: Channel, val device: String?, val filename: String, val ruleId: UUID)
+
+private data class Group(val channel: Channel, val device: String?, val category: String, val branch: String)
 
 @Service
 @Transactional
@@ -61,7 +64,7 @@ class CatalogService(
                     f.createdAt, r.publishedAt, f.downloads, r.createdBy, r.commitId, r.buildUrl,
                     byFile[f.id].orEmpty().mapNotNull { c ->
                         locations[c.locationId]?.let { CopyView(it.id!!, it.name, it.role, c.state, c.message, c.checkedAt) }
-                    })
+                    }, r.branch, f.build, r.product)
             }
     }
 
@@ -177,8 +180,8 @@ class CatalogService(
     fun plan(now: Instant): List<PlannedRemoval> {
         val active = rules.findAll().filter { it.enabled }
         val candidates = present().filter { it.offered && !it.pinned }
-            // Files from before devices existed: by their category
-            .groupBy { Triple(it.release.channel, it.device, if (it.device == null) it.category else "") }
+            // Files from before devices existed: by their category. Each branch keeps its own builds.
+            .groupBy { Group(it.release.channel, it.device, if (it.device == null) it.category else "", it.release.branch ?: "") }
         val result = mutableListOf<PlannedRemoval>()
         for ((group, list) in candidates) {
             val (channel, device) = group

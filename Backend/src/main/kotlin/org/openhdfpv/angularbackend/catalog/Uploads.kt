@@ -17,7 +17,9 @@ data class FileInput(
     val version: String = "", val channel: Channel? = null, val device: String? = null, val kind: FileKind = FileKind.IMAGE,
     val name: String = "", val description: String = "", val initFormat: String = "systemd", val category: String = "",
     /** When an older image is taken over: the day it was released, shown in the ImageWriter instead of today */
-    val releaseDate: java.time.LocalDate? = null
+    val releaseDate: java.time.LocalDate? = null,
+    /** "openhd" for images, or the slug of an app */
+    val product: String = IMAGES
 )
 data class UploadStart(val file: FileInput = FileInput(), val filename: String = "", val size: Long = 0)
 data class UploadTicket(val fileId: UUID, val releaseId: UUID, val partSize: Long, val parts: Int)
@@ -41,11 +43,11 @@ class UploadService(
 
     private fun entry(input: FileInput, filename: String, size: Long, user: String): ReleaseFile {
         val channel = input.channel ?: fail(HttpStatus.BAD_REQUEST, "channel is required")
-        val release = releaseService.forUpload(input.version, channel, user, input.releaseDate)
+        val release = releaseService.forUpload(input.version, channel, user, input.releaseDate, input.product)
         val file = releaseService.newFile(release, NewFile(filename, size, "", 0, "", input.name.ifBlank { filename }, input.description, "",
             input.category, input.initFormat, input.device, input.kind), checksums = false)
         release.files.add(file)
-        return releases.saveAndFlush(release).files.single { it.filename == filename }
+        return releases.saveAndFlush(release).files.single { it.objectKey == file.objectKey }
     }
 
     fun start(request: UploadStart, user: String): UploadTicket {

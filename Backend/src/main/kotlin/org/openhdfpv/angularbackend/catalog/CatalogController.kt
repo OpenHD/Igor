@@ -117,7 +117,7 @@ class CatalogJobs(
     fun run(now: Instant) {
         // Builds and uploads that stopped half-way
         releases.findByStatusNotOrderByCreatedAtDesc(ReleaseStatus.DELETED)
-            .filter { it.status == ReleaseStatus.DRAFT && it.createdAt < now - Duration.ofDays(2) }
+            .filter { it.status == ReleaseStatus.DRAFT && !it.planned && it.createdAt < now - Duration.ofDays(2) }
             .forEach {
                 try { releaseService.delete(it.id!!) } catch (e: Exception) { logger.warn("Could not delete draft ${it.version}", e) }
             }
