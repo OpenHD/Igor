@@ -7,22 +7,46 @@ import org.openhdfpv.angularbackend.user.*
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+class FakeFiles : TesterFileStore {
+    val stored = mutableMapOf<String, ByteArray>()
+    override val enabled = true
+    override fun put(key: String, file: Path) { stored[key] = Files.readAllBytes(file) }
+    override fun get(key: String) = stored.getValue(key).inputStream()
+    override fun delete(key: String) { stored.remove(key) }
+}
+
 /** Invitations and what testers and the team may do, over real HTTP. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
+@TestPropertySource(properties = ["igor.tester.max-file-mb=1"])
+@Import(TesterTests.Config::class)
 class TesterTests {
+    @TestConfiguration
+    class Config { @Bean @Primary fun files() = FakeFiles() }
+    @Autowired lateinit var store: FakeFiles
+    @Autowired lateinit var files: TesterFileRepository
+    @Autowired lateinit var fileService: TesterFileService
+
     @Value("\${local.server.port}") var port = 0
     @Autowired lateinit var users: UserPersistenceRepository
     @Autowired lateinit var jwt: JwtUtil
@@ -38,7 +62,7 @@ class TesterTests {
 
     @BeforeEach
     fun start() {
-        users.deleteAll(); entries.deleteAll(); testers.deleteAll(); invites.deleteAll()
+        users.deleteAll(); entries.deleteAll(); files.deleteAll(); store.stored.clear(); testers.deleteAll(); invites.deleteAll()
         admin = jwt.generateToken(UserPrincipal(users.save(User("admin", "x", mutableSetOf(Role.ADMIN)))))
         user = jwt.generateToken(UserPrincipal(users.save(User("user", "x", mutableSetOf(Role.USER)))))
         // Joining is limited per minute, so not over HTTP for every test
@@ -145,5 +169,55 @@ class TesterTests {
         val bo = testers.findAll().single().id
         assertEquals(204, send("DELETE", "/api/tester-team/testers/$bo", jwt = admin).statusCode())
         assertEquals(0, entries.count()); assertEquals(401, send("GET", "/api/tester/entries", tester = b).statusCode())
+    }
+
+    private fun upload(name: String, content: ByteArray, tester: String?): HttpResponse<String> {
+        val r = HttpRequest.newBuilder(URI("http://localhost:$port/api/tester/files?name=$name")).POST(HttpRequest.BodyPublishers.ofByteArray(content))
+        tester?.let { r.header(TesterController.HEADER, it) }
+        return http.send(r.build(), HttpResponse.BodyHandlers.ofString())
+    }
+    private fun uploaded(name: String, content: String, tester: String): String =
+        json.readTree(upload(name, content.toByteArray(Charsets.ISO_8859_1), tester).also { assertEquals(200, it.statusCode(), it.body()) }.body())["id"].asString()
+    private val jpeg = "\u00ff\u00d8\u00ff picture"
+    private fun with(vararg ids: String) = report.replace("\"evil\":\"x\"", "\"files\":[${ids.joinToString { """{"id":"$it","name":"fake","type":"IMAGE"}""" }}]")
+
+    @Test
+    fun `photos are for everyone, logs only for the team`() {
+        val photo = uploaded("a.jpg", jpeg, a); val log = uploaded("openhd.log", "secret", a)
+        assertEquals(204, put("REPORT", id, with(photo, log), a))
+        fun names(entries: List<JsonNode>): List<String> = entries.single()["body"]["files"].toList().map { it["name"].asString()!! }
+        assertEquals(listOf("a.jpg", "openhd.log"), names(list(a)))
+        assertEquals(listOf("a.jpg"), names(list(b)))
+        assertEquals(listOf("a.jpg", "openhd.log"), names(json.readTree(send("GET", "/api/tester-team/entries", jwt = admin).body()).toList()))
+        fun get(file: String, tester: String? = null, jwt: String? = null) = send("GET", if (jwt != null) "/api/tester-team/files/$file" else "/api/tester/files/$file", tester = tester, jwt = jwt)
+        assertEquals(200, get(photo, b).statusCode()); assertEquals(404, get(log, b).statusCode())
+        assertEquals("secret", get(log, a).body()); assertEquals("secret", get(log, jwt = admin).body())
+        assertEquals(403, get(log, jwt = user).statusCode()); assertEquals(401, get(photo).statusCode())
+        assertTrue(get(photo, b).headers().firstValue("Content-Disposition").get().startsWith("attachment"))
+    }
+
+    @Test
+    fun `files are checked`() {
+        assertEquals(401, upload("a.jpg", jpeg.toByteArray(), null).statusCode())
+        assertEquals(413, upload("a.log", ByteArray(1024 * 1024 + 1), a).statusCode())
+        assertEquals(400, upload("a.log", ByteArray(0), a).statusCode())
+        uploaded("page.jpg", "<html><script>", a); uploaded("..%2F..%2Fevil.log", "x", a)
+        assertEquals(setOf("page.jpg" to FileType.OTHER, "evil.log" to FileType.LOG), files.findAll().map { it.name to it.type }.toSet())
+        // Nobody attaches the files of others
+        val log = uploaded("b.log", "x", b)
+        assertEquals(204, put("REPORT", id, with(log), a))
+        assertEquals(0, list(a).single()["body"]["files"].size())
+    }
+
+    @Test
+    fun `files disappear with what they belong to`() {
+        val one = uploaded("1.jpg", jpeg, a); val two = uploaded("2.jpg", jpeg, a); uploaded("draft.jpg", jpeg, a); uploaded("b.jpg", jpeg, b)
+        put("REPORT", id, with(one, two), a)
+        fileService.cleanup(Instant.now()); assertEquals(4, store.stored.size)
+        send("DELETE", "/api/tester/entries?kind=REPORT&ref=$id", tester = a)
+        assertEquals(2, store.stored.size)
+        fileService.cleanup(Instant.now() + Duration.ofDays(8)); assertEquals(0, store.stored.size)
+        uploaded("3.jpg", jpeg, a); send("DELETE", "/api/tester/me", tester = a)
+        assertEquals(0, store.stored.size); assertEquals(0, files.count())
     }
 }

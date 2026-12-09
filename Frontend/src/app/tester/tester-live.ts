@@ -1,6 +1,6 @@
 import { Injectable, inject, isDevMode, signal } from '@angular/core';
 import { ConfigService } from '../services/config.service';
-import { Version, goLive } from './tester-data';
+import { Attachment, Version, goLive } from './tester-data';
 import type { State } from './tester-store';
 import { Entry, Kind, TEAM_KINDS, entriesOf, splitKey, teamState, without } from './tester-sync';
 
@@ -161,6 +161,26 @@ export class TesterLive {
     if (JSON.stringify(next) !== JSON.stringify(s)) this.store!.set(next);
     this.others.set(all.filter(e => !e.mine && !TEAM_KINDS.includes(e.kind)));
   }
+  fileSettings(): Promise<{ enabled: boolean; maxSize: number }> { return this.call('GET', '/tester/files').then(r => { if (!r.ok) throw new Error(); return r.json(); }); }
+  async file(id: string): Promise<Blob> {
+    // The team may see everything, a tester what is theirs or for all.
+    const r = await this.call('GET', (this.team() ? '/tester-team/files/' : '/tester/files/') + encodeURIComponent(id));
+    if (!r.ok) throw new Error(`${r.status}`);
+    return r.blob();
+  }
+  /** Not fetch, which cannot tell how far it is. */
+  upload(blob: Blob, name: string, progress: (percent: number) => void): Promise<Attachment> {
+    return new Promise((done, fail) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', `${this.config.apiBaseUrl}/tester/files?${new URLSearchParams({ name })}`);
+      x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Igor-Tester', this.token);
+      x.upload.onprogress = e => e.lengthComputable && progress(Math.floor(e.loaded / e.total * 100));
+      x.onload = () => x.status === 200 ? done(JSON.parse(x.responseText)) : fail(x.status === 413 ? 'size' : 'failed');
+      x.onerror = x.onabort = () => fail('failed');
+      x.send(blob);
+    });
+  }
+
   // Invitations, for the team
   private async ask<T>(method: string, path: string, body?: object): Promise<T> {
     const r = await this.call(method, '/tester-team/' + path, body);

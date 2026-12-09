@@ -2,12 +2,13 @@ import { Component, computed, effect, inject, signal, untracked } from '@angular
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { AREAS, DEVICES, Problem, STATUSES, Status, VERSIONS } from '../tester-data';
+import { TesterGallery } from '../tester-gallery';
 import { Queue, TesterStore } from '../tester-store';
 
 /** All problems of all devices: pick one on the left, decide on the right. */
 @Component({
   selector: 'app-team-problems',
-  imports: [RouterLink],
+  imports: [RouterLink, TesterGallery],
   template: `
     <main class="t-desk" [class.open]="problem()">
       <section class="t-inbox">
@@ -24,6 +25,7 @@ import { Queue, TesterStore } from '../tester-store';
             <li class="g-{{ store.isDone(p) ? 'done' : states[p.status].group }}"><a [class.on]="p.id === problem()?.id" [routerLink]="['/test/team/problems', p.id]">
               <span>{{ store.t(p.text) }}<small>{{ deviceText(p) }} · {{ store.t(states[p.status].team) }}@if (p.owner) { · {{ p.owner }} }</small></span>
               @if (p.block) { <em class="t-flag"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ p.flight ? store.l('Flight', 'Flug') : store.l('Blocks', 'Blockiert') }}</em> }
+              @if (store.allFiles(p.id).length; as n) { <small class="t-clip" [title]="store.l('files', 'Dateien')"><i class="bi bi-paperclip" aria-hidden="true"></i>{{ n }}</small> }
               @if (store.affected(p.id); as n) { <b [title]="store.l('affected', 'betroffen')"><i class="bi bi-person" aria-hidden="true"></i>{{ n }}</b> }
             </a></li>
           } @empty { <li class="t-quiet">{{ store.l('Nothing here.', 'Hier ist nichts.') }}</li> }
@@ -61,6 +63,7 @@ import { Queue, TesterStore } from '../tester-store';
           </section>
 
           <section class="t-card t-evidence">
+            @if (files().length) { <h3>{{ store.l('Photos, videos, logs', 'Fotos, Videos, Logs') }} <small>{{ files().length }}</small></h3> <app-tester-gallery [files]="files()" /> }
             @if (p.details?.length) { <dl class="t-facts">@for (d of p.details; track $index) { <div><dt>{{ store.detailName(d) }}</dt><dd>{{ store.detailText(d) }}</dd></div> }</dl> }
             <h3>{{ store.l('Who is affected?', 'Wen betrifft es?') }} <small>{{ yes() }} {{ store.l('yes', 'ja') }} · {{ evidence().length - yes() }} {{ store.l('no', 'nein') }}</small></h3>
             @if (suspect()) { <p class="t-suspect"><i class="bi bi-search" aria-hidden="true"></i> {{ store.l('Only affected with:', 'Betroffen nur mit:') }} {{ suspect() }}</p> }
@@ -77,8 +80,8 @@ import { Queue, TesterStore } from '../tester-store';
           <section class="t-card t-talk">
             <h3>{{ store.l('Replies', 'Antworten') }}</h3>
             <ol class="t-posts">
-              @for (x of store.thread(p.id)!.posts; track x.id) {
-                <li [class.team]="x.team"><b>{{ x.name }}</b> @if (!x.team) { <span class="t-kind {{ x.kind }}">{{ kind(x.kind) }}</span> }@if (x.text) { <p>{{ x.text }}</p> }@if (x.file) { <p><i class="bi bi-paperclip" aria-hidden="true"></i> {{ x.file }}</p> }@if (x.used) { <small>{{ x.used }}</small> }</li>
+              @for (x of posts(); track x.id) {
+                <li [class.team]="x.team"><b>{{ x.name }}</b> @if (!x.team) { <span class="t-kind {{ x.kind }}">{{ kind(x.kind) }}</span> }@if (x.text) { <p>{{ x.text }}</p> }<app-tester-gallery [files]="x.files" />@if (x.used) { <small>{{ x.used }}</small> }</li>
               } @empty { <li class="t-quiet">{{ store.l('No replies yet.', 'Noch keine Antworten.') }}</li> }
             </ol>
             <form class="t-inline" (submit)="send($event, p)"><input [attr.aria-label]="store.l('Reply as the team', 'Als Team antworten')" [placeholder]="store.l('Reply as the team', 'Als Team antworten')" [value]="text()" (input)="text.set($any($event.target).value)" /><button class="t-btn t-primary" type="submit" [disabled]="!text().trim()">{{ store.l('Send', 'Absenden') }}</button></form>
@@ -123,6 +126,8 @@ export class TeamProblems {
   });
   readonly others = computed(() => this.store.all().filter(p => p.id !== this.problem()?.id));
   readonly evidence = computed(() => { const p = this.problem(); return p ? this.store.evidence(p.id) : []; });
+  readonly posts = computed(() => { const p = this.problem(); return p ? this.store.thread(p.id)!.posts : []; });
+  readonly files = computed(() => { const p = this.problem(); return p ? this.store.allFiles(p.id) : []; });
   readonly yes = computed(() => this.evidence().filter(x => x.yes).length);
   readonly pattern = computed(() => {
     const l = this.store.l.bind(this.store), all = this.evidence(), total = this.yes();

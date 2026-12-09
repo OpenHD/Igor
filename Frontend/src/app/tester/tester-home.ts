@@ -169,7 +169,7 @@ export class TesterHome {
     event.preventDefault();
     if (!this.note().trim()) return;
     this.selected.set(m.id);
-    this.store.reply(m.id, 'note', this.note().trim(), '');
+    this.store.reply(m.id, 'note', this.note().trim());
     this.note.set('');
   }
 }

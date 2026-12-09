@@ -11,7 +11,7 @@ import { TesterStore } from './tester-store';
   selector: 'app-tester-shell',
   imports: [RouterOutlet, RouterLink],
   encapsulation: ViewEncapsulation.None,
-  styleUrls: ['./tester.scss', './tester-cockpit.scss', './team/team.scss', './admin/admin.scss', './tester-places.scss'],
+  styleUrls: ['./tester.scss', './tester-cockpit.scss', './team/team.scss', './admin/admin.scss', './tester-places.scss', './tester-files.scss'],
   template: `
     <div class="tester w-{{ place().world }} s-{{ place().topic }}" [class.t-nonav]="!nav()" [attr.lang]="store.s().lang">
       @if (nav()) {

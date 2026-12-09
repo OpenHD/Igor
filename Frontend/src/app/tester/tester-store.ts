@@ -1,12 +1,12 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
+import { Attachment, Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
 import { LIVE, TesterLive } from './tester-live';
 import { Entry, Kind, keyOf, newId, timeOf } from './tester-sync';
 
-interface Report { id: string; used: Snapshot; /** The same with other setups. */ also?: Snapshot[]; area: Area; areas?: Area[]; text: string; file: string; flight?: boolean; harm?: Harm | ''; details?: Detail[]; files?: string[]; }
+interface Report { id: string; used: Snapshot; /** The same with other setups. */ also?: Snapshot[]; area: Area; areas?: Area[]; text: string; file: string; flight?: boolean; harm?: Harm | ''; details?: Detail[]; files?: Attachment[]; }
 const allUsed = (r: Report): Snapshot[] => [r.used, ...(r.also ?? [])];
-interface Post { id: string; problem: string; kind: PostKind; text: string; file: string; used?: Snapshot; team?: boolean; }
+interface Post { id: string; problem: string; kind: PostKind; text: string; file: string; files?: Attachment[]; used?: Snapshot; team?: boolean; }
 interface TaskAnswer { task: string; value: 'yes' | 'no'; text: string; used: Snapshot; key: string; }
 /** One thing a tester can do now. */
 export interface Mission { id: string; kind: 'update' | 'need' | 'check' | 'task'; icon: string; title: string; sub: string; done: boolean; locked: string; problem?: Problem; task?: Task; }
@@ -37,6 +37,10 @@ function load(): State {
     // Setups from the first preview had no pictures and could leave things out.
     state.stations = state.stations.map(x => ({ ...x, picture: x.picture || PICTURES[x.side][0],
       modules: x.modules.length ? x.modules : [UNKNOWN], camera: x.camera || (x.side === 'air' ? UNKNOWN : '') }));
+    // Before files could be opened, there was only a name.
+    const real = (list?: (Attachment | string)[]) => list?.map((f): Attachment => typeof f === 'string' ? { id: '', name: f, type: 'OTHER', size: 0 } : f);
+    state.reports = state.reports.map(r => ({ ...r, files: real(r.files) }));
+    if (state.draft) state.draft = { ...state.draft, files: real(state.draft.files) ?? [] };
     return state;
   } catch { return fresh(); }
 }
@@ -67,8 +71,8 @@ export class TesterStore {
     return { ...p, ...rest, text: title ? { en: title, de: title } : p.text, ask: ask === undefined ? p.ask : ask ? { en: ask, de: ask } : undefined };
   }));
   private fromReport(r: Report, mine: boolean): Problem {
-    const text = r.text || r.file;
-    return { id: r.id, devices: [...new Set(allUsed(r).flatMap(u => [u.air.device, u.ground.device]))], area: r.area, areas: r.areas, harm: r.harm, details: r.details, status: 'open', text: { en: text, de: text }, mine, flight: r.flight, block: r.flight };
+    const text = r.text || r.files?.map(f => f.name).join(', ') || r.file, none = { en: 'Report without words', de: 'Meldung ohne Worte' };
+    return { id: r.id, devices: [...new Set(allUsed(r).flatMap(u => [u.air.device, u.ground.device]))], area: r.area, areas: r.areas, harm: r.harm, details: r.details, status: 'open', text: text ? { en: text, de: text } : none, mine, flight: r.flight, block: r.flight };
   }
   readonly problems = computed(() => {
     const u = this.used();
@@ -215,8 +219,7 @@ export class TesterStore {
 
   constructor() {
     effect(() => {
-      const value = JSON.stringify(this.s());
-      try { localStorage.setItem(KEY, value); } catch { /* private mode: keep it in memory */ }
+      this.save();
       if (LIVE) this.live.changed();
     });
     if (!LIVE) return;
@@ -283,7 +286,12 @@ export class TesterStore {
 
   t(text: Text): string { return text[this.s().lang]; }
   l(en: string, de: string): string { return this.s().lang === 'de' ? de : en; }
-  set(patch: Partial<State>): void { this.s.update(s => ({ ...s, ...patch })); }
+  // At once: whoever leaves the page right after a tap loses nothing.
+  set(patch: Partial<State>): void { this.s.update(s => ({ ...s, ...patch })); this.save(); }
+  private save(): void {
+    const value = JSON.stringify(this.s());
+    try { localStorage.setItem(KEY, value); } catch { /* private mode: keep it in memory */ }
+  }
   private clear(): void { const s = { ...fresh(), lang: this.s().lang }; this.s.set(LIVE ? { ...s, ...this.teamPart(s) } : s); }
   /** What belongs to the team and not to this tester: never lost when a tester starts over. */
   private teamPart(own: State): Partial<State> {
@@ -314,7 +322,7 @@ export class TesterStore {
   detailText(d: Detail): string { const o = DETAILS.find(x => x.id === d.kind)?.options?.find(x => x.id === d.text); return o ? this.t(o.label) : d.text; }
   /** Send a new report, or change an own one. What was in use at the time stays as it was. */
   saveReport(d: Draft, id = ''): void {
-    const common = { area: d.areas[0] ?? 'other' as Area, areas: d.areas, text: d.text.trim(), file: d.files.join(', '), files: d.files, harm: d.harm, flight: d.harm === 'flight',
+    const common = { area: d.areas[0] ?? 'other' as Area, areas: d.areas, text: d.text.trim(), file: d.files.map(f => f.name).join(', '), files: d.files, harm: d.harm, flight: d.harm === 'flight',
       details: d.details.map(x => ({ ...x, text: x.text.trim() })).filter(x => x.text) };
     if (id) { this.set({ reports: this.s().reports.map(r => r.id === id ? { ...r, ...common } : r) }); return; }
     const setups = this.s().setups.filter(x => d.setups.includes(x.id)), [used, ...also] = (setups.length ? setups : [this.setup()]).map(x => this.freeze(this.parts(x)));
@@ -336,17 +344,23 @@ export class TesterStore {
   partName(kind: string): string { return this.t((PARTS[kind] ?? PARTS['other']).label); }
   usedText(u: Snapshot): string { return `${this.station(u.air)} · ${this.word(u.air.camera)} → ${this.station(u.ground)} · ${this.versionsText(u)}`; }
 
+  /** Attached to the reports of a problem. */
+  reportFiles(id: string): Attachment[] {
+    return [...this.s().reports, ...this.of('REPORT').map(e => ({ ...e.body, id: e.ref }) as Report)].filter(r => this.resolve(r.id) === id).flatMap(r => r.files ?? []);
+  }
+  /** Also to the replies. */
+  allFiles(id: string): Attachment[] { return [...this.reportFiles(id), ...(this.thread(id)?.posts ?? []).flatMap(p => p.files)]; }
   thread(address: string) {
     const id = this.resolve(address);
     const problem = this.all().find(x => x.id === id);
     if (!problem) return null;
     const posts = [
-      ...POSTS.filter(x => this.resolve(x.problem) === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), file: '', used: x.used, extras: [] as string[], team: !!x.team, own: false })),
-      ...this.s().posts.filter(x => this.resolve(x.problem) === id).map(x => ({ ...x, name: x.team ? 'OpenHD Team' : this.s().name, used: x.used ? this.usedText(x.used) : '', extras: x.used ? this.extras(x.used) : [], team: !!x.team, own: !x.team })),
-      ...this.of('POST').filter(e => this.resolve(e.body.problem) === id).map(e => ({ id: e.ref, name: e.name, kind: e.body.kind as PostKind, text: e.body.text as string, file: '', used: this.usedText(e.body.used), extras: this.extras(e.body.used), team: false, own: false })),
+      ...POSTS.filter(x => this.resolve(x.problem) === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), files: [] as Attachment[], used: x.used, extras: [] as string[], team: !!x.team, own: false })),
+      ...this.s().posts.filter(x => this.resolve(x.problem) === id).map(x => ({ ...x, files: x.files ?? [], name: x.team ? 'OpenHD Team' : this.s().name, used: x.used ? this.usedText(x.used) : '', extras: x.used ? this.extras(x.used) : [], team: !!x.team, own: !x.team })),
+      ...this.of('POST').filter(e => this.resolve(e.body.problem) === id).map(e => ({ id: e.ref, name: e.name, kind: e.body.kind as PostKind, text: e.body.text as string, files: (e.body.files ?? []) as Attachment[], used: this.usedText(e.body.used), extras: this.extras(e.body.used), team: false, own: false })),
     ];
     if (LIVE) posts.sort((a, b) => timeOf(a.id) - timeOf(b.id));
-    return { problem, title: this.t(problem.text), test: this.hasFix(problem), mine: this.s().reports.find(x => x.id === id), posts };
+    return { problem, title: this.t(problem.text), test: this.hasFix(problem), mine: this.s().reports.find(x => x.id === id), files: this.reportFiles(id), posts };
   }
   replies(id: string): string {
     const n = this.thread(id)?.posts.length ?? 0;
@@ -355,9 +369,9 @@ export class TesterStore {
   teamReply(problem: string, text: string): void {
     this.set({ posts: [...this.s().posts, { id: newId('t'), problem, kind: 'note', text, file: '', team: true }] });
   }
-  reply(address: string, kind: PostKind, text: string, file: string): void {
+  reply(address: string, kind: PostKind, text: string, files: Attachment[] = []): void {
     const id = this.resolve(address);
-    this.set({ posts: [...this.s().posts, { id: newId('t'), problem: id, kind, text, file, used: this.snapshot() }] });
+    this.set({ posts: [...this.s().posts, { id: newId('t'), problem: id, kind, text, file: '', files, used: this.snapshot() }] });
     const p = this.all().find(x => x.id === id)!;
     if (kind === 'same' || kind === 'but') this.addMeToo(p);
     if (kind === 'not' && this.isMeToo(p)) this.toggleMeToo(p);

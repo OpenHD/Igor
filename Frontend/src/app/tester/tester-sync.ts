@@ -32,8 +32,8 @@ export function entriesOf(s: State, known: Map<string, string>): Map<string, str
   for (const k of s.works) tap('WORKS', k, k, {});
   for (const x of s.meToo) tap('ME_TOO', x, split(x).key, { problem: split(x).problem });
   for (const [x, value] of Object.entries(s.checks)) tap('CHECK', x, split(x).key, { problem: split(x).problem, value });
-  for (const r of s.reports) add('REPORT', r.id, { used: r.used, also: r.also ?? [], area: r.area, areas: r.areas ?? [], text: r.text, harm: r.harm ?? '', flight: !!r.flight, details: (r.details ?? []).map((d: Detail) => ({ ...d, label: d.label ?? '' })) });
-  for (const p of s.posts) add(p.team ? 'TEAM_POST' : 'POST', p.id, p.team ? { problem: p.problem, text: p.text } : { problem: p.problem, kind: p.kind, text: p.text, used: p.used });
+  for (const r of s.reports) add('REPORT', r.id, { used: r.used, also: r.also ?? [], area: r.area, areas: r.areas ?? [], text: r.text, harm: r.harm ?? '', flight: !!r.flight, details: (r.details ?? []).map((d: Detail) => ({ ...d, label: d.label ?? '' })), files: r.files ?? [] });
+  for (const p of s.posts) add(p.team ? 'TEAM_POST' : 'POST', p.id, p.team ? { problem: p.problem, text: p.text } : { problem: p.problem, kind: p.kind, text: p.text, used: p.used, files: p.files ?? [] });
   for (const m of s.measurements) add('MEASUREMENT', `${m.benchmark}-${m.at}`, m);
   for (const { key, ...a } of s.taskAnswers) add('TASK_ANSWER', `${a.task}@${key}`, a);
   for (const [id, x] of Object.entries(s.states)) add('STATE', id, x);

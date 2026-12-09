@@ -1,14 +1,14 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TesterDetails } from './tester-details';
-import { LIVE } from './tester-live';
 import { TesterStore } from './tester-store';
+import { TesterUpload } from './tester-upload';
 import { AREAS, Area, Draft, HARMS, Harm } from './tester-data';
 
 /** Report a problem, or change an own report. One sentence is enough; everything else can be added in any order. */
 @Component({
   selector: 'app-tester-problem',
-  imports: [RouterLink, TesterDetails],
+  imports: [RouterLink, TesterDetails, TesterUpload],
   template: `
     @if (done()) {
       <main class="t-done" aria-live="polite">
@@ -44,11 +44,8 @@ import { AREAS, Area, Draft, HARMS, Harm } from './tester-data';
             <fieldset><legend>{{ store.l('With which setups?', 'Mit welchen Aufbauten?') }}</legend>
               <div class="t-chips">@for (x of store.s().setups; track x.id) { <button type="button" class="t-pick" [attr.aria-pressed]="d().setups.includes(x.id)" (click)="setup(x.id)">{{ store.setupName(x) }}</button> }</div></fieldset>
           }
-          @if (!live) { <fieldset><legend>{{ store.l('Photos, videos, logs', 'Fotos, Videos, Logs') }}</legend>
-            <div class="t-chips">
-              @for (f of d().files; track $index) { <span class="t-filechip"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ f }} <button type="button" class="t-icon" [attr.aria-label]="store.l('Remove', 'Entfernen') + ': ' + f" (click)="dropFile($index)"><i class="bi bi-x-lg" aria-hidden="true"></i></button></span> }
-              <label class="t-add t-file"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ store.l('Add files', 'Dateien anhängen') }}<input type="file" multiple (change)="addFiles($event)" /></label>
-            </div></fieldset> }
+          <fieldset><legend>{{ store.l('Photos, videos, logs', 'Fotos, Videos, Logs') }}</legend>
+            <app-tester-upload [files]="d().files" (filesChange)="patch({ files: $event })" [(busy)]="busy" /></fieldset>
           <fieldset><legend>{{ store.l('Say more', 'Mehr dazu') }}</legend>
             <app-tester-details [details]="d().details" (detailsChange)="patch({ details: $event })" /></fieldset>
 
@@ -57,7 +54,7 @@ import { AREAS, Area, Draft, HARMS, Harm } from './tester-data';
             @if (id) {
               <button type="button" class="t-btn t-danger" (click)="sure() ? withdraw() : sure.set(true)">{{ sure() ? store.l('Really withdraw?', 'Wirklich zurückziehen?') : store.l('Withdraw', 'Zurückziehen') }}</button>
             } @else if (started()) { <button type="button" class="t-btn t-second" (click)="discard()">{{ store.l('Discard', 'Verwerfen') }}</button> }
-            <button class="t-btn t-primary" type="submit" [disabled]="!ready()">{{ id ? store.l('Save', 'Speichern') : store.l('Send', 'Absenden') }}</button>
+            <button class="t-btn t-primary" type="submit" [disabled]="!ready() || busy()">{{ id ? store.l('Save', 'Speichern') : store.l('Send', 'Absenden') }}</button>
           </footer>
         </form>
       </main>
@@ -67,7 +64,7 @@ export class TesterProblem {
   readonly store = inject(TesterStore);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
-  readonly areas = AREAS; readonly harms = HARMS; /** Files cannot be sent yet. */ readonly live = LIVE;
+  readonly areas = AREAS; readonly harms = HARMS; readonly busy = signal(false);
   /** Set when an own report is changed. */
   readonly id = this.route.snapshot.paramMap.get('id') ?? '';
   private readonly report = this.store.s().reports.find(r => r.id === this.id);
@@ -93,7 +90,7 @@ export class TesterProblem {
   private empty(): Draft { return { text: '', areas: [], harm: '', details: [], files: [], setups: [this.store.setup().id] }; }
   private start(): Draft {
     const r = this.report;
-    if (r) return { text: r.text, areas: r.areas ?? [r.area], harm: r.harm ?? (r.flight ? 'flight' : ''), details: r.details ?? [], files: r.files ?? (r.file ? [r.file] : []), setups: [] };
+    if (r) return { text: r.text, areas: r.areas ?? [r.area], harm: r.harm ?? (r.flight ? 'flight' : ''), details: r.details ?? [], files: r.files ?? [], setups: [] };
     const q = this.route.snapshot.queryParamMap, kept = this.store.s().draft, d = kept ?? this.empty();
     const setups = d.setups.filter(x => this.store.s().setups.some(y => y.id === x));
     const area = AREAS.find(a => a.id === q.get('area'))?.id, text = q.get('text') ?? '';
@@ -109,18 +106,12 @@ export class TesterProblem {
   harm(h: Harm): void { this.patch({ harm: this.d().harm === h ? '' : h }); }
   // At least one setup stays chosen.
   setup(id: string): void { const all = this.d().setups, rest = all.filter(x => x !== id); this.patch({ setups: !all.includes(id) ? [...all, id] : rest.length ? rest : all }); }
-  addFiles(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    this.patch({ files: [...this.d().files, ...[...(input.files ?? [])].map(f => f.name)] });
-    input.value = '';
-  }
-  dropFile(i: number): void { this.patch({ files: this.d().files.filter((_, n) => n !== i) }); }
   discard(): void { this.store.set({ draft: null }); this.d.set(this.empty()); }
   again(): void { this.discard(); this.done.set(false); }
   withdraw(): void { this.store.withdraw(this.id); this.router.navigate(['/test/problems'], { queryParams: { view: 'mine' } }); }
   send(event: Event): void {
     event.preventDefault();
-    if (!this.ready()) return;
+    if (!this.ready() || this.busy()) return;
     this.store.saveReport(this.d(), this.id);
     if (this.id) { this.router.navigate(['/test/problems', this.id]); return; }
     this.done.set(true); window.scrollTo({ top: 0 });

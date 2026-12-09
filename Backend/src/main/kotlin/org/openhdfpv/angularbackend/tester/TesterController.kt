@@ -11,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.ArrayNode
 import java.security.MessageDigest
 import java.security.Principal
 import java.security.SecureRandom
@@ -32,7 +33,8 @@ data class TesterView(val id: UUID, val name: String, val invitedBy: String, val
 @Service
 class TesterService(
     private val invites: TesterInviteRepository, private val testers: TesterRepository, private val entries: TesterEntryRepository,
-    private val releases: ReleaseRepository, private val bodies: EntryBodies, private val json: JsonMapper
+    private val releases: ReleaseRepository, private val bodies: EntryBodies, private val json: JsonMapper,
+    private val files: TesterFileService
 ) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private val random = SecureRandom()
@@ -56,10 +58,13 @@ class TesterService(
     fun tester(token: String?): Tester = token?.let { testers.findByHash(hash(it)) } ?: fail(HttpStatus.UNAUTHORIZED, "Not joined")
 
     /** Everything everybody said. Testers only see names, setups and what was written. */
-    fun all(owner: String): List<EntryView> {
+    fun all(owner: String, team: Boolean = false): List<EntryView> {
         val names = testers.findAll().associate { it.id.toString() to it.name }
         return entries.findAllByOrderByCreatedAt().map {
-            EntryView(it.kind, it.ref, json.readTree(it.body), it.owner, names[it.owner] ?: "OpenHD Team", it.owner == owner)
+            val body = json.readTree(it.body)
+            // Others do not even learn that there is a log
+            if (!team && it.owner != owner && it.owner != TesterEntry.TEAM) (body["files"] as? ArrayNode)?.removeIf { f -> !FileType.valueOf(f["type"].asString()).forAll }
+            EntryView(it.kind, it.ref, body, it.owner, names[it.owner] ?: "OpenHD Team", it.owner == owner)
         }
     }
 
@@ -75,7 +80,7 @@ class TesterService(
             if (entries.existsByKindAndRefAndOwnerNot(request.kind, request.ref, owner)) fail(HttpStatus.CONFLICT, "Already taken")
         }
         val body = try {
-            bodies.check(request.kind, request.body)
+            bodies.check(owner, request.kind, request.body)
         } catch (e: Exception) {
             if (e is JacksonException || e is IllegalArgumentException) fail(HttpStatus.BAD_REQUEST, "Bad entry")
             throw e
@@ -88,12 +93,18 @@ class TesterService(
 
     @Transactional
     fun remove(owner: String, kind: EntryKind, ref: String) {
-        entries.findByOwnerAndKindAndRef(owner, kind, ref)?.let { entries.delete(it) }
+        entries.findByOwnerAndKindAndRef(owner, kind, ref)?.let {
+            entries.delete(it)
+            entries.flush()
+            val ids = json.readTree(it.body)["files"]?.mapNotNull { f -> runCatching { UUID.fromString(f["id"].asString()) }.getOrNull() }.orEmpty()
+            if (ids.isNotEmpty()) files.removeUnused(owner, ids)
+        }
     }
 
     @Transactional
     fun removeTester(id: UUID) {
         entries.deleteByOwner(id.toString())
+        files.removeAll(id.toString())
         testers.deleteById(id)
     }
 
@@ -162,7 +173,7 @@ class TesterController(private val service: TesterService) {
 class TesterTeamController(private val service: TesterService, private val invites: TesterInviteRepository) {
     @GetMapping("/entries")
     fun entries(@RequestHeader(TesterController.HEADER, required = false) token: String?) =
-        service.all(token?.let { runCatching { service.tester(it).id.toString() }.getOrNull() } ?: "")
+        service.all(token?.let { runCatching { service.tester(it).id.toString() }.getOrNull() } ?: "", team = true)
 
     @PutMapping("/entries")
     @ResponseStatus(HttpStatus.NO_CONTENT)

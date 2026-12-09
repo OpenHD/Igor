@@ -1,15 +1,16 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { PostKind, STATUSES, Snapshot } from './tester-data';
+import { Attachment, PostKind, STATUSES, Snapshot } from './tester-data';
+import { TesterGallery } from './tester-gallery';
 import { TesterSpecs } from './tester-specs';
-import { LIVE } from './tester-live';
 import { TesterStore } from './tester-store';
+import { TesterUpload } from './tester-upload';
 
 /** One problem with everything people said about it. */
 @Component({
   selector: 'app-tester-thread',
-  imports: [RouterLink, TesterSpecs],
+  imports: [RouterLink, TesterSpecs, TesterGallery, TesterUpload],
   template: `
     <main class="t-flow start">
       <div class="t-detail t-card t-thread">
@@ -17,7 +18,8 @@ import { TesterStore } from './tester-store';
           <h2 class="t-title">{{ t.title }}</h2>
           <p class="t-state {{ group() }}"><b>{{ groupName() }}</b> {{ store.isDone(t.problem) ? store.t(states.confirmed.say) : store.say(t.problem) }}</p>
           @if (needsUpdate()) { <p class="t-quiet">{{ store.l('To check it, first install:', 'Zum Testen erst installieren:') }} {{ store.versionName(store.fixIn(t.problem)) }}</p> }
-          @if (t.mine) { <p class="t-quiet">{{ used(t.mine.used) }}@if (store.extras(t.mine.used).length) { · {{ store.extras(t.mine.used).join(' · ') }} }@if (t.mine.file) { · {{ t.mine.file }} }</p> }
+          @if (t.mine) { <p class="t-quiet">{{ used(t.mine.used) }}@if (store.extras(t.mine.used).length) { · {{ store.extras(t.mine.used).join(' · ') }} }</p> }
+          <app-tester-gallery [files]="t.files" />
           @if (t.problem.details?.length) { <dl class="t-facts">@for (d of t.problem.details; track $index) { <div><dt>{{ store.detailName(d) }}</dt><dd>{{ store.detailText(d) }}</dd></div> }</dl> }
           @if (t.mine) { <a class="t-btn t-second" [routerLink]="['/test/problems', t.mine.id, 'edit']"><i class="bi bi-pencil" aria-hidden="true"></i> {{ store.l('Change report', 'Meldung ändern') }}</a> }
           <ol class="t-posts" aria-live="polite">
@@ -26,7 +28,7 @@ import { TesterStore } from './tester-store';
                 <div><b>{{ p.name }}</b> <span class="t-kind {{ p.kind }}">{{ p.team ? 'OpenHD' : label(p.kind) }}</span>
                   @if (p.own) { <button type="button" class="t-link" (click)="store.removePost(p.id)">{{ store.l('Delete', 'Löschen') }}</button> }</div>
                 @if (p.text) { <p>{{ p.text }}</p> }
-                @if (p.file) { <p><i class="bi bi-paperclip" aria-hidden="true"></i> {{ p.file }}</p> }
+                <app-tester-gallery [files]="p.files" />
                 @if (p.used) { <small>{{ p.used }}</small> }
                 @if (p.extras.length) { <details><summary>{{ store.l('More about the setup', 'Mehr zum Aufbau') }}</summary><small class="t-extras">{{ p.extras.join('\n') }}</small></details> }
               </li>
@@ -42,8 +44,8 @@ import { TesterStore } from './tester-store';
             <textarea rows="2" [attr.aria-label]="store.l('Your reply', 'Deine Antwort')" [value]="text()" (input)="text.set($any($event.target).value)"
               [placeholder]="kind() === 'but' ? store.l('But what? One sentence is enough', 'Aber was? Ein Satz reicht') : store.l('Say more (optional)', 'Mehr dazu (freiwillig)')"></textarea>
             <small>{{ store.l('Sent along:', 'Wird mitgeschickt:') }} {{ used(store.used()!) }}@if (store.extras(store.used()!).length) { · {{ store.l('parts and notes', 'Teile und Anmerkungen') }} }</small>
+            <app-tester-upload [(files)]="files" [(busy)]="busy" />
             <div class="t-sendrow">
-              @if (!live) { <label class="t-btn t-second t-file"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ file() || store.l('Photo, video or log', 'Foto, Video oder Log') }}<input type="file" (change)="pickFile($event)" /></label> }
               <button class="t-btn t-primary" type="submit" [disabled]="!ready()">{{ store.l('Send', 'Absenden') }}</button>
             </div>
           </form>
@@ -61,7 +63,7 @@ export class TesterThread {
   readonly kinds: PostKind[] = ['same', 'but', 'not'];
   readonly id = computed(() => this.store.resolve(this.params().get('id') ?? ''));
   readonly thread = computed(() => this.store.thread(this.id()));
-  readonly states = STATUSES; /** Files cannot be sent yet. */ readonly live = LIVE;
+  readonly states = STATUSES;
   readonly group = computed(() => { const p = this.thread()!.problem; return this.store.isDone(p) ? 'done' : STATUSES[p.status].group; });
   readonly groupName = computed(() => {
     const l = this.store.l.bind(this.store);
@@ -70,8 +72,8 @@ export class TesterThread {
   readonly needsUpdate = computed(() => { const t = this.thread()!; return STATUSES[t.problem.status].group === 'test' && !t.test; });
   readonly kind = signal<PostKind>('note');
   readonly text = signal('');
-  readonly file = signal('');
-  readonly ready = computed(() => !!this.text().trim() || this.kind() !== 'but' && (this.kind() !== 'note' || !!this.file()));
+  readonly files = signal<Attachment[]>([]); readonly busy = signal(false);
+  readonly ready = computed(() => !this.busy() && (!!this.text().trim() || this.kind() !== 'but' && (this.kind() !== 'note' || !!this.files().length)));
 
   constructor() {
     // Another thread: never carry over a half-written reply.
@@ -88,12 +90,11 @@ export class TesterThread {
   }
   private real(k: PostKind): PostKind { return !this.thread()?.test ? k : k === 'same' ? 'broken' : k === 'but' ? 'almost' : k === 'not' ? 'fixed' : k; }
   used(u: Snapshot): string { return this.store.usedText(u); }
-  pickFile(event: Event): void { this.file.set((event.target as HTMLInputElement).files?.[0]?.name ?? ''); }
   send(event: Event): void {
     event.preventDefault();
     if (!this.ready()) return;
-    this.store.reply(this.id(), this.real(this.kind()), this.text().trim(), this.file());
+    this.store.reply(this.id(), this.real(this.kind()), this.text().trim(), this.files());
     this.clear('note');
   }
-  private clear(kind: PostKind): void { this.kind.set(kind); this.text.set(''); this.file.set(''); }
+  private clear(kind: PostKind): void { this.kind.set(kind); this.text.set(''); this.files.set([]); }
 }

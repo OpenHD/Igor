@@ -39,7 +39,9 @@ export const DETAILS: DetailKind[] = [
   { id: 'own', icon: 'bi-pencil-square', label: x('Your own field', 'Eigenes Feld') },
 ];
 /** A report that is being written. */
-export interface Draft { text: string; areas: Area[]; harm: Harm | ''; details: Detail[]; files: string[]; setups: string[]; }
+export interface Draft { text: string; areas: Area[]; harm: Harm | ''; details: Detail[]; files: Attachment[]; setups: string[]; }
+export type AttachmentType = 'IMAGE' | 'VIDEO' | 'LOG' | 'OTHER';
+export interface Attachment { id: string; name: string; type: AttachmentType; size: number; }
 
 export interface Version { id: string; label: Text; date: Text; news: Text[]; stable?: boolean; files?: { name: string; url: string }[]; }
 export const VERSIONS: Version[] = [
