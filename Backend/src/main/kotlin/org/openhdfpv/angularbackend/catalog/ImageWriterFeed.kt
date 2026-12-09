@@ -9,6 +9,7 @@ import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
 import org.openhdfpv.angularbackend.storage.StorageService
 import org.openhdfpv.angularbackend.tester.TesterController
+import org.openhdfpv.angularbackend.tester.Tester
 import org.openhdfpv.angularbackend.tester.TesterService
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -36,8 +37,10 @@ class ImageWriterFeed(
 
     @LogRequest(type = "LIST", origin = "ImageWriterCatalog", description = "ImageWriter catalog")
     @GetMapping("/api/imagewriter/catalog")
-    fun catalog(@RequestHeader(TesterController.HEADER, required = false) token: String?): Map<String, Any?> {
-        val tester = tester(token)
+    fun catalog(@RequestHeader(TesterController.HEADER, required = false) token: String?): Map<String, Any?> = build(tester(token))
+
+    /** The catalog for a tester (all channels) or for everybody (null: released versions only) */
+    fun build(tester: Tester?): Map<String, Any?> {
         val channels = if (tester != null) Channel.entries.toSet() else setOf(Channel.RELEASE)
         val known = devices.all()
         val byslug = known.associateBy { it.slug }

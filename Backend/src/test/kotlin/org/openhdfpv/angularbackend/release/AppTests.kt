@@ -187,5 +187,34 @@ class AppTests : ApiTest() {
         assertEquals(409, send("DELETE", "/api/catalog/apps/$id", admin).first)
     }
 
+    @Test
+    fun `the website reads images and apps in one answer, released versions only, from any site`() {
+        published("4.2.9", "RELEASE", "iw-4.2.9.exe" to "imagewriter-windows")
+        published("4.2.30", "NIGHTLY", "iw-4.2.30.exe" to "imagewriter-windows")
+        service.invite(InviteRequest("Forum"), "admin")
+        val tester = mapOf(TesterController.HEADER to testers.join(JoinRequest(invites.findAll().first().code, "Tess")).token)
+        val site = mapOf("Origin" to "https://openhdfpv.org")
+        val (status, body) = send("GET", "/api/site/downloads", null, headers = tester + site)
+        assertEquals(200, status, body.toString())
+        val iw = body["apps"].single { it["slug"].asText() == "imagewriter" }
+        assertEquals("4.2.9", iw["latest"]["version"].asText())
+        val platforms = iw["platforms"].associate { it["slug"].asText() to it["file"] }
+        assertEquals("4.2.9", platforms["imagewriter-windows"]!!["version"].asText())
+        assertTrue(platforms["imagewriter-ubuntu-noble"]!!.isNull)
+        // The tester header changes nothing here
+        assertTrue(body["catalog"]["tester"].isNull)
+        assertTrue(body["catalog"]["images"].none { it["channel"].asText() != "stable" })
+        // Any site may read it, without cookies; the rest of the API stays closed to other sites
+        val r = java.net.http.HttpClient.newHttpClient().send(java.net.http.HttpRequest.newBuilder(java.net.URI("http://localhost:$port/api/site/downloads"))
+            .header("Origin", "https://example.org").GET().build(), java.net.http.HttpResponse.BodyHandlers.discarding())
+        assertEquals(200, r.statusCode())
+        assertEquals("*", r.headers().firstValue("Access-Control-Allow-Origin").orElse(""))
+        assertTrue(r.headers().firstValue("Access-Control-Allow-Credentials").isEmpty)
+        assertTrue(r.headers().firstValue("Cache-Control").orElse("").contains("public"))
+        val closed = java.net.http.HttpClient.newHttpClient().send(java.net.http.HttpRequest.newBuilder(java.net.URI("http://localhost:$port/api/apps"))
+            .header("Origin", "https://example.org").GET().build(), java.net.http.HttpResponse.BodyHandlers.discarding())
+        assertEquals(403, closed.statusCode())
+    }
+
     private val service get() = testers
 }
