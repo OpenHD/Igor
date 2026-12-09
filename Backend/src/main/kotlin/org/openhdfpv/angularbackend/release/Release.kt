@@ -1,6 +1,7 @@
 package org.openhdfpv.angularbackend.release
 
 import jakarta.persistence.*
+import org.hibernate.annotations.ColumnDefault
 import org.springframework.data.jpa.repository.JpaRepository
 import java.time.Instant
 import java.util.UUID
@@ -60,8 +61,8 @@ class ReleaseFile(
     var imageId: UUID? = null,
     /** Slug of a Device; null for files from before devices existed */
     var device: String? = null,
-    @Enumerated(EnumType.STRING) @Column(columnDefinition = "varchar(20) default 'IMAGE' not null") var kind: FileKind = FileKind.IMAGE,
-    @Enumerated(EnumType.STRING) @Column(columnDefinition = "varchar(20) default 'READY' not null") var state: FileState = FileState.READY,
+    @Enumerated(EnumType.STRING) @ColumnDefault("'IMAGE'") @Column(nullable = false, columnDefinition = "varchar(20)") var kind: FileKind = FileKind.IMAGE,
+    @Enumerated(EnumType.STRING) @ColumnDefault("'READY'") @Column(nullable = false, columnDefinition = "varchar(20)") var state: FileState = FileState.READY,
     /** Never removed by retention rules */
     @Column(columnDefinition = "boolean default false not null") var pinned: Boolean = false,
     /** In the trash: not offered any more, removed from storage later */
