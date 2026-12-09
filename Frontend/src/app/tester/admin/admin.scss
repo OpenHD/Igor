@@ -57,6 +57,7 @@
 .tester {
   .a-wide { grid-column: 1 / -1; }
   .a-entries li { padding-block: .5rem; > select { flex: 0 1 9rem; } > .a-stats { flex: 0 0 4rem; } }
+  .a-entries strong .t-tag { margin-inline-start: .4rem; }
   .a-copies { display: flex; flex-wrap: wrap; gap: .2rem .8rem; .t-yes { color: var(--green); } .t-no { color: var(--red); } .t-wait { color: var(--amber); } }
   small.t-no { color: var(--red); } small.t-wait { color: var(--amber); } small.t-yes { color: var(--green); }
   .a-pinned { color: var(--amber); margin-left: .3rem; }

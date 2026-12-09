@@ -70,7 +70,7 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
             @for (x of g.entries; track x.id) {
               <li [class.off]="x.trashedAt">
                 <span class="a-name"><i class="bi {{ x.kind === 'UPDATE' ? 'bi-arrow-repeat' : 'bi-sd-card' }}" aria-hidden="true"></i>
-                  <span><strong>{{ x.name }}@if (!x.name.includes(x.version)) { <span class="t-tag">{{ x.version }}</span> }@if (x.pinned) { <i class="bi bi-pin-angle-fill a-pinned" [attr.title]="t.l('Pinned: rules leave it alone', 'Angeheftet: Regeln lassen es in Ruhe')" aria-hidden="true"></i> }</strong>
+                  <span><strong>{{ x.name }} @if (!x.name.includes(x.version)) { <span class="t-tag">{{ x.version }}</span> }@if (x.pinned) { <i class="bi bi-pin-angle-fill a-pinned" [attr.title]="t.l('Pinned: rules leave it alone', 'Angeheftet: Regeln lassen es in Ruhe')" aria-hidden="true"></i> }</strong>
                     <small><span class="a-mono">{{ x.filename }}</span> · {{ fmt(x.size) }} · {{ (x.publishedAt || x.createdAt) | date: 'yyyy-MM-dd' }} · {{ x.createdBy }}@if (x.buildUrl) { · <a [href]="x.buildUrl" target="_blank" rel="noopener">Build</a> }</small>
                     @if (x.state !== 'READY' || x.message) { <small [class]="x.state === 'FAILED' ? 't-no' : 't-wait'">{{ stateName(x) }}@if (x.message) { – {{ x.message }} }</small> }
                     <small class="a-copies">@for (k of x.copies; track k.locationId) { <span [class]="k.state === 'OK' ? 't-yes' : 't-no'" [attr.title]="k.message || ''"><i class="bi {{ k.state === 'OK' ? 'bi-check-circle' : 'bi-exclamation-triangle' }}" aria-hidden="true"></i> {{ k.location }}</span> }
