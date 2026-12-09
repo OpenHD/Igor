@@ -18,7 +18,8 @@ data class FileInput(
     val name: String = "", val description: String = "", val initFormat: String = "systemd", val category: String = "",
     /** When an older image is taken over: the day it was released, shown in the ImageWriter instead of today */
     val releaseDate: java.time.LocalDate? = null,
-    val product: Product = Product.OPENHD
+    /** "openhd" for images, or the slug of an app */
+    val product: String = IMAGES
 )
 data class UploadStart(val file: FileInput = FileInput(), val filename: String = "", val size: Long = 0)
 data class UploadTicket(val fileId: UUID, val releaseId: UUID, val partSize: Long, val parts: Int)

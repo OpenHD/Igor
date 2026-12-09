@@ -24,7 +24,8 @@ data class DeviceView(
 
 @Service
 @Transactional
-class DeviceService(private val devices: DeviceRepository, private val files: ReleaseFileRepository, private val manufacturers: Manufacturers) {
+class DeviceService(private val devices: DeviceRepository, private val files: ReleaseFileRepository, private val manufacturers: Manufacturers,
+                    private val platforms: org.openhdfpv.angularbackend.release.AppPlatformRepository) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
 
     fun all(): List<Device> = devices.findAllByOrderByPositionAscNameAsc()
@@ -39,6 +40,7 @@ class DeviceService(private val devices: DeviceRepository, private val files: Re
         val device = if (id == null) Device(input.slug, "", "", "") else devices.findById(id).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND) }
         if (device.slug != input.slug || id == null) {
             devices.findBySlug(input.slug)?.let { if (it.id != device.id) fail(HttpStatus.CONFLICT, "There already is a device ${input.slug}") }
+            platforms.findBySlug(input.slug)?.let { fail(HttpStatus.CONFLICT, "${input.slug} is a platform of ${it.app.name}") }
             if (id != null && used(device.slug)) fail(HttpStatus.CONFLICT, "Files use ${device.slug}, so it cannot be renamed")
         }
         // The manufacturer list decides the name; a new one is made from what was typed

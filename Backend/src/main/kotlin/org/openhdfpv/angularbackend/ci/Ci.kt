@@ -2,7 +2,8 @@ package org.openhdfpv.angularbackend.ci
 
 import jakarta.persistence.*
 import org.openhdfpv.angularbackend.release.Channel
-import org.openhdfpv.angularbackend.release.Product
+import org.openhdfpv.angularbackend.release.AppRepository
+import org.openhdfpv.angularbackend.release.isApp
 import org.openhdfpv.angularbackend.release.ReleaseRepository
 import org.openhdfpv.angularbackend.release.ReleaseStatus
 import org.openhdfpv.angularbackend.security.GithubAccounts
@@ -175,6 +176,7 @@ class CiService(
     private val requests: BuildRequestRepository,
     private val settings: ReleaseSettingsRepository,
     private val releases: ReleaseRepository,
+    private val apps: AppRepository,
     private val accounts: GithubAccounts,
     private val github: GithubApi,
     @Value("\${igor.github.web-url:https://github.com}") private val webUrl: String
@@ -366,7 +368,7 @@ class CiService(
         val out = StringBuilder()
         val sources = mutableListOf<String>(); val problems = mutableListOf<String>()
         // An app has its own repository; OpenHD itself is made of the ones in the settings
-        val repos = APP_REPOS[release.product]?.let { listOf(it) } ?: settings().noteRepos.lines()
+        val repos = if (release.isApp) listOfNotNull(apps.findBySlug(release.product)?.repo?.takeIf { it.isNotBlank() }) else settings().noteRepos.lines()
         for (line in repos.filter { it.isNotBlank() }) {
             val repo = line.substringBefore('@')
             // owner/repo@branch keeps its branch; without one, the branch of the release
@@ -395,7 +397,6 @@ class CiService(
         val FILE = Regex("[A-Za-z0-9_.-]+\\.ya?ml")
         val REF = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
         val NOTE_REPO = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9][A-Za-z0-9._/-]{0,199})?")
-        val APP_REPOS = mapOf(Product.IMAGEWRITER to "OpenHD/OpenHD-ImageWriter")
         val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch")
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 

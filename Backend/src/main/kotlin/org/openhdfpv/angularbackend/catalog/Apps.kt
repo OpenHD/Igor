@@ -6,12 +6,17 @@ import org.openhdfpv.angularbackend.storage.StorageRole
 import org.openhdfpv.angularbackend.storage.StorageService
 import org.openhdfpv.angularbackend.tester.TesterController
 import org.openhdfpv.angularbackend.tester.TesterService
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder
 import java.time.ZoneOffset
+import java.util.UUID
 
 /** Where people download a file from: the first location that has it, the primary first; sources never */
 @Component
@@ -57,57 +62,144 @@ object Versions : Comparator<String> {
  * A channel includes the more stable ones, so a newer stable version also reaches people on testing.
  */
 @Component
-class AppFeed(private val catalog: CatalogService, private val links: FileLinks) {
+class AppFeed(private val catalog: CatalogService, private val links: FileLinks, private val apps: AppRepository) {
     fun allowed(tester: Boolean) = if (tester) listOf(Channel.RELEASE, Channel.TESTING, Channel.NIGHTLY) else listOf(Channel.RELEASE)
 
-    fun feed(product: Product, tester: Boolean, base: String, wanted: Channel = Channel.RELEASE): AppFeedView? {
+    fun feed(slug: String, tester: Boolean, base: String, wanted: Channel = Channel.RELEASE): AppFeedView? {
+        val app = apps.findBySlug(slug) ?: return null
         val allowed = allowed(tester)
         val chosen = wanted.takeIf { it in allowed } ?: Channel.RELEASE
         val channels = allowed.take(allowed.indexOf(chosen) + 1).toSet()
         val files = catalog.present()
-            .filter { it.offered && it.release.product == product && it.release.channel in channels && it.kind == FileKind.APP }
+            .filter { it.offered && it.release.product == app.slug && it.release.channel in channels && it.kind == FileKind.APP }
             .mapNotNull { f -> links.where(f)?.let { f } }
         if (files.isEmpty()) return null
         val newest = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }.reversed()
         val releases = files.map { it.release }.distinctBy { it.id }
             .sortedWith(compareBy<Release, String>(Versions) { it.version }.thenBy { it.publishedAt }.reversed())
             .map { view(it) }
-        val platforms = files.groupBy { it.device }.mapNotNull { (slug, list) ->
-            val platform = slug?.let { AppPlatforms.of(it) } ?: return@mapNotNull null
-            val f = list.sortedWith(newest).first()
+        val byslug = files.groupBy { it.device }
+        val platforms = app.platforms.mapNotNull { platform ->
+            val f = byslug[platform.slug]?.sortedWith(newest)?.first() ?: return@mapNotNull null
             AppPlatformView(platform.slug, platform.label, platform.os, platform.arch, f.release.version, channel(f.release.channel),
-                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}") to platform.position
-        }.sortedBy { it.second }.map { it.first }
-        return AppFeedView(product.slug, product.label, "$base/apps/${product.slug}", channel(chosen), allowed.map { channel(it) },
+                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}")
+        }
+        return AppFeedView(app.slug, app.name, "$base/apps/${app.slug}", channel(chosen), allowed.map { channel(it) },
             releases.first(), releases.take(10), platforms)
     }
 
     private fun view(r: Release) = AppReleaseView(r.version, channel(r.channel), r.title, r.notes, day(r))
     private fun day(r: Release) = r.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString()
+
     companion object {
         fun channel(c: Channel) = when (c) { Channel.RELEASE -> "stable"; Channel.TESTING -> "testing"; Channel.NIGHTLY -> "development" }
         fun channelOf(name: String?) = Channel.entries.firstOrNull { channel(it) == name || it.name.equals(name, true) }
     }
 }
 
-/** For the download page of an app, and for apps that look for updates */
+data class PlatformInput(val slug: String = "", val label: String = "", val os: String = "other", val arch: String = "", val position: Int = 0)
+data class AppInput(val slug: String = "", val name: String = "", val repo: String = "", val description: String = "", val icon: String = "",
+                    val position: Int = 0, val platforms: List<PlatformInput> = emptyList())
+data class PlatformView(val id: UUID, val slug: String, val label: String, val os: String, val arch: String, val position: Int)
+data class AppView(val id: UUID, val slug: String, val name: String, val repo: String, val description: String, val icon: String,
+                   val position: Int, val platforms: List<PlatformView>) {
+    constructor(a: App) : this(a.id!!, a.slug, a.name, a.repo, a.description, a.icon, a.position,
+        a.platforms.map { PlatformView(it.id!!, it.slug, it.label, it.os, it.arch, it.position) })
+}
+
+/** Apps and their platforms, kept in the admin pages */
+@Service
+@Transactional
+class AppService(private val apps: AppRepository, private val platforms: AppPlatformRepository,
+                 private val devices: DeviceRepository, private val releases: ReleaseRepository, private val files: ReleaseFileRepository) {
+    private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
+    fun all(): List<App> = apps.findAllByOrderByPositionAscNameAsc()
+    private fun used(platform: String) = files.findAllPresent().any { it.device == platform && it.release.status != ReleaseStatus.DELETED }
+
+    fun save(id: UUID?, input: AppInput): App {
+        val slug = input.slug.trim()
+        if (!DeviceService.SLUG.matches(slug) || slug == IMAGES) fail(HttpStatus.BAD_REQUEST, "the slug has lowercase letters, digits and dashes, and is not $IMAGES")
+        if (input.name.isBlank()) fail(HttpStatus.BAD_REQUEST, "name is required")
+        if (input.repo.isNotBlank() && !REPO.matches(input.repo.trim())) fail(HttpStatus.BAD_REQUEST, "repo is owner/name")
+        if (listOf(input.name, input.description, input.icon).any { it.length > 255 }) fail(HttpStatus.BAD_REQUEST, "texts may have 255 characters")
+        val app = if (id == null) App(slug, "") else apps.findById(id).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND) }
+        apps.findBySlug(slug)?.let { if (it.id != app.id) fail(HttpStatus.CONFLICT, "There already is an app $slug") }
+        if (app.slug != slug && releases.findAll().any { it.product == app.slug && it.status != ReleaseStatus.DELETED })
+            fail(HttpStatus.CONFLICT, "${app.slug} has releases, so it keeps its slug")
+        app.slug = slug; app.name = input.name.trim(); app.repo = input.repo.trim(); app.description = input.description.trim()
+        app.icon = input.icon.trim(); app.position = input.position
+        // Platforms: by slug; one that files use stays
+        val wanted = input.platforms.associateBy { it.slug.trim() }
+        if (wanted.size != input.platforms.size) fail(HttpStatus.BAD_REQUEST, "each platform needs its own slug")
+        for (p in app.platforms.filter { it.slug !in wanted })
+            if (used(p.slug)) fail(HttpStatus.CONFLICT, "Files use ${p.slug}, so it stays") else app.platforms.remove(p)
+        for ((pslug, p) in wanted) {
+            if (!DeviceService.SLUG.matches(pslug)) fail(HttpStatus.BAD_REQUEST, "platform slugs have lowercase letters, digits and dashes")
+            if (p.label.isBlank() || p.label.length > 255 || p.arch.length > 60) fail(HttpStatus.BAD_REQUEST, "each platform needs a name")
+            if (p.os !in OS) fail(HttpStatus.BAD_REQUEST, "os is one of ${OS.joinToString()}")
+            if (devices.findBySlug(pslug) != null) fail(HttpStatus.CONFLICT, "$pslug is a device")
+            platforms.findBySlug(pslug)?.let { if (it.app.id == null || it.app.id != app.id) fail(HttpStatus.CONFLICT, "Another app has the platform $pslug") }
+            val platform = app.platforms.firstOrNull { it.slug == pslug } ?: AppPlatform(app, pslug, "").also { app.platforms.add(it) }
+            platform.label = p.label.trim(); platform.os = p.os; platform.arch = p.arch.trim(); platform.position = p.position
+        }
+        return apps.save(app)
+    }
+
+    fun delete(id: UUID) {
+        val app = apps.findById(id).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND) }
+        if (releases.findAll().any { it.product == app.slug && it.status != ReleaseStatus.DELETED }) fail(HttpStatus.CONFLICT, "${app.name} has releases; delete them first")
+        apps.delete(app)
+    }
+
+    companion object {
+        val OS = listOf("windows", "macos", "linux", "android", "ios", "other")
+        val REPO = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+    }
+}
+
+/** The ImageWriter, so that it can update itself from the start; changed or removed in the admin pages like any app */
+@Component
+class DefaultApps(private val apps: AppRepository, private val service: AppService) {
+    @EventListener(ApplicationReadyEvent::class)
+    @Transactional
+    fun create() {
+        if (apps.count() > 0) return
+        service.save(null, AppInput("imagewriter", "ImageWriter", "OpenHD/OpenHD-ImageWriter", "Writes OpenHD images to cards", "bi-sd-card", 10, listOf(
+            PlatformInput("imagewriter-windows", "Windows", "windows", "x86", 10),
+            PlatformInput("imagewriter-macos-arm64", "macOS (Apple silicon)", "macos", "arm64", 20),
+            PlatformInput("imagewriter-macos-x64", "macOS (Intel)", "macos", "x86_64", 30),
+            PlatformInput("imagewriter-ubuntu-noble", "Ubuntu 24.04 (.deb)", "linux", "amd64", 40),
+            PlatformInput("imagewriter-ubuntu-jammy", "Ubuntu 22.04 (.deb)", "linux", "amd64", 50),
+        )))
+    }
+}
+
+/** For the download page of an app, for apps that look for updates, and for CI; changing only for admins */
 @RestController
-class AppController(private val apps: AppFeed, private val testers: TesterService) {
+class AppController(private val feed: AppFeed, private val service: AppService, private val testers: TesterService) {
+    @GetMapping("/api/apps")
+    fun list() = service.all().map { AppView(it) }
+
     @LogRequest(type = "LIST", origin = "AppFeed", description = "App updates")
     @GetMapping("/api/apps/{product}")
     fun feed(@PathVariable product: String, @RequestParam(required = false) channel: String?,
              @RequestHeader(TesterController.HEADER, required = false) token: String?): AppFeedView {
-        val p = Product.of(product)?.takeIf { it.app } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No such app")
+        val app = service.all().firstOrNull { it.slug == product } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No such app")
         val wanted = if (channel == null) Channel.RELEASE else AppFeed.channelOf(channel)
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "channel is stable, testing or development")
         val tester = token?.let { try { testers.tester(it) } catch (e: Exception) { null } } != null
         // Without an invitation the answer is for stable; its channel field says so
-        return apps.feed(p, tester, ServletUriComponentsBuilder.fromCurrentContextPath().toUriString(), wanted)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "${p.label} has no released version yet")
+        return feed.feed(app.slug, tester, ServletUriComponentsBuilder.fromCurrentContextPath().toUriString(), wanted)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "${app.name} has no released version yet")
     }
 
-    /** The platforms CI may publish for, see ci/igor-publish.sh */
-    @GetMapping("/api/apps/{product}/platforms")
-    fun platforms(@PathVariable product: String) = Product.of(product)?.let { AppPlatforms.of(it) }
-        ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No such app")
+    @PostMapping("/api/catalog/apps")
+    fun create(@RequestBody input: AppInput) = AppView(service.save(null, input))
+
+    @PutMapping("/api/catalog/apps/{id}")
+    fun update(@PathVariable id: UUID, @RequestBody input: AppInput) = AppView(service.save(id, input))
+
+    @DeleteMapping("/api/catalog/apps/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun delete(@PathVariable id: UUID) = service.delete(id)
 }

@@ -23,6 +23,7 @@ class AppTests : ApiTest() {
     @Autowired lateinit var wipe: Wipe
     @Autowired lateinit var testers: TesterService
     @Autowired lateinit var invites: TesterInviteRepository
+    @Autowired lateinit var apps: AppRepository
     private lateinit var ci: String
     private val content = "installer!".toByteArray()
     private val sha = sha256(content.inputStream())
@@ -32,18 +33,19 @@ class AppTests : ApiTest() {
     fun setup() {
         wipe.all()
         invites.deleteAll()
+        apps.findAll().filter { it.slug != "imagewriter" }.forEach { apps.delete(it) }
         storage("main", "PRIMARY")
         ci = send("POST", "/api/ci-tokens", admin, """{"name":"t","channels":["NIGHTLY","TESTING","RELEASE"]}""").second["token"].asText()
     }
 
-    private fun release(version: String, channel: String = "RELEASE", product: String = "IMAGEWRITER") =
+    private fun release(version: String, channel: String = "RELEASE", product: String = "imagewriter") =
         send("POST", "/api/ci/releases", ci, """{"version":"$version","channel":"$channel","product":"$product"}""")
 
     private fun add(id: String, filename: String, platform: String?) = send("POST", "/api/ci/releases/$id/files", ci,
         jsonOf("filename" to filename, "size" to content.size, "sha256" to sha, "device" to platform))
 
-    private fun published(version: String, channel: String = "RELEASE", vararg files: Pair<String, String>): String {
-        val id = release(version, channel).also { assertEquals(200, it.first, it.second.toString()) }.second["id"].asText()
+    private fun published(version: String, channel: String = "RELEASE", vararg files: Pair<String, String>, product: String = "imagewriter"): String {
+        val id = release(version, channel, product).also { assertEquals(200, it.first, it.second.toString()) }.second["id"].asText()
         for ((name, platform) in files) {
             add(id, name, platform).also { assertEquals(200, it.first, it.second.toString()) }
             main.files[releases.findById(UUID.fromString(id)).get().files.single { it.filename == name }.objectKey] = content
@@ -66,6 +68,7 @@ class AppTests : ApiTest() {
         assertEquals(400, add(id, "a.exe", null).first)
         assertEquals(400, add(id, "a.exe", "raspberry-pi-5").first)
         assertEquals(400, add(id, "a.exe", "qopenhd-windows").first)
+        assertEquals(400, release("1.0", product = "nothing").first)
         val ok = add(id, "OpenHD-ImageWriter-4.2.10.exe", "imagewriter-windows")
         assertEquals(200, ok.first, ok.second.toString())
         val file = releases.findById(UUID.fromString(id)).get().files.single()
@@ -75,7 +78,7 @@ class AppTests : ApiTest() {
 
     @Test
     fun `the same version number is separate for each product`() {
-        assertEquals(200, release("2.6.4", product = "OPENHD").first)
+        assertEquals(200, release("2.6.4", product = "openhd").first)
         assertEquals(200, release("2.6.4").first)
         assertEquals(2, releases.findAll().count { it.version == "2.6.4" })
     }
@@ -120,6 +123,30 @@ class AppTests : ApiTest() {
         assertEquals(0, catalog["images"].size())
         assertEquals(0, catalog["releases"].size())
         assertNull(send("GET", "/image_lists/release", null).second["os_list"]?.firstOrNull { it.toString().contains("iw-") })
+    }
+
+    @Test
+    fun `a new app needs no change to Igor, it is made in the admin pages, released by CI and offered as update`() {
+        val input = """{"slug":"qopenhd","name":"QOpenHD","repo":"OpenHD/QOpenHD","icon":"bi-display","position":20,
+            "platforms":[{"slug":"qopenhd-windows","label":"Windows","os":"windows","arch":"x64"},{"slug":"qopenhd-android","label":"Android","os":"android"}]}"""
+        assertEquals(403, send("POST", "/api/catalog/apps", null, input).first.let { if (it == 401) 403 else it })
+        val made = send("POST", "/api/catalog/apps", admin, input).also { assertEquals(200, it.first, it.second.toString()) }.second
+        assertEquals(409, send("POST", "/api/catalog/apps", admin, input).first)
+        // A platform belongs to one app, and is no device
+        assertEquals(409, send("POST", "/api/catalog/apps", admin, input.replace("\"qopenhd\"", "\"other\"")).first)
+        assertTrue(send("GET", "/api/apps", null).second.any { it["slug"].asText() == "qopenhd" })
+
+        published("2.7.1", "RELEASE", "QOpenHD-2.7.1.apk" to "qopenhd-android", product = "qopenhd")
+        val feed = send("GET", "/api/apps/qopenhd", null).second
+        assertEquals("QOpenHD", feed["name"].asText())
+        assertEquals("qopenhd-android", feed["platforms"][0]["slug"].asText())
+        assertEquals("2.7.1", feed["platforms"][0]["version"].asText())
+
+        // A platform with files and an app with releases stay
+        val id = made["id"].asText()
+        assertEquals(409, send("PUT", "/api/catalog/apps/$id", admin, input.replace(""",{"slug":"qopenhd-android","label":"Android","os":"android"}""", "")).first)
+        assertEquals(200, send("PUT", "/api/catalog/apps/$id", admin, input.replace("""{"slug":"qopenhd-windows","label":"Windows","os":"windows","arch":"x64"},""", "")).first)
+        assertEquals(409, send("DELETE", "/api/catalog/apps/$id", admin).first)
     }
 
     private val service get() = testers

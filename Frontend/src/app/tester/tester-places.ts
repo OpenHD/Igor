@@ -28,6 +28,7 @@ export const PLACES: Place[] = [
   { link: '/test/team/testers', world: 'team', topic: 'hangar', icon: 'bi-person-plus', label: x('Testers', 'Tester'), hint: x('Invite people, see who joined', 'Leute einladen, sehen wer dabei ist'), live: true },
   { link: '/test/admin/catalog', world: 'admin', topic: 'admin', icon: 'bi-hdd-stack', label: x('Catalog', 'Katalog'), hint: x('What people can download: upload, move, delete', 'Was man herunterladen kann: hochladen, verschieben, löschen') },
   { link: '/test/admin/devices', world: 'admin', topic: 'admin', icon: 'bi-cpu', label: x('Devices', 'Geräte'), hint: x('The boards images are made for', 'Die Boards, für die es Images gibt') },
+  { link: '/test/admin/apps', world: 'admin', topic: 'release', icon: 'bi-app-indicator', label: x('Apps', 'Apps'), hint: x('Apps released next to the images, with their platforms', 'Apps, die neben den Images erscheinen, mit ihren Plattformen') },
   { link: '/test/admin/storage', world: 'admin', topic: 'admin', icon: 'bi-database', label: x('Storage', 'Speicher'), hint: x('S3 buckets and mirrors', 'S3-Buckets und Spiegel') },
   { link: '/test/admin/rules', world: 'admin', topic: 'admin', icon: 'bi-hourglass-split', label: x('Retention', 'Aufbewahrung'), hint: x('How long files stay', 'Wie lange Dateien bleiben') },
   { link: '/test/admin/releases', world: 'admin', topic: 'release', icon: 'bi-box-seam', label: x('Releases', 'Releases'), hint: x('Plan, build, test and publish versions', 'Versionen planen, bauen, testen und veröffentlichen') },

@@ -3,7 +3,7 @@ package org.openhdfpv.angularbackend.catalog
 import jakarta.servlet.http.HttpServletRequest
 import org.openhdfpv.angularbackend.imager.ImagesListRepository
 import org.openhdfpv.angularbackend.release.Channel
-import org.openhdfpv.angularbackend.release.Product
+import org.openhdfpv.angularbackend.release.isApp
 import org.openhdfpv.angularbackend.release.ReleaseFile
 import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
@@ -42,11 +42,11 @@ class ImageWriterFeed(
         val known = devices.all()
         val byslug = known.associateBy { it.slug }
         val base = ServletUriComponentsBuilder.fromCurrentContextPath().toUriString()
-        val offered = catalog.present().filter { it.offered && !it.release.product.app && it.release.channel in channels && where(it) != null }
+        val offered = catalog.present().filter { it.offered && !it.release.isApp && it.release.channel in channels && where(it) != null }
         val release = lists.findByEndpoint(Channel.RELEASE.endpoint)
         // Newer ImageWriters update themselves from their own releases in Igor; the version in the old list is the fallback
-        // Stable here; ImageWriters with an update channel ask /api/apps/imagewriter
-        val update = apps.feed(Product.IMAGEWRITER, false, base)
+        // Stable here, if the ImageWriter is an app in Igor; ImageWriters with an update channel ask /api/apps/<slug>
+        val update = apps.feed(IMAGEWRITER, false, base)
         return mapOf(
             "imager" to (update?.let { imagerBlock(it) } ?: mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: ""))),
             "tester" to tester?.let { mapOf("name" to it.name) },
@@ -87,6 +87,8 @@ class ImageWriterFeed(
         "releases" to feed.releases.map { mapOf("version" to it.version, "channel" to it.channel, "title" to it.title, "notes" to it.notes, "release_date" to it.releaseDate) },
         "files" to feed.platforms.associate { it.slug to mapOf("version" to it.version, "url" to it.url, "filename" to it.filename, "size" to it.size, "sha256" to it.sha256) }
     )
+
+    companion object { const val IMAGEWRITER = "imagewriter" }
 
     private fun channelName(c: Channel) = when (c) { Channel.RELEASE -> "stable"; Channel.TESTING -> "testing"; Channel.NIGHTLY -> "development" }
 

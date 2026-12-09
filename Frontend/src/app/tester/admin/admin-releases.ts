@@ -5,7 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
-import { PRODUCTS, Product, Release, ReleaseStore, Run, productOf, runState } from './release-store';
+import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from './release-store';
 
 /** Every version in one place: what is being prepared, what testers have, what is out, and dev builds by branch. */
 @Component({
@@ -14,11 +14,12 @@ import { PRODUCTS, Product, Release, ReleaseStore, Run, productOf, runState } fr
   template: `
     <main>
       <nav class="t-views" [attr.aria-label]="t.l('Product', 'Produkt')">
-        @for (p of products; track p.id) { <a [routerLink]="[]" [queryParams]="{ product: p.slug }" [attr.aria-current]="product() === p.id ? 'page' : null"><i class="bi {{ p.icon }}" aria-hidden="true"></i>&nbsp;{{ p.label }}</a> }
+        @for (p of r.products(); track p.slug) { <a [routerLink]="[]" [queryParams]="{ product: p.slug }" [attr.aria-current]="product() === p.slug ? 'page' : null"><i class="bi {{ p.icon }}" aria-hidden="true"></i>&nbsp;{{ p.name }}</a> }
+        <a routerLink="/test/admin/apps" class="a-addapp" [attr.aria-label]="t.l('Apps', 'Apps')"><i class="bi bi-plus-square" aria-hidden="true"></i></a>
       </nav>
       @if (app()) {
-        <p class="t-quiet a-channels">{{ t.l('Update channels: the ImageWriter offers released versions to everyone. Testers can choose “testing” or “development” in its settings and then also get those builds. A channel includes the more stable ones. Move a build up by its page.',
-          'Update-Kanäle: Der ImageWriter bietet allen die veröffentlichten Versionen an. Tester können in seinen Einstellungen „Testing“ oder „Entwicklung“ wählen und bekommen dann auch diese Builds. Ein Kanal enthält immer auch die stabileren. Einen Build hebt man auf seiner Seite eine Stufe höher.') }}</p>
+        <p class="t-quiet a-channels">{{ t.l('Update channels: the app offers released versions to everyone. Testers can choose “testing” or “development” in its settings and then also get those builds. A channel includes the more stable ones. Move a build up by its page.',
+          'Update-Kanäle: Die App bietet allen die veröffentlichten Versionen an. Tester können in seinen Einstellungen „Testing“ oder „Entwicklung“ wählen und bekommen dann auch diese Builds. Ein Kanal enthält immer auch die stabileren. Einen Build hebt man auf seiner Seite eine Stufe höher.') }}</p>
       }
       <header class="t-head"><app-admin-me />
         <button type="button" class="t-btn t-primary" (click)="planning.set(!planning())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ app() ? t.l('Plan the next version', 'Nächste Version planen') : t.l('Plan the next release', 'Nächstes Release planen') }}</button></header>
@@ -56,9 +57,8 @@ export class AdminReleases {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   readonly planning = signal(false);
-  readonly products = PRODUCTS;
-  readonly product = toSignal(this.route.queryParamMap.pipe(map(q => PRODUCTS.find(p => p.slug === q.get('product'))?.id ?? 'OPENHD' as Product)), { initialValue: 'OPENHD' as Product });
-  readonly app = computed(() => this.product() !== 'OPENHD');
+  readonly product = toSignal(this.route.queryParamMap.pipe(map(q => q.get('product') || IMAGES)), { initialValue: IMAGES });
+  readonly app = computed(() => this.product() !== IMAGES);
   private readonly mine = computed(() => this.r.releases().filter(x => productOf(x) === this.product()));
   constructor() { void this.r.load(); }
 

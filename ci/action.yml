@@ -8,7 +8,7 @@ inputs:
   files: {description: "Image files, one per line; leave empty to publish a draft", default: ''}
   device: {description: "Device of the files, see <url>/api/devices, e.g. x20 or raspberry-pi-5", default: ''}
   kind: {description: "image (default) or update", default: 'image'}
-  product: {description: "openhd (default) or imagewriter; for an app, device is its platform, e.g. imagewriter-windows", default: 'openhd'}
+  product: {description: "openhd (default) or the slug of an app made in Igor; for an app, device is one of its platforms, e.g. imagewriter-windows", default: 'openhd'}
   category: {description: "Group in older ImageWriters; default: name of the device", default: ''}
   name: {description: Name in the ImageWriter, default: ''}
   description: {description: Text in the ImageWriter, default: ''}

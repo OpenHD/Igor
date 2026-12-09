@@ -13,11 +13,13 @@ import java.util.UUID
 
 data class NewRelease(val version: String = "", val channel: Channel? = null, val commit: String? = null, val buildUrl: String? = null,
                       /** CI run; with it, a published test or nightly release takes the files of a new build */
-                      val build: String? = null, val branch: String? = null, val product: Product = Product.OPENHD)
+                      val build: String? = null, val branch: String? = null,
+                      /** IMAGES, or the slug of an app, see /api/apps */
+                      val product: String = IMAGES)
 /** Made or changed in Igor. Null leaves a field as it is. */
 data class ReleaseEdit(val version: String? = null, val channel: Channel? = null, val title: String? = null, val notes: String? = null, val branch: String? = null,
                        /** Only when it is planned */
-                       val product: Product? = null)
+                       val product: String? = null)
 data class NewFile(
     val filename: String = "", val size: Long = 0, val sha256: String = "",
     val extractSize: Long = 0, val extractSha256: String = "",
@@ -25,7 +27,7 @@ data class NewFile(
     /** Group in older ImageWriters; default: the name of the device */
     val category: String = "",
     val initFormat: String = "systemd",
-    /** Slug of a device, see /api/devices; for apps a platform, see AppPlatforms */
+    /** Slug of a device, see /api/devices; for apps one of its platforms, see /api/apps */
     val device: String? = null,
     val kind: FileKind = FileKind.IMAGE,
     /** CI run the file comes from */
@@ -39,7 +41,8 @@ class ReleaseService(
     private val storage: StorageService,
     private val devices: DeviceService,
     private val legacy: LegacyImages,
-    private val catalog: CatalogService
+    private val catalog: CatalogService,
+    private val apps: AppRepository
 ) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private fun check(ok: Boolean, message: String) = if (!ok) fail(HttpStatus.BAD_REQUEST, message) else Unit
@@ -53,8 +56,15 @@ class ReleaseService(
     }
 
     /** Repeating a failed build continues the same draft. */
+    /** IMAGES or an app that exists */
+    private fun product(slug: String): String = slug.also {
+        if (it != IMAGES && apps.findBySlug(it) == null) fail(HttpStatus.BAD_REQUEST, "There is no app $it, see /api/apps")
+    }
+    private fun app(release: Release) = apps.findBySlug(release.product) ?: fail(HttpStatus.CONFLICT, "The app ${release.product} was deleted")
+
     fun create(new: NewRelease, createdBy: String): Release {
         primary()
+        product(new.product)
         val channel = new.channel ?: fail(HttpStatus.BAD_REQUEST, "channel is required")
         check(NAME.matches(new.version), "version may only contain letters, digits and . _ -")
         check(new.buildUrl == null || new.buildUrl.length < 255 && new.buildUrl.startsWith("https://"), "buildUrl must be an https address")
@@ -82,7 +92,7 @@ class ReleaseService(
         val version = edit.version?.trim() ?: fail(HttpStatus.BAD_REQUEST, "version is required")
         check(NAME.matches(version), "version may only contain letters, digits and . _ -")
         val channel = edit.channel ?: Channel.TESTING
-        val product = edit.product ?: Product.OPENHD
+        val product = product(edit.product ?: IMAGES)
         if (releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED) != null) fail(HttpStatus.CONFLICT, "$version already exists in this channel")
         val release = Release(version, channel, null, null, createdBy, planned = true, product = product)
         texts(release, edit)
@@ -113,7 +123,8 @@ class ReleaseService(
     }
 
     /** Release of this version, a new one if there is none; for uploads in the admin pages, which may add to published ones */
-    fun forUpload(version: String, channel: Channel, createdBy: String, releaseDate: java.time.LocalDate? = null, product: Product = Product.OPENHD): Release {
+    fun forUpload(version: String, channel: Channel, createdBy: String, releaseDate: java.time.LocalDate? = null, product: String = IMAGES): Release {
+        product(product)
         check(NAME.matches(version), "version may only contain letters, digits and . _ -")
         check(releaseDate == null || !releaseDate.isAfter(java.time.LocalDate.now(java.time.ZoneOffset.UTC)), "the release date may not be in the future")
         val release = releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED)
@@ -129,7 +140,7 @@ class ReleaseService(
     fun newFile(release: Release, new: NewFile, checksums: Boolean): ReleaseFile {
         check(NAME.matches(new.filename), "filename may only contain letters, digits and . _ -")
         check(new.size in 1..MAX_SIZE, "size must be between 1 byte and 50 GiB")
-        if (release.product.app) return newAppFile(release, new, checksums)
+        if (release.isApp) return newAppFile(release, new, checksums)
         if (checksums) {
             check(new.extractSize > 0, "extractSize is required")
             check(SHA256.matches(new.sha256) && SHA256.matches(new.extractSha256), "sha256 and extractSha256 must be 64 lowercase hex digits")
@@ -147,18 +158,19 @@ class ReleaseService(
 
     /** An installer: one per platform; nothing to unpack, so only the checksum of the file */
     private fun newAppFile(release: Release, new: NewFile, checksums: Boolean): ReleaseFile {
-        val platform = new.device?.let { AppPlatforms.of(it) }?.takeIf { it.product == release.product }
-            ?: fail(HttpStatus.BAD_REQUEST, "device must be one of ${AppPlatforms.of(release.product).joinToString { it.slug }}")
+        val app = app(release)
+        val platform = app.platforms.firstOrNull { it.slug == new.device }
+            ?: fail(HttpStatus.BAD_REQUEST, "device must be one of ${app.platforms.joinToString { it.slug }.ifEmpty { "the platforms of ${app.name}, which has none yet" }}")
         if (checksums) check(SHA256.matches(new.sha256), "sha256 must be 64 lowercase hex digits")
         check(listOf(new.name, new.description).all { it.length <= 255 }, "texts may have 255 characters")
         replaceable(release, new.filename)
         return ReleaseFile(release, new.filename, key(release, new.filename), new.size, new.sha256, 0, "",
-            new.name.trim().ifBlank { "${release.product.label} ${release.version} for ${platform.label}" }, new.description, "",
-            release.product.label, "", device = platform.slug, kind = FileKind.APP, state = FileState.UPLOADING, build = new.build)
+            new.name.trim().ifBlank { "${app.name} ${release.version} for ${platform.label}" }, new.description, "",
+            app.name, "", device = platform.slug, kind = FileKind.APP, state = FileState.UPLOADING, build = new.build)
     }
 
     private fun key(release: Release, filename: String) =
-        (if (release.product.app) "apps/${release.product.slug}/" else "") + "${release.channel.endpoint}/${release.version}/${UUID.randomUUID()}/$filename"
+        (if (release.isApp) "apps/${release.product}/" else "") + "${release.channel.endpoint}/${release.version}/${UUID.randomUUID()}/$filename"
 
     private fun replaceable(release: Release, filename: String) {
         requireUniqueFilename(filename, release)
@@ -226,7 +238,7 @@ class ReleaseService(
     fun activate(file: ReleaseFile) {
         if (file.release.status != ReleaseStatus.PUBLISHED || file.state != FileState.READY) return
         // Older ImageWriters list images only
-        if (!file.release.product.app) legacy.create(file, storage.bucket(primary()).url(file.objectKey))
+        if (!file.release.isApp) legacy.create(file, storage.bucket(primary()).url(file.objectKey))
         supersede(file)
     }
 

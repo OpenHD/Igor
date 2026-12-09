@@ -6,7 +6,7 @@ import { map } from 'rxjs';
 import { WORKS_NEEDED } from '../tester-data';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
-import { Form, Job, PRODUCTS, markdown, platformOf, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
+import { Form, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
 
 /** One release from plan to publication: text, builds, files, what testers say, and going out. */
 @Component({
@@ -18,7 +18,7 @@ import { Form, Job, PRODUCTS, markdown, platformOf, productOf, Release, ReleaseF
       @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
       @if (release(); as x) {
         <section class="t-card a-relhead">
-          <h1>@if (app()) { <small>{{ info().label }}</small> }<span class="a-mono">{{ x.version }}</span>@if (x.title) { <small> – {{ x.title }}</small> }</h1>
+          <h1>@if (app()) { <small>{{ info().name }}</small> }<span class="a-mono">{{ x.version }}</span>@if (x.title) { <small> – {{ x.title }}</small> }</h1>
           <p class="a-steps" [attr.aria-label]="t.l('Stage', 'Stand')">@for (s of steps(); track s.id) { <span [class.on]="s.on" [class.now]="s.now">{{ s.label }}</span> }</p>
           <p class="t-quiet">@if (x.branch) { Branch <span class="a-mono">{{ x.branch }}</span> · }@if (x.commit) { Commit <span class="a-mono">{{ x.commit.slice(0, 8) }}</span> · }{{ t.l('created by', 'angelegt von') }} {{ x.createdBy }}, {{ x.createdAt | date: 'yyyy-MM-dd HH:mm' }}@if (x.publishedAt) { · {{ t.l('published', 'veröffentlicht') }} {{ x.publishedAt | date: 'yyyy-MM-dd' }} }
             @if (x.overrideReason) { <br />{{ t.l('Released without every confirmation:', 'Ohne alle Bestätigungen freigegeben:') }} „{{ x.overrideReason }}“ }</p>
@@ -148,11 +148,11 @@ export class AdminRelease {
     effect(() => { const w = this.builders()[0]; if (w && !this.workflow()) { this.workflow.set(w.id); void this.loadForm(); } });
   }
 
-  readonly info = computed(() => PRODUCTS.find(p => p.id === productOf(this.release() ?? {}))!);
-  readonly app = computed(() => this.info().id !== 'OPENHD');
+  readonly info = computed(() => this.r.product(productOf(this.release() ?? {})));
+  readonly app = computed(() => this.info().slug !== IMAGES);
   /** Images: workflows that build images; apps: those of the app's own repository */
   readonly builders = computed(() => this.r.workflows().filter(w => w.dispatchable && (this.app() ? w.repo === this.info().repo : w.buildsImages)));
-  platform(f: ReleaseFile) { return platformOf(f.device); }
+  platform(f: ReleaseFile) { const p = this.r.platform(f.device); return p && { label: p.label, icon: osIcon(p.os) }; }
   readonly runs = computed(() => this.r.runsOf(this.id()));
   readonly html = computed(() => markdown(this.notes()));
   readonly files = computed(() => [...(this.release()?.files ?? [])].sort((a, b) => Number(a.trashed) - Number(b.trashed) || (a.device ?? '').localeCompare(b.device ?? '')));
@@ -211,7 +211,7 @@ export class AdminRelease {
     const done = app ? [] : this.t.all().filter(p => p.fixIn === x.version && this.t.queue(p) === 'done');
     const known = app ? [] : this.t.all().filter(p => this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && (p.block || p.flight || p.harm === 'unusable' || p.harm === 'flight'));
     const devices = [...new Set(x.files.filter(f => !f.trashed && f.device).map(f => f.device!))];
-    const parts = [`## ${this.info().label} ${x.version}${x.title ? ' – ' + x.title : ''}`, ''];
+    const parts = [`## ${this.info().name} ${x.version}${x.title ? ' – ' + x.title : ''}`, ''];
     if (done.length) parts.push(`### ${this.t.l('Fixed, confirmed by testers', 'Behoben, von Testern bestätigt')}`, '', ...done.map(p => `- ${this.t.t(p.text)}`), '');
     if (known.length) parts.push(`### ${this.t.l('Known problems', 'Bekannte Probleme')}`, '', ...known.map(p => `- ${this.t.t(p.text)} (${p.devices.join(', ')})`), '');
     if (devices.length && !app) parts.push(`### ${this.t.l('Images for', 'Images für')}`, '', devices.join(', '), '');

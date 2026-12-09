@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '../../services/config.service';
 import { LIVE } from '../tester-live';
@@ -8,22 +8,20 @@ import { Channel, FileState } from './catalog-store';
 
 // The same fields as Igor's REST answers (releases, CI workflows and runs).
 export interface ReleaseFile { id: string; filename: string; name: string; size: number; sha256: string; device?: string | null; build?: string | null; state?: FileState | null; trashed: boolean; }
-/** What a release is of: OpenHD images, or an app with installers per platform. */
-export type Product = 'OPENHD' | 'IMAGEWRITER';
-export const PRODUCTS: { id: Product; slug: string; label: string; icon: string; repo: string }[] = [
-  { id: 'OPENHD', slug: 'openhd', label: 'OpenHD', icon: 'bi-airplane', repo: 'OpenHD/OpenHD-ImageBuilder' },
-  { id: 'IMAGEWRITER', slug: 'imagewriter', label: 'ImageWriter', icon: 'bi-sd-card', repo: 'OpenHD/OpenHD-ImageWriter' },
+/** What a release is of: "openhd" for the images, or the slug of an app made on the apps page. */
+export type Product = string;
+export const IMAGES = 'openhd';
+// The same fields as /api/apps
+export interface AppPlatform { id?: string; slug: string; label: string; os: string; arch: string; position: number; }
+export interface AppInfo { id?: string; slug: string; name: string; repo: string; description: string; icon: string; position: number; platforms: AppPlatform[]; }
+export const OS: { id: string; label: string; icon: string }[] = [
+  { id: 'windows', label: 'Windows', icon: 'bi-windows' }, { id: 'macos', label: 'macOS', icon: 'bi-apple' }, { id: 'linux', label: 'Linux', icon: 'bi-ubuntu' },
+  { id: 'android', label: 'Android', icon: 'bi-android2' }, { id: 'ios', label: 'iOS', icon: 'bi-phone' }, { id: 'other', label: 'Other', icon: 'bi-box' },
 ];
-/** The same list as AppPlatforms in the backend */
-export const APP_PLATFORMS: { slug: string; label: string; icon: string }[] = [
-  { slug: 'imagewriter-windows', label: 'Windows', icon: 'bi-windows' },
-  { slug: 'imagewriter-macos-arm64', label: 'macOS (Apple silicon)', icon: 'bi-apple' },
-  { slug: 'imagewriter-macos-x86_64', label: 'macOS (Intel)', icon: 'bi-apple' },
-  { slug: 'imagewriter-ubuntu-noble', label: 'Ubuntu 24.04 (.deb)', icon: 'bi-ubuntu' },
-  { slug: 'imagewriter-ubuntu-jammy', label: 'Ubuntu 22.04 (.deb)', icon: 'bi-ubuntu' },
-];
-export const platformOf = (slug?: string | null) => APP_PLATFORMS.find(p => p.slug === slug);
-export const productOf = (x: { product?: Product }) => x.product ?? 'OPENHD';
+export const osIcon = (os?: string) => OS.find(o => o.id === os)?.icon ?? 'bi-box';
+/** The images first, then the apps */
+export interface ProductInfo { slug: string; name: string; icon: string; repo: string; app: boolean; }
+export const productOf = (x: { product?: Product }) => x.product ?? IMAGES;
 export interface Release {
   product?: Product;
   id: string; version: string; channel: Channel; status: 'DRAFT' | 'PUBLISHED'; commit?: string | null; buildUrl?: string | null; createdBy: string;
@@ -66,10 +64,10 @@ function example() {
       publishedAt: '2026-12-08T15:50:00Z', planned: false, branch: 'feature/mesh', title: '', notes: '', files: [f('f5', 'openhd-x20-mesh.img.xz', 'x20', '6-1')] },
     { id: 'r5', version: '2.6.4', channel: 'RELEASE', status: 'PUBLISHED', createdBy: 'import', createdAt: '2024-12-01T10:00:00Z', publishedAt: '2024-12-01T10:00:00Z',
       planned: false, branch: null, title: '', notes: '', files: [f('f6', 'OpenHD-image-x20-2.6.4.img.xz', 'x20', '')] },
-    { id: 'r6', product: 'IMAGEWRITER', version: '4.2.118', channel: 'NIGHTLY', status: 'PUBLISHED', commit: 'c0ffee123456', createdBy: 'ImageWriter CI', createdAt: '2026-12-09T12:00:00Z',
+    { id: 'r6', product: 'imagewriter', version: '4.2.118', channel: 'NIGHTLY', status: 'PUBLISHED', commit: 'c0ffee123456', createdBy: 'ImageWriter CI', createdAt: '2026-12-09T12:00:00Z',
       publishedAt: '2026-12-09T12:30:00Z', planned: false, branch: 'dev-release', title: '', notes: '',
       files: [f('f7', 'OpenHD-ImageWriter-4.2.118.exe', 'imagewriter-windows', '118-1'), f('f8', 'OpenHDImageWriter-4.2.118-macOS-arm64.dmg', 'imagewriter-macos-arm64', '118-1')] },
-    { id: 'r7', product: 'IMAGEWRITER', version: '4.2.110', channel: 'RELEASE', status: 'PUBLISHED', createdBy: 'ImageWriter CI', createdAt: '2026-12-02T12:00:00Z',
+    { id: 'r7', product: 'imagewriter', version: '4.2.110', channel: 'RELEASE', status: 'PUBLISHED', createdBy: 'ImageWriter CI', createdAt: '2026-12-02T12:00:00Z',
       publishedAt: '2026-12-03T09:00:00Z', planned: false, branch: 'dev-release', title: '', notes: '## What is new\n\n- Images come from Igor\n',
       files: [f('f9', 'OpenHD-ImageWriter-4.2.110.exe', 'imagewriter-windows', '110-1'), f('f10', 'openhdimagewriter_4.2.110_amd64.deb', 'imagewriter-ubuntu-noble', '110-1')] },
   ];
@@ -95,7 +93,11 @@ function example() {
     ],
   };
   const tokens: CiToken[] = [{ id: 't1', name: 'ImageBuilder', channels: ['NIGHTLY', 'TESTING'], createdAt: '2026-12-01T10:00:00Z', lastUsedAt: '2026-12-09T04:02:00Z' }];
-  return { releases, workflows, runs, form, tokens, noteRepos: 'OpenHD/OpenHD\nOpenHD/QOpenHD\nOpenHD/OpenHD-ImageBuilder' };
+  const apps: AppInfo[] = [{ id: 'a1', slug: 'imagewriter', name: 'ImageWriter', repo: 'OpenHD/OpenHD-ImageWriter', description: 'Writes OpenHD images to cards', icon: 'bi-sd-card', position: 10, platforms: [
+    { slug: 'imagewriter-windows', label: 'Windows', os: 'windows', arch: 'x86', position: 10 }, { slug: 'imagewriter-macos-arm64', label: 'macOS (Apple silicon)', os: 'macos', arch: 'arm64', position: 20 },
+    { slug: 'imagewriter-macos-x64', label: 'macOS (Intel)', os: 'macos', arch: 'x86_64', position: 30 }, { slug: 'imagewriter-ubuntu-noble', label: 'Ubuntu 24.04 (.deb)', os: 'linux', arch: 'amd64', position: 40 },
+    { slug: 'imagewriter-ubuntu-jammy', label: 'Ubuntu 22.04 (.deb)', os: 'linux', arch: 'amd64', position: 50 }] }];
+  return { apps, releases, workflows, runs, form, tokens, noteRepos: 'OpenHD/OpenHD\nOpenHD/QOpenHD\nOpenHD/OpenHD-ImageBuilder' };
 }
 
 /** Releases, builds and CI: live from Igor, in the demo in this page only. */
@@ -110,7 +112,13 @@ export class ReleaseStore {
   readonly workflows = signal<Workflow[]>([]);
   readonly runs = signal<Run[]>([]);
   readonly tokens = signal<CiToken[]>([]);
+  readonly apps = signal<AppInfo[]>([]);
   readonly error = signal('');
+  readonly products = computed<ProductInfo[]>(() => [{ slug: IMAGES, name: 'OpenHD', icon: 'bi-airplane', repo: '', app: false },
+    ...this.apps().map(a => ({ slug: a.slug, name: a.name, icon: a.icon || 'bi-app', repo: a.repo, app: true }))]);
+  product(slug: string): ProductInfo { return this.products().find(p => p.slug === slug) ?? { slug, name: slug, icon: 'bi-app', repo: '', app: slug !== IMAGES }; }
+  /** A platform of any app, for files */
+  platform(slug?: string | null): AppPlatform | undefined { return this.apps().flatMap(a => a.platforms).find(p => p.slug === slug); }
 
   call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
     return firstValueFrom(this.http.request<T>(method, `${this.api}${path}`, { body }));
@@ -126,12 +134,25 @@ export class ReleaseStore {
   }
 
   async load(): Promise<void> {
-    if (!this.live) { this.releases.set(this.demo.releases); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
+    if (!this.live) { this.apps.set(this.demo.apps); this.releases.set(this.demo.releases); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
     try {
-      const [r, w, c, k] = await Promise.all([this.call<Release[]>('GET', '/releases'), this.call<Workflow[]>('GET', '/ci-workflows'),
-        this.call<Run[]>('GET', '/ci-runs'), this.call<CiToken[]>('GET', '/ci-tokens')]);
-      this.releases.set(r); this.workflows.set(w); this.runs.set(c); this.tokens.set(k);
+      const [r, w, c, k, a] = await Promise.all([this.call<Release[]>('GET', '/releases'), this.call<Workflow[]>('GET', '/ci-workflows'),
+        this.call<Run[]>('GET', '/ci-runs'), this.call<CiToken[]>('GET', '/ci-tokens'), this.call<AppInfo[]>('GET', '/apps')]);
+      this.apps.set(a); this.releases.set(r); this.workflows.set(w); this.runs.set(c); this.tokens.set(k);
     } catch (e) { this.fail(e); }
+  }
+
+  /** Only the apps, for pages that name their platforms */
+  async loadApps(): Promise<void> {
+    if (!this.live) { this.apps.set(this.demo.apps); return; }
+    try { this.apps.set(await this.call<AppInfo[]>('GET', '/apps')); } catch { /* the page works without names */ }
+  }
+  saveApp(a: AppInfo): Promise<boolean> {
+    return this.act(() => { this.demo.apps = a.id ? this.demo.apps.map(x => x.id === a.id ? a : x) : [...this.demo.apps, { ...a, id: 'a' + Date.now() }]; },
+      () => a.id ? this.call('PUT', `/catalog/apps/${a.id}`, a) : this.call('POST', '/catalog/apps', a));
+  }
+  removeApp(id: string): Promise<boolean> {
+    return this.act(() => { this.demo.apps = this.demo.apps.filter(x => x.id !== id); }, () => this.call('DELETE', `/catalog/apps/${id}`));
   }
 
   release(id: string): Release | undefined { return this.releases().find(r => r.id === id); }
@@ -140,7 +161,7 @@ export class ReleaseStore {
   async plan(edit: ReleaseEdit): Promise<Release | null> {
     let made: Release | null = null;
     const demo = (): void => {
-      made = { id: 'r' + Date.now(), product: edit.product ?? 'OPENHD', version: edit.version ?? '', channel: edit.channel ?? 'TESTING', status: 'DRAFT', createdBy: 'you', createdAt: new Date().toISOString(),
+      made = { id: 'r' + Date.now(), product: edit.product ?? IMAGES, version: edit.version ?? '', channel: edit.channel ?? 'TESTING', status: 'DRAFT', createdBy: 'you', createdAt: new Date().toISOString(),
         planned: true, branch: edit.branch || null, title: edit.title ?? '', notes: edit.notes ?? '', files: [] };
       this.demo.releases = [made, ...this.demo.releases];
     };

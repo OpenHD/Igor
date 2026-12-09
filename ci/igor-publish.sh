@@ -10,8 +10,8 @@ Usage: IGOR_URL=https://… IGOR_TOKEN=igor_ci_… igor-publish.sh OPTIONS FILE.
   --device SLUG                       device of the files that follow, see $IGOR_URL/api/devices (e.g. x20, raspberry-pi-5);
                                       may be given again between files: --device x20 a.img.xz --device raspberry-pi-5 b.img.xz
   --kind image|update                 image for a card (default) or update package, for the files that follow
-  --product openhd|imagewriter        what the release is of (default openhd); for an app, --device is its platform,
-                                      see $IGOR_URL/api/apps/imagewriter/platforms (e.g. imagewriter-windows)
+  --product SLUG                      what the release is of: openhd (default, images) or an app made in Igor, see
+                                      $IGOR_URL/api/apps; for an app, --device is one of its platforms (e.g. imagewriter-windows)
   --category NAME                     group in older ImageWriters (default: the name of the device); required without --device
   --name NAME                         shown in the ImageWriter (default: file name)
   --description TEXT, --icon URL, --init-format FORMAT
@@ -25,7 +25,7 @@ U
   exit 2
 }
 
-channel='' version='' category='' name='' description='' icon='' init=systemd publish=true device='' kind=IMAGE product=OPENHD
+channel='' version='' category='' name='' description='' icon='' init=systemd publish=true device='' kind=IMAGE product=openhd
 build='' branch=''
 [ -z "${GITHUB_RUN_ID:-}" ] || build="$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
 [ "${GITHUB_REF_TYPE:-}" != branch ] || branch=${GITHUB_REF_NAME:-}
@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
         --channel) channel=${2^^} ;; --version) version=$2 ;; --category) category=$2 ;; --name) name=$2 ;;
         --description) description=$2 ;; --icon) icon=$2 ;; --init-format) init=$2 ;;
         --device) device=$2 ;; --build) build=$2 ;; --branch) branch=$2 ;; --kind) kind=${2^^}; [[ $kind =~ ^(IMAGE|UPDATE)$ ]] || usage ;;
-        --product) product=${2^^}; [[ $product =~ ^(OPENHD|IMAGEWRITER)$ ]] || usage ;;
+        --product) product=${2,,}; [[ $product =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage ;;
       esac
       shift 2 ;;
     --) shift; for f in "$@"; do files+=("$f") devices+=("$device") kinds+=("$kind"); done; break ;;
@@ -50,7 +50,7 @@ done
 : "${IGOR_URL:?}" "${IGOR_TOKEN:?}"
 [ -n "$channel" ] && [ -n "$version" ] || usage
 app=false
-if [ "$product" != OPENHD ]; then # an installer: no image to unpack, always for a platform
+if [ "$product" != openhd ]; then # an installer: no image to unpack, always for a platform
   app=true
   for i in "${!kinds[@]}"; do kinds[$i]=APP; [ -n "${devices[$i]}" ] || usage; done
 fi

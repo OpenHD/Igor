@@ -13,6 +13,7 @@ import { TeamProblemEdit } from './team/team-problem-edit';
 import { AdminCatalog } from './admin/admin-catalog';
 import { AdminCategories } from './admin/admin-categories';
 import { AdminDevices } from './admin/admin-devices';
+import { AdminApps } from './admin/admin-apps';
 import { AdminRules } from './admin/admin-rules';
 import { AdminStorage } from './admin/admin-storage';
 import { AdminGithub } from './admin/admin-github';
@@ -58,6 +59,7 @@ export const testerRoutes: Routes = [{
     { path: 'admin', pathMatch: 'full', redirectTo: 'admin/catalog' },
     { path: 'admin/catalog', component: AdminCatalog, canActivate: [adminGuard] },
     { path: 'admin/devices', component: AdminDevices, canActivate: [adminGuard] },
+    { path: 'admin/apps', component: AdminApps, canActivate: [adminGuard] },
     { path: 'admin/storage', component: AdminStorage, canActivate: [adminGuard] },
     { path: 'admin/rules', component: AdminRules, canActivate: [adminGuard] },
     { path: 'admin/github', component: AdminGithub, canActivate: [adminGuard] },

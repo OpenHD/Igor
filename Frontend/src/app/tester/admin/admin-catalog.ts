@@ -1,7 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { APP_PLATFORMS, platformOf } from './release-store';
+import { ReleaseStore } from './release-store';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
 import { CHANNELS, CatalogStore, Channel, Entry, FileInput, SourceObject, Storage, size } from './catalog-store';
@@ -106,7 +106,7 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
     </main>`,
 })
 export class AdminCatalog {
-  readonly t = inject(TesterStore); readonly c = inject(CatalogStore);
+  readonly t = inject(TesterStore); readonly c = inject(CatalogStore); readonly r = inject(ReleaseStore);
   readonly channels = CHANNELS;
   readonly search = signal(''); readonly tab = signal<Tab>('all'); readonly sure = signal('');
   readonly panel = signal<'none' | 'upload' | 'adopt'>('none');
@@ -116,7 +116,7 @@ export class AdminCatalog {
   readonly source = signal(''); readonly prefix = signal(''); readonly objects = signal<SourceObject[]>([]); readonly chosen = signal('');
   readonly move = signal<{ x: Entry; channel: Channel; select: HTMLSelectElement } | null>(null);
   readonly fmt = size;
-  constructor() { void this.c.load(); }
+  constructor() { void this.c.load(); void this.r.loadApps(); }
 
   label(c: Channel): string { return { NIGHTLY: 'Nightly', TESTING: this.t.l('Testing', 'Test'), RELEASE: 'Release' }[c]; }
   roleName(r: Storage['role']): string { return { PRIMARY: this.t.l('primary', 'Haupt'), MIRROR: this.t.l('mirror', 'Spiegel'), SOURCE: this.t.l('source', 'Quelle') }[r]; }
@@ -149,11 +149,11 @@ export class AdminCatalog {
     const devices = this.c.deviceBySlug(), groups = new Map<string, { key: string; name: string; order: number; entries: Entry[] }>();
     for (const x of this.shown()) {
       const d = x.device ? devices.get(x.device) : undefined;
-      const app = d ? undefined : platformOf(x.device);
+      const app = d ? undefined : this.r.platform(x.device);
       const key = d ? d.slug : app ? app.slug : 'cat:' + x.category;
       const name = d ? `${d.manufacturerName} – ${d.name}` : app ? `${x.category} – ${app.label}` : `${x.category} (${this.t.l('no device', 'ohne Gerät')})`;
       // Apps after the boards
-      const g = groups.get(key) ?? { key, name, order: d?.position ?? (app ? 5e5 + APP_PLATFORMS.indexOf(app) : 1e6), entries: [] };
+      const g = groups.get(key) ?? { key, name, order: d?.position ?? (app ? 5e5 + app.position : 1e6), entries: [] };
       g.entries.push(x); groups.set(key, g);
     }
     return [...groups.values()].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
