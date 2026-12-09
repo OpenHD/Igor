@@ -40,6 +40,8 @@ Any S3-compatible server. Without `S3_BUCKET` Igor works as before, but CI canno
 | `S3_DOWNLOAD_URL` | public address of the bucket; objects must be readable without login |
 | `S3_REGION` | default `us-east-1` |
 | `S3_CREATE_BUCKET` | `true` creates the bucket (default `false`) |
+| `S3_FILES_BUCKET` | second bucket for photos, videos and logs of testers; must **not** be public. Without it nothing can be attached |
+| `TESTER_MAX_FILE_MB` | largest attached file, default 100; the ingress must allow it too |
 | `NIGHTLY_KEEP_DAYS`, `NIGHTLY_KEEP_COUNT` | a nightly is deleted once it is older than 30 days and not among the newest 3 |
 
 ## Publishing from CI
@@ -72,7 +74,7 @@ Admins can move a version to another channel (“Releases”) without building i
 ## Kubernetes files
 
 `k8s/base` is shared by all installations (frontend, backend, PostgreSQL with its own volume, ingress).
-`k8s/test` adapts it to the local test cluster; a production overlay does not exist yet.
+`k8s/test` adapts it to the local test cluster, `k8s/production` to real operation.
 
 ### Local test cluster
 
@@ -83,10 +85,37 @@ Needs docker, [k3d](https://k3d.io) and kubectl. Reachable from this computer on
     k8s/test-cluster.sh deploy     # after changing the code
     k8s/test-cluster.sh stop       # keeps the data; "delete" removes everything
 
-### Still missing for production
+### Production
 
-Database backups, HTTPS (ingress/cert-manager), image names and registry, host name,
-managed secrets, and a restore/upgrade plan for PostgreSQL.
+Not used on a real cluster yet. Needs a cluster with an ingress controller and [cert-manager](https://cert-manager.io)
+(HTTPS), an S3 server, and a DNS name that points to the ingress.
+
+1. Create the buckets. `igor-images` is readable by everyone, `igor-files` and `igor-backups` by nobody.
+2. Fill in `k8s/production/settings.env`, and the images and the name of the issuer in `kustomization.yaml`.
+3. Create the passwords once. They are not in Git, so keep a copy in a safe place:
+
+        kubectl apply -f k8s/production/namespace.yaml
+        kubectl -n igor create secret generic igor --from-literal=db-password="$(openssl rand -hex 16)" \
+          --from-literal=jwt-secret="$(openssl rand -hex 32)" --from-literal=admin-password="$(openssl rand -hex 12)"
+        read -rs KEY && kubectl -n igor create secret generic igor-s3 --from-literal=secret-key="$KEY"
+
+4. `kubectl kustomize k8s/production` shows the result, `kubectl apply -k k8s/production` installs it.
+
+An existing Igor moves in by restoring a dump of its database. Look at the accounts first (see Flyway in the code: its
+first migration would make everyone an owner; it does not run at the moment).
+
+### Backups
+
+Every night the database goes to a volume (the newest 14) and to the bucket `s3-backup-bucket`, which keeps everything
+until a rule of the bucket deletes it. Choose an S3 server outside the cluster, or both are lost together.
+The files in S3 (images, attached files) are **not** part of it. Deleted testers remain in old backups.
+
+    export KUBECTL="kubectl --context NAME -n igor"
+    k8s/backup.sh now              # at once
+    k8s/backup.sh check            # really restores the newest one into a second database, then drops that
+    k8s/backup.sh restore [FILE]   # replaces the database
+
+Nobody is told when a backup fails: watch the job `backup`, and run `check` from time to time.
 
 ## Testers
 
@@ -98,4 +127,7 @@ data (`?live` or `?demo` switches for the browser tab).
 3. Testers see each other's names, setups and reports. Only admins act for the team. "Start over" deletes a tester with
    all contributions.
 
-Versions to choose from are the published releases of the channels TESTING and RELEASE. Files cannot be attached yet.
+Versions to choose from are the published releases of the channels TESTING and RELEASE.
+
+Attached photos are made smaller in the browser, which also removes the place where they were taken, and are seen by all
+testers. Videos and logs are only seen by the team and whoever sent them.
