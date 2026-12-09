@@ -30,7 +30,10 @@ that header, not pass on what the client sent. If the ingress hides the real add
 
 ## Image storage (S3)
 
-Any S3-compatible server. Without `S3_BUCKET` Igor works as before, but CI cannot publish.
+Any S3-compatible server. The `S3_*` variables only fill in the first storage when Igor starts with none;
+after that, storage is managed in Igor under Admin → Storage: one primary storage (uploads go there), any number of
+mirrors (Igor copies every file there) and read-only sources (old buckets to take files over from).
+Their secret keys are stored encrypted in the database. Without any storage CI cannot publish.
 
 | Variable | |
 |---|---|
@@ -42,7 +45,9 @@ Any S3-compatible server. Without `S3_BUCKET` Igor works as before, but CI canno
 | `S3_CREATE_BUCKET` | `true` creates the bucket (default `false`) |
 | `S3_FILES_BUCKET` | second bucket for photos, videos and logs of testers; must **not** be public. Without it nothing can be attached |
 | `TESTER_MAX_FILE_MB` | largest attached file, default 100; the ingress must allow it too |
-| `NIGHTLY_KEEP_DAYS`, `NIGHTLY_KEEP_COUNT` | a nightly is deleted once it is older than 30 days and not among the newest 3 |
+| `STORAGE_SECRET_KEY` | key for the stored S3 secrets (secret); default: derived from `JWT_SECRET`. If it changes, the keys have to be entered again |
+| `NIGHTLY_KEEP_DAYS`, `NIGHTLY_KEEP_COUNT` | first retention rule for nightlies (30 days, newest 3); afterwards edit the rules under Admin → Retention |
+| `CATALOG_TRASH_DAYS` | days a deleted file stays in the trash before it is removed from all storage, default 14 |
 
 ## Publishing from CI
 
@@ -54,14 +59,19 @@ Create a token in Igor under “Releases” and store it as a secret of the pipe
         token: ${{ secrets.IGOR_TOKEN }}
         channel: nightly            # or testing, release
         version: 2.7.0-nightly.${{ github.run_number }}
-        category: Raspberry Pi
+        device: raspberry-pi-5     # see /api/devices
         files: deploy/openhd-pi-${{ github.run_number }}.img.xz
 
-Elsewhere use `ci/igor-publish.sh`. File names must be unique, so put the version into them.
+Elsewhere use `ci/igor-publish.sh`; `--device` may be repeated between files, e.g.
+`--device x20 x20.img.xz --device raspberry-pi-5 pi5.img.xz`, and `--kind update` marks update packages.
+File names must be unique, so put the version into them.
 Files go straight to S3 (at most 5 GiB each); Igor checks size and checksum before publishing.
 Several jobs can fill one version with `draft: true`; a last step without files publishes it.
 
-The ImageWriter lists are `/image_lists/nightly`, `/image_lists/testing` and `/image_lists/release`.
+The ImageWriter reads `/api/imagewriter/catalog`: released versions for everyone, testing and nightly builds only with the
+header `X-Igor-Tester` (the token a tester gets from an invitation). Older ImageWriters keep reading
+`/image_lists/nightly`, `/image_lists/testing` and `/image_lists/release`, which Igor keeps up to date.
+Images can also be uploaded in Igor (Admin → Catalog, in parts of 16 MiB, so a proxy limit like Cloudflare's 100 MB does not matter).
 Admins can move a version to another channel (“Releases”) without building it again.
 
 ## Frontend settings
