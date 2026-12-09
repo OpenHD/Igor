@@ -207,6 +207,24 @@ class GithubAccounts(
         return checked to dropped
     }
 
+    /** A token of this account that GitHub accepts now, renewed if needed; null without GitHub sign-in */
+    @Transactional
+    fun token(username: String): String? {
+        val c = settings.config()
+        val user = users.findByUsername(username) ?: return null
+        var token = user.githubToken?.let { box.open(it) } ?: return null
+        if (user.githubTokenExpires?.isBefore(Instant.now().plusSeconds(120)) == true) {
+            val fresh = user.githubRefreshToken?.let { box.open(it) }?.let { github.refresh(c, it) } ?: return null
+            keep(user, fresh); users.save(user); token = fresh.access
+        }
+        return token
+    }
+
+    /** Usernames of admins with a stored GitHub token, for reading CI in the background */
+    fun withToken(): List<String> = users.findByGithubIdNotNull()
+        .filter { it.githubToken != null && (Role.ADMIN in it.roles || Role.OWNER in it.roles) }
+        .sortedByDescending { it.githubCheckedAt }.map { it.getUsername() }
+
     /** true: still a member (roles updated); false: rights taken; null: GitHub could not be asked, nothing changed. */
     @Transactional
     fun recheck(c: GithubConfig, stale: User): Boolean? {
