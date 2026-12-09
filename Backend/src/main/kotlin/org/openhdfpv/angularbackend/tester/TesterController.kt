@@ -1,6 +1,7 @@
 package org.openhdfpv.angularbackend.tester
 
 import org.openhdfpv.angularbackend.release.Channel
+import org.openhdfpv.angularbackend.release.Product
 import org.openhdfpv.angularbackend.release.ReleaseRepository
 import org.openhdfpv.angularbackend.release.ReleaseStatus
 import org.springframework.http.HttpStatus
@@ -109,7 +110,7 @@ class TesterService(
     }
 
     fun versions(): List<VersionView> = listOf(Channel.TESTING, Channel.RELEASE)
-        .flatMap { releases.findByChannelAndStatusOrderByPublishedAtDesc(it, ReleaseStatus.PUBLISHED) }
+        .flatMap { releases.findByProductAndChannelAndStatusOrderByPublishedAtDesc(Product.OPENHD, it, ReleaseStatus.PUBLISHED) }
         .sortedByDescending { it.publishedAt }
         // A test version that became a release appears once, as the release
         .groupBy { it.version }.values.map { same -> same.firstOrNull { it.channel == Channel.RELEASE } ?: same.first() }

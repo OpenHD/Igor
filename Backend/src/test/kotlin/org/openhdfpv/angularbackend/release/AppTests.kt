@@ -1,0 +1,126 @@
+package org.openhdfpv.angularbackend.release
+
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.openhdfpv.angularbackend.ApiTest
+import org.openhdfpv.angularbackend.catalog.Versions
+import org.openhdfpv.angularbackend.catalog.Wipe
+import org.openhdfpv.angularbackend.storage.sha256
+import org.openhdfpv.angularbackend.tester.InviteRequest
+import org.openhdfpv.angularbackend.tester.JoinRequest
+import org.openhdfpv.angularbackend.tester.TesterController
+import org.openhdfpv.angularbackend.tester.TesterInviteRepository
+import org.openhdfpv.angularbackend.tester.TesterService
+import org.springframework.beans.factory.annotation.Autowired
+import java.util.UUID
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The ImageWriter as a product of its own: released by CI, offered to the app as an update */
+class AppTests : ApiTest() {
+    @Autowired lateinit var releases: ReleaseRepository
+    @Autowired lateinit var wipe: Wipe
+    @Autowired lateinit var testers: TesterService
+    @Autowired lateinit var invites: TesterInviteRepository
+    private lateinit var ci: String
+    private val content = "installer!".toByteArray()
+    private val sha = sha256(content.inputStream())
+    private val main get() = memory.bucket("main")
+
+    @BeforeEach
+    fun setup() {
+        wipe.all()
+        invites.deleteAll()
+        storage("main", "PRIMARY")
+        ci = send("POST", "/api/ci-tokens", admin, """{"name":"t","channels":["NIGHTLY","TESTING","RELEASE"]}""").second["token"].asText()
+    }
+
+    private fun release(version: String, channel: String = "RELEASE", product: String = "IMAGEWRITER") =
+        send("POST", "/api/ci/releases", ci, """{"version":"$version","channel":"$channel","product":"$product"}""")
+
+    private fun add(id: String, filename: String, platform: String?) = send("POST", "/api/ci/releases/$id/files", ci,
+        jsonOf("filename" to filename, "size" to content.size, "sha256" to sha, "device" to platform))
+
+    private fun published(version: String, channel: String = "RELEASE", vararg files: Pair<String, String>): String {
+        val id = release(version, channel).also { assertEquals(200, it.first, it.second.toString()) }.second["id"].asText()
+        for ((name, platform) in files) {
+            add(id, name, platform).also { assertEquals(200, it.first, it.second.toString()) }
+            main.files[releases.findById(UUID.fromString(id)).get().files.single { it.filename == name }.objectKey] = content
+        }
+        assertEquals(200, send("POST", "/api/ci/releases/$id/publish", ci).first)
+        return id
+    }
+
+    @Test
+    fun `versions compare by their numbers`() {
+        assertTrue(Versions.compare("4.2.117", "4.2.98") > 0)
+        assertTrue(Versions.compare("4.10", "4.9.9") > 0)
+        assertEquals(0, Versions.compare("4.2.1", "4.2.1"))
+        assertTrue(Versions.compare("4.2", "4.2.1") < 0)
+    }
+
+    @Test
+    fun `installers need a known platform of the app, but no unpacked checksum`() {
+        val id = release("4.2.10").second["id"].asText()
+        assertEquals(400, add(id, "a.exe", null).first)
+        assertEquals(400, add(id, "a.exe", "raspberry-pi-5").first)
+        assertEquals(400, add(id, "a.exe", "qopenhd-windows").first)
+        val ok = add(id, "OpenHD-ImageWriter-4.2.10.exe", "imagewriter-windows")
+        assertEquals(200, ok.first, ok.second.toString())
+        val file = releases.findById(UUID.fromString(id)).get().files.single()
+        assertEquals(FileKind.APP, file.kind)
+        assertTrue(file.objectKey.startsWith("apps/imagewriter/release/4.2.10/"))
+    }
+
+    @Test
+    fun `the same version number is separate for each product`() {
+        assertEquals(200, release("2.6.4", product = "OPENHD").first)
+        assertEquals(200, release("2.6.4").first)
+        assertEquals(2, releases.findAll().count { it.version == "2.6.4" })
+    }
+
+    @Test
+    fun `the app gets the newest installer for each platform and stays out of the image lists`() {
+        assertEquals(404, send("GET", "/api/apps/imagewriter", null).first)
+        published("4.2.9", "RELEASE", "iw-4.2.9.exe" to "imagewriter-windows", "iw-4.2.9.deb" to "imagewriter-ubuntu-noble")
+        published("4.2.12", "RELEASE", "iw-4.2.12.exe" to "imagewriter-windows")
+        published("4.2.20", "TESTING", "iw-4.2.20.exe" to "imagewriter-windows")
+        published("4.2.30", "NIGHTLY", "iw-4.2.30.exe" to "imagewriter-windows")
+
+        val feed = send("GET", "/api/apps/imagewriter", null).second
+        assertEquals("4.2.12", feed["latest"]["version"].asText())
+        val platforms = feed["platforms"].associate { it["slug"].asText() to it["version"].asText() }
+        assertEquals(mapOf("imagewriter-windows" to "4.2.12", "imagewriter-ubuntu-noble" to "4.2.9"), platforms)
+        assertEquals(listOf("4.2.12", "4.2.9"), feed["releases"].map { it["version"].asText() })
+        assertTrue(feed["platforms"][0]["url"].asText().endsWith("/download/file/" + feed["platforms"][0]["url"].asText().substringAfter("/download/file/")))
+
+        // Update channels: without an invitation always stable
+        val asked = send("GET", "/api/apps/imagewriter?channel=development", null).second
+        assertEquals("stable", asked["channel"].asText())
+        assertEquals(listOf("stable"), asked["channels"].map { it.asText() })
+        assertEquals("4.2.12", asked["latest"]["version"].asText())
+        assertEquals(400, send("GET", "/api/apps/imagewriter?channel=beta", null).first)
+        // Testers choose; a channel includes the more stable ones
+        service.invite(InviteRequest("Forum"), "admin")
+        val tester = mapOf(TesterController.HEADER to testers.join(JoinRequest(invites.findAll().first().code, "Tess")).token)
+        fun newest(channel: String) = send("GET", "/api/apps/imagewriter?channel=$channel", null, headers = tester).second
+        assertEquals("4.2.12", newest("stable")["latest"]["version"].asText())
+        assertEquals("4.2.20", newest("testing")["latest"]["version"].asText())
+        assertEquals("4.2.30", newest("development")["latest"]["version"].asText())
+        assertEquals(listOf("stable", "testing", "development"), newest("testing")["channels"].map { it.asText() })
+        published("4.2.40", "RELEASE", "iw-4.2.40.exe" to "imagewriter-windows")
+        assertEquals("4.2.40", newest("testing")["latest"]["version"].asText())
+
+        // The ImageWriter reads the same in its catalog, as older versions did from the list
+        val catalog = send("GET", "/api/imagewriter/catalog", null).second
+        assertEquals("4.2.40", catalog["imager"]["latest_version"].asText())
+        assertTrue(catalog["imager"]["url"].asText().endsWith("/apps/imagewriter"))
+        assertEquals(sha, catalog["imager"]["files"]["imagewriter-windows"]["sha256"].asText())
+        assertEquals(0, catalog["images"].size())
+        assertEquals(0, catalog["releases"].size())
+        assertNull(send("GET", "/image_lists/release", null).second["os_list"]?.firstOrNull { it.toString().contains("iw-") })
+    }
+
+    private val service get() = testers
+}

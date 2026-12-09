@@ -3,6 +3,7 @@ package org.openhdfpv.angularbackend.catalog
 import jakarta.servlet.http.HttpServletRequest
 import org.openhdfpv.angularbackend.imager.ImagesListRepository
 import org.openhdfpv.angularbackend.release.Channel
+import org.openhdfpv.angularbackend.release.Product
 import org.openhdfpv.angularbackend.release.ReleaseFile
 import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
@@ -23,21 +24,15 @@ import java.util.UUID
 @RestController
 class ImageWriterFeed(
     private val catalog: CatalogService,
-    private val storage: StorageService,
+    private val links: FileLinks,
+    private val apps: AppFeed,
     private val devices: DeviceService,
     private val testers: TesterService,
     private val lists: ImagesListRepository,
     private val manufacturers: Manufacturers
 ) {
     private fun tester(token: String?) = token?.let { try { testers.tester(it) } catch (e: Exception) { null } }
-
-    /** Locations people may download from, the primary first */
-    private fun downloadable() = storage.all().filter { it.enabled && it.role != StorageRole.SOURCE }.sortedBy { it.role.ordinal }
-
-    private fun where(file: ReleaseFile): String? {
-        val copies = catalog.copiesOf(file).filter { it.state == CopyState.OK }.associateBy { it.locationId }
-        return downloadable().firstNotNullOfOrNull { l -> copies[l.id]?.let { storage.bucket(l).url(it.objectKey ?: file.objectKey) } }
-    }
+    private fun where(file: ReleaseFile) = links.where(file)
 
     @LogRequest(type = "LIST", origin = "ImageWriterCatalog", description = "ImageWriter catalog")
     @GetMapping("/api/imagewriter/catalog")
@@ -47,10 +42,13 @@ class ImageWriterFeed(
         val known = devices.all()
         val byslug = known.associateBy { it.slug }
         val base = ServletUriComponentsBuilder.fromCurrentContextPath().toUriString()
-        val offered = catalog.present().filter { it.offered && it.release.channel in channels && where(it) != null }
+        val offered = catalog.present().filter { it.offered && !it.release.product.app && it.release.channel in channels && where(it) != null }
         val release = lists.findByEndpoint(Channel.RELEASE.endpoint)
+        // Newer ImageWriters update themselves from their own releases in Igor; the version in the old list is the fallback
+        // Stable here; ImageWriters with an update channel ask /api/apps/imagewriter
+        val update = apps.feed(Product.IMAGEWRITER, false, base)
         return mapOf(
-            "imager" to mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: "")),
+            "imager" to (update?.let { imagerBlock(it) } ?: mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: ""))),
             "tester" to tester?.let { mapOf("name" to it.name) },
             "manufacturers" to manufacturers.all().map {
                 mapOf("slug" to it.slug, "name" to it.name, "description" to it.description, "icon" to it.icon, "position" to it.position)
@@ -81,6 +79,14 @@ class ImageWriterFeed(
             }
         )
     }
+
+    /** latest_version and url as older ImageWriters read them; the rest lets newer ones download the installer of their platform */
+    private fun imagerBlock(feed: AppFeedView) = mapOf(
+        "latest_version" to feed.latest.version, "url" to feed.page,
+        "channel" to feed.latest.channel, "title" to feed.latest.title, "release_date" to feed.latest.releaseDate,
+        "releases" to feed.releases.map { mapOf("version" to it.version, "channel" to it.channel, "title" to it.title, "notes" to it.notes, "release_date" to it.releaseDate) },
+        "files" to feed.platforms.associate { it.slug to mapOf("version" to it.version, "url" to it.url, "filename" to it.filename, "size" to it.size, "sha256" to it.sha256) }
+    )
 
     private fun channelName(c: Channel) = when (c) { Channel.RELEASE -> "stable"; Channel.TESTING -> "testing"; Channel.NIGHTLY -> "development" }
 

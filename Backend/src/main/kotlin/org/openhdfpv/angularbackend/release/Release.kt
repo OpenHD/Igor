@@ -13,8 +13,15 @@ enum class Channel(val endpoint: String) {
 
 enum class ReleaseStatus { DRAFT, PUBLISHED, DELETED }
 
-/** IMAGE: written to a card by the ImageWriter. UPDATE: an update package for a running system. */
-enum class FileKind { IMAGE, UPDATE }
+/** IMAGE: written to a card by the ImageWriter. UPDATE: an update package for a running system. APP: an installer of one of the apps. */
+enum class FileKind { IMAGE, UPDATE, APP }
+
+/** What a release is of: OpenHD itself (images), or one of the apps around it, each with its own versions. */
+enum class Product(val slug: String, val label: String) {
+    OPENHD("openhd", "OpenHD"), IMAGEWRITER("imagewriter", "ImageWriter");
+    val app get() = this != OPENHD
+    companion object { fun of(slug: String) = entries.firstOrNull { it.slug == slug } }
+}
 
 /** UPLOADING: parts arrive. CHECKING: Igor computes the checksums. READY: can be published. FAILED: see message. */
 enum class FileState { UPLOADING, CHECKING, READY, FAILED }
@@ -45,6 +52,8 @@ class Release(
     @Column(columnDefinition = "boolean default false not null") var autoPublish: Boolean = false,
     /** Made in Igor ahead of its builds; not cleaned up like drafts that CI left behind */
     @Column(columnDefinition = "boolean default false not null") var planned: Boolean = false,
+    @Enumerated(EnumType.STRING) @ColumnDefault("'OPENHD'") @Column(nullable = false, columnDefinition = "varchar(20)")
+    var product: Product = Product.OPENHD,
     @OneToMany(mappedBy = "release", cascade = [CascadeType.ALL], orphanRemoval = true, fetch = FetchType.EAGER)
     var files: MutableList<ReleaseFile> = mutableListOf(),
     /** Two simultaneous changes: the second one fails */
@@ -93,7 +102,7 @@ class ReleaseFile(
 }
 
 interface ReleaseRepository : JpaRepository<Release, UUID> {
-    fun findByChannelAndVersionAndStatusNot(channel: Channel, version: String, status: ReleaseStatus): Release?
+    fun findByProductAndChannelAndVersionAndStatusNot(product: Product, channel: Channel, version: String, status: ReleaseStatus): Release?
     fun findByStatusNotOrderByCreatedAtDesc(status: ReleaseStatus): List<Release>
-    fun findByChannelAndStatusOrderByPublishedAtDesc(channel: Channel, status: ReleaseStatus): List<Release>
+    fun findByProductAndChannelAndStatusOrderByPublishedAtDesc(product: Product, channel: Channel, status: ReleaseStatus): List<Release>
 }

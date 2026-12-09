@@ -11,10 +11,11 @@ data class FileView(val id: UUID, val filename: String, val name: String, val si
                     val device: String? = null, val build: String? = null, val state: FileState? = null, val trashed: Boolean = false)
 data class ReleaseView(val id: UUID, val version: String, val channel: Channel, val status: ReleaseStatus, val commit: String?,
                        val buildUrl: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val files: List<FileView>,
-                       val title: String = "", val notes: String = "", val branch: String? = null, val planned: Boolean = false, val overrideReason: String? = null) {
+                       val title: String = "", val notes: String = "", val branch: String? = null, val planned: Boolean = false, val overrideReason: String? = null,
+                       val product: Product = Product.OPENHD) {
     constructor(r: Release) : this(r.id!!, r.version, r.channel, r.status, r.commitId, r.buildUrl, r.createdBy, r.createdAt, r.publishedAt,
         r.files.filter { it.purgedAt == null }.map { FileView(it.id!!, it.filename, it.name, it.size, it.sha256, it.imageId, it.device, it.build, it.state, it.trashedAt != null) },
-        r.title, r.notes, r.branch, r.planned, r.overrideReason)
+        r.title, r.notes, r.branch, r.planned, r.overrideReason, r.product)
 }
 data class FileUpload(val file: FileView, val upload: Upload)
 data class Promotion(val channel: Channel, val reason: String? = null)

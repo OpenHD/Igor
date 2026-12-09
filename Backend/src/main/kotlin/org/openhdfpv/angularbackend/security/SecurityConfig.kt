@@ -99,6 +99,7 @@ class SecurityConfig(
                         "/api/devices",
                         "/api/manufacturers", "/api/manufacturers/icons",
                         "/api/imagewriter/**",
+                        "/api/apps/**",
                         "/image_list/**",
                         "/image_lists/**",
                         "/download/**",

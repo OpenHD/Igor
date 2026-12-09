@@ -22,7 +22,7 @@ data class EntryView(
     val extractSize: Long, val extractSha256: String, val pinned: Boolean, val trashedAt: Instant?,
     val createdAt: Instant?, val publishedAt: Instant?, val downloads: Long, val createdBy: String,
     val commit: String?, val buildUrl: String?, val copies: List<CopyView>,
-    val branch: String? = null, val build: String? = null
+    val branch: String? = null, val build: String? = null, val product: Product = Product.OPENHD
 )
 data class RuleInput(val channel: Channel? = null, val device: String? = null, val keepCount: Int = 0, val keepDays: Int = 0, val enabled: Boolean = true)
 data class RuleView(val id: UUID, val channel: Channel, val device: String?, val keepCount: Int, val keepDays: Int, val enabled: Boolean) {
@@ -64,7 +64,7 @@ class CatalogService(
                     f.createdAt, r.publishedAt, f.downloads, r.createdBy, r.commitId, r.buildUrl,
                     byFile[f.id].orEmpty().mapNotNull { c ->
                         locations[c.locationId]?.let { CopyView(it.id!!, it.name, it.role, c.state, c.message, c.checkedAt) }
-                    }, r.branch, f.build)
+                    }, r.branch, f.build, r.product)
             }
     }
 

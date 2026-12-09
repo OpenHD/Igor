@@ -2,6 +2,7 @@ package org.openhdfpv.angularbackend.ci
 
 import jakarta.persistence.*
 import org.openhdfpv.angularbackend.release.Channel
+import org.openhdfpv.angularbackend.release.Product
 import org.openhdfpv.angularbackend.release.ReleaseRepository
 import org.openhdfpv.angularbackend.release.ReleaseStatus
 import org.openhdfpv.angularbackend.security.GithubAccounts
@@ -357,14 +358,16 @@ class CiService(
     /** What was merged since the last release, per repository, in Markdown; Igor's own problems are added by the page */
     fun notesDraft(releaseId: UUID, user: String): NotesDraft {
         val release = releases.findById(releaseId).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND) }
-        val previous = releases.findByChannelAndStatusOrderByPublishedAtDesc(Channel.RELEASE, ReleaseStatus.PUBLISHED)
+        val previous = releases.findByProductAndChannelAndStatusOrderByPublishedAtDesc(release.product, Channel.RELEASE, ReleaseStatus.PUBLISHED)
             .firstOrNull { it.id != release.id && it.publishedAt != null && (release.publishedAt == null || it.publishedAt!! < release.publishedAt) }
         val since = previous?.publishedAt ?: (Instant.now() - Duration.ofDays(90))
         val token = reader(user)
         val day = LocalDate.ofInstant(since, ZoneOffset.UTC)
         val out = StringBuilder()
         val sources = mutableListOf<String>(); val problems = mutableListOf<String>()
-        for (line in settings().noteRepos.lines().filter { it.isNotBlank() }) {
+        // An app has its own repository; OpenHD itself is made of the ones in the settings
+        val repos = APP_REPOS[release.product]?.let { listOf(it) } ?: settings().noteRepos.lines()
+        for (line in repos.filter { it.isNotBlank() }) {
             val repo = line.substringBefore('@')
             // owner/repo@branch keeps its branch; without one, the branch of the release
             val branch = if ('@' in line) line.substringAfter('@') else release.branch ?: "dev-release"
@@ -392,6 +395,7 @@ class CiService(
         val FILE = Regex("[A-Za-z0-9_.-]+\\.ya?ml")
         val REF = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
         val NOTE_REPO = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9][A-Za-z0-9._/-]{0,199})?")
+        val APP_REPOS = mapOf(Product.IMAGEWRITER to "OpenHD/OpenHD-ImageWriter")
         val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch")
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
