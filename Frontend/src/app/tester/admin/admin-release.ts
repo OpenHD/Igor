@@ -1,9 +1,9 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { map } from 'rxjs';
-import { WORKS_NEEDED } from '../tester-data';
+import { WORKS_NEEDED, buildStamp } from '../tester-data';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
 import { Form, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
@@ -38,7 +38,7 @@ import { Form, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, R
           @else { <textarea class="a-mono" rows="14" [value]="notes()" (input)="notes.set($any($event.target).value)" [attr.aria-label]="t.l('Release notes in Markdown', 'Release-Text in Markdown')" placeholder="## …"></textarea> }
           <div class="a-buttons">
             <button type="button" class="t-btn t-second" [disabled]="drafting()" (click)="draft(x)"><i class="bi bi-magic" aria-hidden="true"></i> {{ drafting() ? t.l('Collecting …', 'Sammle …') : t.l('Suggest a text', 'Text vorschlagen') }}</button>
-            <button type="button" class="t-btn t-primary" [disabled]="notes() === x.notes" (click)="saveNotes(x)">{{ t.l('Save text', 'Text speichern') }}</button></div>
+            <button type="button" class="t-btn t-primary" [disabled]="notes() === saved()" (click)="saveNotes(x)">{{ t.l('Save text', 'Text speichern') }}</button></div>
           @if (sources()) { <p class="t-quiet">{{ sources() }}</p> }
         </section>
 
@@ -49,7 +49,7 @@ import { Form, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, R
               <div class="a-relform">
                 <label>Workflow<select (change)="pick($any($event.target).value)">@for (w of builders(); track w.id) { <option [value]="w.id" [selected]="w.id === workflow()">{{ w.name }} · {{ w.repo }}</option> }</select></label>
                 @if (form(); as f) {
-                  <label>Branch<select (change)="ref.set($any($event.target).value); loadForm()">@for (b of f.branches; track b) { <option [value]="b" [selected]="b === ref()">{{ b }}</option> }</select></label>
+                  <label>Branch<select (change)="ref.set($any($event.target).value); loadForm()">@for (b of branches(); track b) { <option [value]="b" [selected]="b === ref()">{{ b }}</option> }</select></label>
                   @for (i of f.inputs; track i.name) {
                     @if (i.filledByIgor) { <label>{{ i.name }}<input class="a-mono" disabled [value]="igorValue(i.name, x)" /><small class="t-quiet">{{ t.l('filled in by Igor', 'füllt Igor aus') }}</small></label> }
                     @else if (i.options.length) { <label [title]="i.description">{{ i.description || i.name }}<select (change)="set(i.name, $any($event.target).value)">@for (o of i.options; track o) { <option [value]="o" [selected]="o === value(i.name, i.default)">{{ o }}</option> }</select></label> }
@@ -58,7 +58,7 @@ import { Form, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, R
                   }
                 }
               </div>
-              <div class="a-buttons"><button type="button" class="t-btn t-primary" [disabled]="!form() || starting()" (click)="start(x)"><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Start build', 'Build starten') }}</button></div>
+              <div class="a-buttons"><button type="button" class="t-btn t-primary" [disabled]="!formReady() || starting()" (click)="start(x)"><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Start build', 'Build starten') }}</button></div>
               <p class="t-quiet">{{ t.l('Started with your GitHub sign-in, so GitHub shows who started it. Images of this build replace those of older builds once they are checked.', 'Gestartet mit deinem GitHub-Login, GitHub zeigt also, wer es war. Die Images dieses Builds ersetzen die älterer Builds, sobald sie geprüft sind.') }}</p>
             } @else if (app()) { <p class="t-quiet">{{ t.l('No workflow of', 'Noch kein Workflow aus') }} {{ info().repo }} {{ t.l('may be started yet.', 'darf gestartet werden.') }}</p>
             } @else { <p class="t-quiet">{{ t.l('No workflow may build images yet.', 'Noch darf kein Workflow Images bauen.') }} <a class="t-textlink" routerLink="/test/admin/ci">{{ t.l('Set one up', 'Einrichten') }}</a></p> }
@@ -134,7 +134,7 @@ export class AdminRelease {
   private readonly router = inject(Router);
   readonly id = toSignal(inject(ActivatedRoute).paramMap.pipe(map(p => p.get('id') ?? '')), { initialValue: '' });
   readonly release = computed(() => this.r.release(this.id()));
-  readonly notes = signal(''); readonly preview = signal(false); readonly drafting = signal(false); readonly sources = signal('');
+  readonly notes = signal(''); readonly saved = signal(''); readonly preview = signal(false); readonly drafting = signal(false); readonly sources = signal('');
   readonly workflow = signal(''); readonly ref = signal(''); readonly form = signal<Form | null>(null); readonly inputs = signal<Record<string, string>>({});
   readonly starting = signal(false); readonly jobs = signal<Record<string, Job[]>>({});
   readonly reason = signal(''); readonly sure = signal(false); readonly sureDelete = signal(false);
@@ -142,9 +142,15 @@ export class AdminRelease {
 
   constructor() {
     void this.r.load();
-    // The text follows the release until someone types
-    let shown = '';
-    effect(() => { const x = this.release(); if (x && x.id + x.notes !== shown) { shown = x.id + x.notes; this.notes.set(x.notes); } });
+    // The text follows the release, but never over what someone typed meanwhile (e.g. while a save was on its way)
+    let shownId = '';
+    effect(() => {
+      const x = this.release(); if (!x) return;
+      untracked(() => {
+        if (x.id !== shownId || this.notes() === this.saved()) this.notes.set(x.notes);
+        shownId = x.id; this.saved.set(x.notes);
+      });
+    });
     effect(() => { const w = this.builders()[0]; if (w && !this.workflow()) { this.workflow.set(w.id); void this.loadForm(); } });
   }
 
@@ -156,7 +162,8 @@ export class AdminRelease {
   readonly runs = computed(() => this.r.runsOf(this.id()));
   readonly html = computed(() => markdown(this.notes()));
   readonly files = computed(() => [...(this.release()?.files ?? [])].sort((a, b) => Number(a.trashed) - Number(b.trashed) || (a.device ?? '').localeCompare(b.device ?? '')));
-  readonly rows = computed(() => this.t.readiness(this.release()?.version ?? ''));
+  /** Confirmed for the builds offered now: a replacement build needs new confirmations */
+  readonly rows = computed(() => this.t.readiness(this.release()?.version ?? '', buildStamp(this.release()?.files ?? [])));
   readonly ready = computed(() => this.rows().filter(x => x.ready).length);
   readonly steps = computed(() => {
     const x = this.release(); if (!x) return [];
@@ -175,13 +182,25 @@ export class AdminRelease {
   value(name: string, fallback?: string | null): string { return this.inputs()[name] ?? fallback ?? ''; }
   set(name: string, value: string): void { this.inputs.update(i => ({ ...i, [name]: value })); }
 
-  pick(id: string): void { this.workflow.set(id); this.ref.set(''); this.inputs.set({}); void this.loadForm(); }
+  /** Which workflow and branch the loaded form belongs to; only that one may start a build */
+  private readonly formFor = signal('');
+  private formRequest = 0;
+  readonly formReady = computed(() => !!this.form() && this.formFor() === `${this.workflow()}@${this.ref()}`);
+  /** GitHub lists the first 100 branches; the chosen one stays even if it is not among them */
+  readonly branches = computed(() => { const f = this.form(), b = this.ref(); return !f ? [] : b && !f.branches.includes(b) ? [b, ...f.branches] : f.branches; });
+
+  pick(id: string): void { this.workflow.set(id); this.ref.set(''); this.inputs.set({}); this.form.set(null); void this.loadForm(); }
   async loadForm(): Promise<void> {
     const id = this.workflow(); if (!id) return;
     const ref = this.ref() || this.release()?.branch || this.builders().find(w => w.id === id)?.defaultRef || '';
+    const request = ++this.formRequest;
+    this.formFor.set('');
     const f = await this.r.form(id, ref);
+    // A later choice was made meanwhile: its own answer counts
+    if (request !== this.formRequest) return;
     this.form.set(f);
-    if (f && !this.ref()) this.ref.set(f.branches.includes(ref) ? ref : f.defaultRef);
+    // The form was loaded for this branch, so the build runs on it
+    if (f) { this.ref.set(ref); this.formFor.set(`${id}@${ref}`); }
   }
   async start(x: Release): Promise<void> {
     const f = this.form(); if (!f) return;

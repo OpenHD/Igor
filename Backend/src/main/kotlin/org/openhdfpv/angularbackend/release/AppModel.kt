@@ -8,6 +8,11 @@ import java.util.UUID
 const val IMAGES = "openhd"
 val Release.isApp get() = product != IMAGES
 
+/** The builds a release offers now, e.g. "100-1+101-1"; the tester portal compares confirmations with it. Null without builds. */
+fun buildStamp(release: Release): String? = release.files
+    .filter { it.trashedAt == null && it.purgedAt == null }.mapNotNull { it.build }.distinct().sorted()
+    .joinToString("+").ifEmpty { null }
+
 /**
  * An application released through Igor next to the images, e.g. the ImageWriter: its own versions, installers per
  * platform, update channels. Made in the admin pages; nothing in Igor's code knows a particular app.

@@ -158,8 +158,8 @@ export class TesterSetupEdit {
         unsure(d.camera === UNKNOWN, () => this.put(side, { ...d, camera: UNKNOWN }))] }];
     }
     return [{ title: '', items: [
-      ...VERSIONS.map(v => ({ label: this.store.t(v.label), sub: this.store.t(v.date), on: v.id === d.version, pick: () => this.put(side, { ...d, version: v.id }) })),
-      unsure(d.version === UNKNOWN, () => this.put(side, { ...d, version: UNKNOWN }))] }];
+      ...VERSIONS.map(v => ({ label: this.store.t(v.label), sub: this.store.t(v.date), on: v.id === d.version, pick: () => this.put(side, { ...d, version: v.id, build: v.build }) })),
+      unsure(d.version === UNKNOWN, () => this.put(side, { ...d, version: UNKNOWN, build: undefined }))] }];
   });
 
   slots(side: Side): Slot[] {

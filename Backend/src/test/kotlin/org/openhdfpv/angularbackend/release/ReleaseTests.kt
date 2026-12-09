@@ -21,6 +21,7 @@ class ReleaseTests : ApiTest() {
     @Autowired lateinit var images: BuildImagesRepository
     @Autowired lateinit var jobs: CatalogJobs
     @Autowired lateinit var wipe: Wipe
+    @Autowired lateinit var service: ReleaseService
     private lateinit var ci: String
     private val content = "0123456789".toByteArray()
     private val sha = sha256(content.inputStream())
@@ -188,10 +189,13 @@ class ReleaseTests : ApiTest() {
         val added = send("POST", "/api/ci/releases/$id/files", ci, jsonOf("filename" to file, "size" to 10, "sha256" to sha, "extractSize" to 20,
             "extractSha256" to sha, "name" to "Image", "device" to "x20", "build" to run))
         assertEquals(200, added.first, added.second.toString())
-        main.files[keyOf(id, file)] = content
+        main.files[keyOfFile(id, added.second["file"]["id"].asText())] = content
         assertEquals(200, publish(id))
         return id
     }
+
+    private fun keyOfFile(id: String, file: String) =
+        releases.findById(UUID.fromString(id)).get().files.single { it.id.toString() == file }.objectKey
 
     @Test
     fun `a new build of a published version replaces the files of the older one`() {
@@ -229,6 +233,11 @@ class ReleaseTests : ApiTest() {
         // CI builds into it
         ci = token(Channel.TESTING)["token"].asText()
         assertEquals(id, build("7.0.0", "1", "seven.img.xz", channel = "TESTING"))
+        // Testers see which build they confirm; a new build changes it
+        val tested = send("GET", "/api/tester/versions", null).second.single { it["id"].asText() == "7.0.0" }
+        assertEquals("1", tested["build"].asText())
+        assertEquals(id, build("7.0.0", "2", "seven-2.img.xz", channel = "TESTING"))
+        assertEquals("2", send("GET", "/api/tester/versions", null).second.single { it["id"].asText() == "7.0.0" }["build"].asText())
         assertEquals(409, send("PUT", "/api/releases/$id", admin, jsonOf("version" to "7.1")).first)
         val feed = send("GET", "/api/imagewriter/catalog", null).second
         assertTrue(feed["releases"].isEmpty)
@@ -283,5 +292,60 @@ class ReleaseTests : ApiTest() {
         assertEquals(setOf("pi.img.xz", "x20.img.xz"), listed("nightly").toSet())
         // Same build: nothing replaced, and nothing listed twice
         assertEquals(2, listed("nightly").size)
+    }
+
+    @Test
+    fun `the jobs of one build complete a stable release`() {
+        ci = token(Channel.RELEASE)["token"].asText()
+        fun job(file: String): Int {
+            val release = send("POST", "/api/ci/releases", ci, jsonOf("version" to "9.0", "channel" to "RELEASE", "build" to "20-1"))
+            assertEquals(200, release.first, release.second.toString())
+            val id = release.second["id"].asText()
+            val added = send("POST", "/api/ci/releases/$id/files", ci, jsonOf("filename" to file, "size" to 10, "sha256" to sha, "extractSize" to 20,
+                "extractSha256" to sha, "name" to "Image", "category" to "Pi", "build" to "20-1"))
+            assertEquals(200, added.first, added.second.toString())
+            val fileId = added.second["file"]["id"].asText()
+            main.files[keyOfFile(id, fileId)] = content
+            return send("POST", "/api/ci/releases/$id/publish", ci, jsonOf("files" to listOf(fileId))).first
+        }
+        assertEquals(200, job("pi9.img.xz"))
+        // The first job made it public; the second one of the same build still gets in
+        assertEquals(200, job("x20-9.img.xz"))
+        assertEquals(setOf("pi9.img.xz", "x20-9.img.xz"), listed("release").toSet())
+        // Another build does not
+        assertEquals(409, send("POST", "/api/ci/releases", ci, jsonOf("version" to "9.0", "channel" to "RELEASE", "build" to "21-1")).first)
+    }
+
+    @Test
+    fun `a new build may keep the file name`() {
+        val id = build("5.1", "100-1", "same.img.xz")
+        assertEquals(id, build("5.1", "101-1", "same.img.xz"))
+        assertEquals(listOf("same.img.xz"), listed("nightly"))
+        val files = send("GET", "/api/releases/$id", admin).second["files"]
+        assertEquals(setOf("100-1" to true, "101-1" to false), files.map { it["build"].asText() to it["trashed"].asBoolean() }.toSet())
+        // The same build twice is still refused
+        val again = send("POST", "/api/ci/releases/$id/files", ci, jsonOf("filename" to "same.img.xz", "size" to 10, "sha256" to sha, "extractSize" to 20,
+            "extractSha256" to sha, "name" to "Image", "device" to "x20", "build" to "101-1"))
+        assertEquals(409, again.first)
+    }
+
+    @Test
+    fun `a planned release cannot move onto another of the same version`() {
+        assertEquals(200, send("POST", "/api/releases", admin, jsonOf("version" to "7.5", "channel" to "TESTING")).first)
+        val nightly = send("POST", "/api/releases", admin, jsonOf("version" to "7.5", "channel" to "NIGHTLY")).second["id"].asText()
+        assertEquals(409, send("PUT", "/api/releases/$nightly", admin, jsonOf("channel" to "TESTING")).first)
+        // Both at once is fine when the pair is free
+        val moved = send("PUT", "/api/releases/$nightly", admin, jsonOf("version" to "7.6", "channel" to "TESTING"))
+        assertEquals(200, moved.first, moved.second.toString())
+        assertEquals("TESTING" to "7.6", moved.second["channel"].asText() to moved.second["version"].asText())
+    }
+
+    @Test
+    fun `an admin upload into a planned release publishes it once checked`() {
+        val id = send("POST", "/api/releases", admin, jsonOf("version" to "7.7", "channel" to "TESTING")).second["id"].asText()
+        assertFalse(releases.findById(UUID.fromString(id)).get().autoPublish)
+        val release = service.forUpload("7.7", Channel.TESTING, "admin")
+        assertEquals(id, release.id.toString())
+        assertTrue(releases.findById(UUID.fromString(id)).get().autoPublish)
     }
 }

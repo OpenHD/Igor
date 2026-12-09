@@ -2,6 +2,7 @@ package org.openhdfpv.angularbackend.tester
 
 import org.openhdfpv.angularbackend.release.Channel
 import org.openhdfpv.angularbackend.release.IMAGES
+import org.openhdfpv.angularbackend.release.buildStamp
 import org.openhdfpv.angularbackend.release.ReleaseRepository
 import org.openhdfpv.angularbackend.release.ReleaseStatus
 import org.springframework.http.HttpStatus
@@ -26,7 +27,8 @@ data class Joined(val token: String, val name: String)
 data class EntryRequest(val kind: EntryKind, val ref: String, val body: JsonNode)
 data class EntryView(val kind: EntryKind, val ref: String, val body: JsonNode, val who: String, val name: String, val mine: Boolean)
 data class VersionFile(val name: String, val imageId: UUID)
-data class VersionView(val id: String, val stable: Boolean, val date: Instant, val files: List<VersionFile>)
+/** [build]: which builds the version's files come from now; a new build changes it, and testers confirm the build they chose */
+data class VersionView(val id: String, val stable: Boolean, val date: Instant, val files: List<VersionFile>, val build: String? = null)
 data class InviteRequest(val label: String = "", val days: Long = 60)
 data class InviteView(val id: UUID, val code: String, val label: String, val expiresAt: Instant, val joined: Int)
 data class TesterView(val id: UUID, val name: String, val invitedBy: String, val createdAt: Instant, val entries: Long)
@@ -114,7 +116,7 @@ class TesterService(
         .sortedByDescending { it.publishedAt }
         // A test version that became a release appears once, as the release
         .groupBy { it.version }.values.map { same -> same.firstOrNull { it.channel == Channel.RELEASE } ?: same.first() }
-        .map { r -> VersionView(r.version, r.channel == Channel.RELEASE, r.publishedAt!!, r.files.mapNotNull { f -> f.imageId?.let { VersionFile(f.name, it) } }) }
+        .map { r -> VersionView(r.version, r.channel == Channel.RELEASE, r.publishedAt!!, r.files.mapNotNull { f -> f.imageId?.let { VersionFile(f.name, it) } }, buildStamp(r)) }
         .sortedByDescending { it.date }.take(20)
 
     fun invites() = invites.findAll().sortedByDescending { it.expiresAt }.map { InviteView(it.id!!, it.code, it.label, it.expiresAt, it.joined) }

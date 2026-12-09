@@ -135,11 +135,13 @@ export class ReleaseStore {
 
   async load(): Promise<void> {
     if (!this.live) { this.apps.set(this.demo.apps); this.releases.set(this.demo.releases); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
-    try {
-      const [r, w, c, k, a] = await Promise.all([this.call<Release[]>('GET', '/releases'), this.call<Workflow[]>('GET', '/ci-workflows'),
-        this.call<Run[]>('GET', '/ci-runs'), this.call<CiToken[]>('GET', '/ci-tokens'), this.call<AppInfo[]>('GET', '/apps')]);
-      this.apps.set(a); this.releases.set(r); this.workflows.set(w); this.runs.set(c); this.tokens.set(k);
-    } catch (e) { this.fail(e); }
+    // Each on its own: when GitHub's runs cannot be read, the releases are still shown
+    const parts: [string, (v: never) => void][] = [['/releases', v => this.releases.set(v)], ['/ci-workflows', v => this.workflows.set(v)],
+      ['/ci-runs', v => this.runs.set(v)], ['/ci-tokens', v => this.tokens.set(v)], ['/apps', v => this.apps.set(v)]];
+    const answers = await Promise.allSettled(parts.map(([path]) => this.call<never>('GET', path)));
+    answers.forEach((a, i) => { if (a.status === 'fulfilled') parts[i][1](a.value); });
+    const failed = answers.find(a => a.status === 'rejected');
+    if (failed) this.fail((failed as PromiseRejectedResult).reason);
   }
 
   /** Only the apps, for pages that name their platforms */
@@ -166,6 +168,9 @@ export class ReleaseStore {
       this.demo.releases = [made, ...this.demo.releases];
     };
     await this.act(demo, async () => { made = await this.call<Release>('POST', '/releases', edit); });
+    // Made is made, even if reading the list again failed
+    const m = made as Release | null;
+    if (m && !this.release(m.id)) this.releases.update(list => [m, ...list]);
     return made;
   }
   edit(id: string, edit: ReleaseEdit) {

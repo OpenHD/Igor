@@ -74,7 +74,7 @@ class ReleaseService(
         if (channel != Channel.RELEASE && releases.findByProductAndChannelAndVersionAndStatusNot(new.product, Channel.RELEASE, new.version, ReleaseStatus.DELETED) != null)
             fail(HttpStatus.CONFLICT, "${new.version} is already released; build a new version")
         releases.findByProductAndChannelAndVersionAndStatusNot(new.product, channel, new.version, ReleaseStatus.DELETED)?.let { found ->
-            val release = if (new.build != null && open(found)) found else draft(found.id!!)
+            val release = if (new.build != null && open(found, new.build)) found else draft(found.id!!)
             // The newest build says where it comes from
             new.commit?.let { release.commitId = it }
             new.buildUrl?.let { release.buildUrl = it }
@@ -86,6 +86,13 @@ class ReleaseService(
 
     /** Takes files: a draft, or a published test or nightly release that gets a new build */
     private fun open(r: Release) = r.status == ReleaseStatus.DRAFT || (r.status == ReleaseStatus.PUBLISHED && r.channel != Channel.RELEASE)
+
+    /**
+     * Also takes files of [build] when the release has others of it: the jobs of one build publish one after the other,
+     * and a stable release that the first job published still waits for the rest. Other builds stay out of it.
+     */
+    private fun open(r: Release, build: String?, except: ReleaseFile? = null) = open(r) ||
+        (r.status == ReleaseStatus.PUBLISHED && build != null && r.files.any { it !== except && it.build == build && it.purgedAt == null })
 
     /** Made in Igor before anything is built, e.g. the next release with its text */
     fun plan(edit: ReleaseEdit, createdBy: String): Release {
@@ -102,15 +109,21 @@ class ReleaseService(
     /** Title, text and branch always; the version only as long as nobody could have seen it */
     fun edit(id: UUID, edit: ReleaseEdit): Release {
         val release = get(id)
-        edit.version?.trim()?.takeIf { it != release.version }?.let { version ->
+        val version = edit.version?.trim()?.takeIf { it != release.version }
+        val channel = edit.channel?.takeIf { it != release.channel }
+        version?.let {
             if (release.status != ReleaseStatus.DRAFT) fail(HttpStatus.CONFLICT, "A published version keeps its name")
-            check(NAME.matches(version), "version may only contain letters, digits and . _ -")
-            if (releases.findByProductAndChannelAndVersionAndStatusNot(release.product, release.channel, version, ReleaseStatus.DELETED) != null) fail(HttpStatus.CONFLICT, "$version already exists in this channel")
-            release.version = version
+            check(NAME.matches(it), "version may only contain letters, digits and . _ -")
         }
-        if (edit.channel != null && edit.channel != release.channel) {
-            if (release.status != ReleaseStatus.DRAFT) fail(HttpStatus.CONFLICT, "Use promote for published releases")
-            release.channel = edit.channel
+        if (channel != null && release.status != ReleaseStatus.DRAFT) fail(HttpStatus.CONFLICT, "Use promote for published releases")
+        if (version != null || channel != null) {
+            // The pair it ends up with, not each change on its own
+            val target = version ?: release.version
+            releases.findByProductAndChannelAndVersionAndStatusNot(release.product, channel ?: release.channel, target, ReleaseStatus.DELETED)
+                ?.takeIf { it.id != release.id }
+                ?.let { fail(HttpStatus.CONFLICT, "$target already exists in this channel") }
+            version?.let { release.version = it }
+            channel?.let { release.channel = it }
         }
         texts(release, edit)
         return releases.save(release)
@@ -129,6 +142,8 @@ class ReleaseService(
         check(releaseDate == null || !releaseDate.isAfter(java.time.LocalDate.now(java.time.ZoneOffset.UTC)), "the release date may not be in the future")
         val release = releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED)
             ?: releases.save(Release(version, channel, null, null, createdBy, autoPublish = true, product = product))
+        // An admin who uploads into a planned release wants it out once the files are checked
+        if (release.status == ReleaseStatus.DRAFT) release.autoPublish = true
         // Kept until it is published; publish() takes it instead of the current time
         if (releaseDate != null && release.status == ReleaseStatus.DRAFT) {
             release.publishedAt = releaseDate.atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
@@ -150,7 +165,7 @@ class ReleaseService(
         val category = new.category.trim().ifBlank { device?.name ?: "" }
         check(new.name.isNotBlank() && category.isNotBlank(), "name and device (or category) are required")
         check(listOf(new.name, new.description, new.icon, category, new.initFormat).all { it.length <= 255 }, "texts may have 255 characters")
-        replaceable(release, new.filename)
+        replaceable(release, new.filename, new.build)
         return ReleaseFile(release, new.filename, key(release, new.filename), new.size, new.sha256, new.extractSize, new.extractSha256,
             new.name.trim(), new.description, new.icon, category, new.initFormat,
             device = device?.slug, kind = new.kind, state = FileState.UPLOADING, build = new.build)
@@ -163,7 +178,7 @@ class ReleaseService(
             ?: fail(HttpStatus.BAD_REQUEST, "device must be one of ${app.platforms.joinToString { it.slug }.ifEmpty { "the platforms of ${app.name}, which has none yet" }}")
         if (checksums) check(SHA256.matches(new.sha256), "sha256 must be 64 lowercase hex digits")
         check(listOf(new.name, new.description).all { it.length <= 255 }, "texts may have 255 characters")
-        replaceable(release, new.filename)
+        replaceable(release, new.filename, new.build)
         return ReleaseFile(release, new.filename, key(release, new.filename), new.size, new.sha256, 0, "",
             new.name.trim().ifBlank { "${app.name} ${release.version} for ${platform.label}" }, new.description, "",
             app.name, "", device = platform.slug, kind = FileKind.APP, state = FileState.UPLOADING, build = new.build)
@@ -172,11 +187,15 @@ class ReleaseService(
     private fun key(release: Release, filename: String) =
         (if (release.isApp) "apps/${release.product}/" else "") + "${release.channel.endpoint}/${release.version}/${UUID.randomUUID()}/$filename"
 
-    private fun replaceable(release: Release, filename: String) {
+    private fun replaceable(release: Release, filename: String, build: String? = null) {
         requireUniqueFilename(filename, release)
         release.files.filter { it.filename == filename }.forEach { old ->
+            val kept = old.purgedAt == null && old.state != FileState.UPLOADING && old.state != FileState.FAILED
+            // A newer build may keep the name: the old file stays offered (under its own id and key) until the new one
+            // is checked and supersedes it
+            if (kept && build != null && old.build != null && old.build != build) return@forEach
             // A file deleted for good is only a record; uploading it again replaces it
-            if (old.purgedAt == null && old.state != FileState.UPLOADING && old.state != FileState.FAILED) fail(HttpStatus.CONFLICT, "$filename is already there")
+            if (kept) fail(HttpStatus.CONFLICT, "$filename is already there")
             catalog.forget(old)
             release.files.remove(old)
         }
@@ -185,14 +204,14 @@ class ReleaseService(
     fun addFile(id: UUID, new: NewFile): Pair<ReleaseFile, Upload> {
         val bucket = storage.bucket(primary())
         val release = get(id)
-        if (!open(release) || (release.status == ReleaseStatus.PUBLISHED && new.build == null))
+        if (!open(release, new.build) || (release.status == ReleaseStatus.PUBLISHED && new.build == null))
             fail(HttpStatus.CONFLICT, "${release.version} is already published")
         check(new.build == null || BUILD.matches(new.build), "build may only contain letters, digits and . _ -")
         check(new.size <= SINGLE_UPLOAD, "A single upload may have 5 GiB, larger files can be uploaded in the admin pages")
         val file = newFile(release, new, checksums = true)
         release.files.add(file)
         releases.saveAndFlush(release)
-        return release.files.single { it.filename == new.filename } to bucket.presignPut(file.objectKey, new.size, new.sha256)
+        return release.files.single { it.objectKey == file.objectKey } to bucket.presignPut(file.objectKey, new.size, new.sha256)
     }
 
     /** Downloads are found by file name, so two files must never share one. */
@@ -212,7 +231,7 @@ class ReleaseService(
         only?.let { ids -> check(ids.all { i -> release.files.any { it.id == i } }, "These files are not part of ${release.version}") }
         val waiting = release.files.filter { it.state == FileState.UPLOADING && (only == null || it.id in only) }
         // A published test or nightly release with files of a new build
-        val again = release.status == ReleaseStatus.PUBLISHED && open(release) && waiting.isNotEmpty()
+        val again = release.status == ReleaseStatus.PUBLISHED && waiting.isNotEmpty() && waiting.all { open(release, it.build, except = it) }
         if (!again) draft(id)
         check(release.files.isNotEmpty(), "The release has no files")
         for (file in waiting) {

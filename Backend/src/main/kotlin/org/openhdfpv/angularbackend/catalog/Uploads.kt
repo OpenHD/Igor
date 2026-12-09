@@ -47,7 +47,7 @@ class UploadService(
         val file = releaseService.newFile(release, NewFile(filename, size, "", 0, "", input.name.ifBlank { filename }, input.description, "",
             input.category, input.initFormat, input.device, input.kind), checksums = false)
         release.files.add(file)
-        return releases.saveAndFlush(release).files.single { it.filename == filename }
+        return releases.saveAndFlush(release).files.single { it.objectKey == file.objectKey }
     }
 
     fun start(request: UploadStart, user: String): UploadTicket {
