@@ -17,7 +17,7 @@ export interface Image { id: string; name: string; description: string; icon: st
   isEnabled: boolean; releaseDate: string; redirectsCount: number; categoryId: string; imagesLists: string[]; }
 export interface Category { id: string; name: string; description: string; icon: string; }
 export interface ImagesList { id: string; name: string; endpoint: string; description: string; latestVersion: string; url: string; }
-export interface User { id: string; username: string; roles: Role[]; }
+export interface User { id: string; username: string; roles: Role[]; githubLogin?: string | null; }
 interface State { images: Image[]; /** In the order they are shown. */ categories: Category[]; lists: ImagesList[]; users: User[]; me: string; view: 'grid' | 'list'; }
 
 const KEY = 'igor-admin-mockup-1', VIEW = 'igor-admin-view';
@@ -48,7 +48,7 @@ const ALL = gql`
     images { id name description icon urls { url isAvailable isDefault } extractSize extractSha256 imageDownloadSize isEnabled releaseDate redirectsCount imagesLists category { id } }
     osCategories { id name description icon position }
     imagesLists { id name endpoint description latestVersion url }
-    users { id username roles }
+    users { id username roles githubLogin }
   }`;
 /** Igor numbers its lists. */
 const listIds = (ids: string[]) => ids.map(Number);
@@ -91,6 +91,11 @@ export class AdminStore {
     catch (e) { const status = (e as { status?: number }).status; return status === 401 || status === 403 || status === 400 ? 'wrong' : 'later'; }
     this.loading = undefined;
     return 'ok';
+  }
+  /** Back from GitHub with a token for Igor. */
+  useToken(token: string): void {
+    try { localStorage.setItem('auth_token', token); } catch { /* private mode */ }
+    this.loading = undefined; this.auth.fetchCurrentUser();
   }
   signOut(): void {
     if (!LIVE) { this.set({ me: '' }); return; }

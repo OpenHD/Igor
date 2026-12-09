@@ -105,6 +105,8 @@ type User {
     id: ID!
     username: String!
     roles: [Role!]!
+    "Set when the account signs in with GitHub; its roles then come from GitHub at every sign-in."
+    githubLogin: String
 }
 
 enum Role {

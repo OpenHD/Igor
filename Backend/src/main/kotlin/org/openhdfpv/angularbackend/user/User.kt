@@ -25,6 +25,13 @@ class User(
     @GeneratedValue(strategy = GenerationType.UUID)
     var id: UUID? = null
 
+    /** Set for accounts that sign in with GitHub: the numeric id stays when the login name changes. */
+    @Column(unique = true)
+    var githubId: Long? = null
+
+    /** GitHub login name, for showing; the roles of these accounts come from GitHub at every sign-in. */
+    var githubLogin: String? = null
+
     fun getUsername(): String = username
     fun getPassword(): String = password
     

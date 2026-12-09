@@ -29,7 +29,7 @@ import { AdminStore, Role, User } from './admin-store';
       <p class="t-note" aria-live="polite">{{ said() }}</p>
       <ul class="a-list">
         @for (u of a.s().users; track u.id) {
-          <li><span class="a-name"><i class="bi bi-person-circle" aria-hidden="true"></i><span><strong>{{ u.username }}@if (u.id === a.me()?.id) { <span class="t-tag"> {{ t.l('you', 'du') }}</span> }</strong><small>{{ roleText(u) }}</small></span></span>
+          <li><span class="a-name"><i class="bi bi-person-circle" aria-hidden="true"></i><span><strong>{{ u.username }}@if (u.id === a.me()?.id) { <span class="t-tag"> {{ t.l('you', 'du') }}</span> }</strong><small>{{ roleText(u) }}@if (u.githubLogin) { · <i class="bi bi-github" aria-hidden="true"></i> {{ t.l('roles from GitHub', 'Rollen aus GitHub') }} }</small></span></span>
             <span class="a-row"><button type="button" class="t-icon" [attr.aria-label]="t.l('Edit', 'Bearbeiten') + ': ' + u.username" (click)="start(u)"><i class="bi bi-pencil" aria-hidden="true"></i></button>
               <button type="button" class="t-icon" [disabled]="!a.isOwner()" [attr.aria-label]="t.l('New password', 'Neues Passwort') + ': ' + u.username" (click)="startPassword(u)"><i class="bi bi-key" aria-hidden="true"></i></button>
               <button type="button" class="t-btn t-danger" [disabled]="!a.canDelete(u)" [attr.aria-label]="(sure() === u.id ? t.l('Really delete', 'Wirklich löschen') : t.l('Delete', 'Löschen')) + ': ' + u.username" (click)="remove(u)">@if (sure() === u.id) { {{ t.l('Really?', 'Wirklich?') }} } @else { <i class="bi bi-trash" aria-hidden="true"></i> }</button></span></li>

@@ -28,6 +28,28 @@ Never run the `dev` profile on real data: it recreates the database at every sta
 The rate limits (10 logins per minute and address) rely on `X-Forwarded-For`: the ingress must overwrite
 that header, not pass on what the client sent. If the ingress hides the real address, all users share one limit.
 
+## Sign in with GitHub
+
+Members of a GitHub organisation can sign in with their GitHub account. Off while `GITHUB_CLIENT_ID` is empty.
+
+1. In the organisation: Settings → Developer settings → OAuth Apps → New OAuth App
+   (owned by the organisation, so its third-party access restrictions do not block it).
+   Homepage: `https://<igor address>`, callback URL: `https://<igor address>/api/auth/github/callback`.
+2. Set the variables below and restart the backend. The login page then shows "Sign in with GitHub".
+
+| Variable | |
+|---|---|
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | of the OAuth App (secret) |
+| `GITHUB_ORG` | organisation whose members may sign in, default `OpenHD` |
+| `GITHUB_ADMIN_TEAM` | slug of the team whose members become ADMIN; all other members are USER. Empty: nobody becomes ADMIN through GitHub |
+| `GITHUB_REDIRECT_URI` | only if the callback address cannot be derived from the request |
+
+The roles of these accounts are set from GitHub at every sign-in (changes in Igor last until then); OWNER is
+only given in Igor and stays. Someone who has left the organisation cannot sign in any more and drops to USER
+at the attempt; an already issued token stays valid until it expires (`JWT_EXPIRATION`, default 24 h).
+A local account with the same name is never taken over: the GitHub account is then called `<login>@github`.
+Igor asks for the `read:org` scope only, to see memberships, and does not keep the GitHub token.
+
 ## Image storage (S3)
 
 Any S3-compatible server. The `S3_*` variables only fill in the first storage when Igor starts with none;
