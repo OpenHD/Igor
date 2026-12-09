@@ -24,6 +24,7 @@ class AppTests : ApiTest() {
     @Autowired lateinit var testers: TesterService
     @Autowired lateinit var invites: TesterInviteRepository
     @Autowired lateinit var apps: AppRepository
+    @Autowired lateinit var siteDownloads: org.openhdfpv.angularbackend.catalog.SiteDownloads
     private lateinit var ci: String
     private val content = "installer!".toByteArray()
     private val sha = sha256(content.inputStream())
@@ -189,6 +190,7 @@ class AppTests : ApiTest() {
 
     @Test
     fun `the website reads images and apps in one answer, released versions only, from any site`() {
+        siteDownloads.forget()
         published("4.2.9", "RELEASE", "iw-4.2.9.exe" to "imagewriter-windows")
         published("4.2.30", "NIGHTLY", "iw-4.2.30.exe" to "imagewriter-windows")
         service.invite(InviteRequest("Forum"), "admin")
@@ -204,6 +206,11 @@ class AppTests : ApiTest() {
         // The tester header changes nothing here
         assertTrue(body["catalog"]["tester"].isNull)
         assertTrue(body["catalog"]["images"].none { it["channel"].asText() != "stable" })
+        // Made once a minute: a new release shows after that, or right away once forgotten
+        published("4.2.10", "RELEASE", "iw-4.2.10.exe" to "imagewriter-windows")
+        assertEquals("4.2.9", send("GET", "/api/site/downloads", null).second["apps"].single { it["slug"].asText() == "imagewriter" }["latest"]["version"].asText())
+        siteDownloads.forget()
+        assertEquals("4.2.10", send("GET", "/api/site/downloads", null).second["apps"].single { it["slug"].asText() == "imagewriter" }["latest"]["version"].asText())
         // Any site may read it, without cookies; the rest of the API stays closed to other sites
         val r = java.net.http.HttpClient.newHttpClient().send(java.net.http.HttpRequest.newBuilder(java.net.URI("http://localhost:$port/api/site/downloads"))
             .header("Origin", "https://example.org").GET().build(), java.net.http.HttpResponse.BodyHandlers.discarding())

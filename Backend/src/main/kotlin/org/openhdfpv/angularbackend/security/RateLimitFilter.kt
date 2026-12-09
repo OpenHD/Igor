@@ -29,7 +29,7 @@ class RateLimitFilter : OncePerRequestFilter() {
         filterChain: FilterChain
     ) {
         val uri = request.requestURI
-        val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN || uri == JOIN || uri == ENTRIES || uri == FILES
+        val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN || uri == JOIN || uri == ENTRIES || uri == FILES || uri == SITE
         if (protected) {
             val key = buildKey(request)
             val userAgent = request.getHeader("User-Agent") ?: "Unknown User-Agent"
@@ -62,6 +62,12 @@ class RateLimitFilter : OncePerRequestFilter() {
                 .capacity(300)
                 .refillGreedy(300, Duration.ofMinutes(1))
                 .build()
+        } else if (uri == SITE) {
+            // Page views of the website; many visitors can share one address
+            Bandwidth.builder()
+                .capacity(120)
+                .refillGreedy(120, Duration.ofMinutes(1))
+                .build()
         } else if (uri == "/graphql") {
             Bandwidth.builder()
                 .capacity(100)
@@ -81,5 +87,6 @@ class RateLimitFilter : OncePerRequestFilter() {
         const val JOIN = "/api/tester/join"
         const val ENTRIES = "/api/tester/entries"
         const val FILES = "/api/tester/files"
+        const val SITE = "/api/site/downloads"
     }
 }

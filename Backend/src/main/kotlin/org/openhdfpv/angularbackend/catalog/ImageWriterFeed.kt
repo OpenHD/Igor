@@ -40,16 +40,16 @@ class ImageWriterFeed(
     fun catalog(@RequestHeader(TesterController.HEADER, required = false) token: String?): Map<String, Any?> = build(tester(token))
 
     /** The catalog for a tester (all channels) or for everybody (null: released versions only) */
-    fun build(tester: Tester?): Map<String, Any?> {
+    fun build(tester: Tester?, present: List<ReleaseFile> = catalog.present()): Map<String, Any?> {
         val channels = if (tester != null) Channel.entries.toSet() else setOf(Channel.RELEASE)
         val known = devices.all()
         val byslug = known.associateBy { it.slug }
         val base = ServletUriComponentsBuilder.fromCurrentContextPath().toUriString()
-        val offered = catalog.present().filter { it.offered && !it.release.isApp && it.release.channel in channels && where(it) != null }
+        val offered = present.filter { it.offered && !it.release.isApp && it.release.channel in channels && where(it) != null }
         val release = lists.findByEndpoint(Channel.RELEASE.endpoint)
         // Newer ImageWriters update themselves from their own releases in Igor; the version in the old list is the fallback
         // Stable here, if the ImageWriter is an app in Igor; ImageWriters with an update channel ask /api/apps/<slug>
-        val update = apps.feed(IMAGEWRITER, false, base)
+        val update = apps.feed(IMAGEWRITER, false, base, present = present)
         return mapOf(
             "imager" to (update?.let { imagerBlock(it) } ?: mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: ""))),
             "tester" to tester?.let { mapOf("name" to it.name) },
