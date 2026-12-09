@@ -10,6 +10,7 @@ import org.openhdfpv.angularbackend.requeststats.IpUtils
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.util.UrlPathHelper
 import java.time.Duration
 
 @Component
@@ -28,7 +29,7 @@ class RateLimitFilter : OncePerRequestFilter() {
         response: HttpServletResponse,
         filterChain: FilterChain
     ) {
-        val uri = request.requestURI
+        val uri = path(request)
         val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN || uri == JOIN || uri == ENTRIES || uri == FILES || uri == SITE
         if (protected) {
             val key = buildKey(request)
@@ -46,7 +47,11 @@ class RateLimitFilter : OncePerRequestFilter() {
     }
 
     private fun buildKey(request: HttpServletRequest): String =
-        "${IpUtils.resolveClientIp(request)}:${request.requestURI}"
+        "${IpUtils.resolveClientIp(request)}:${path(request)}"
+
+    /** The path as Spring matches it: decoded, without ;parameters, without doubled slashes. /api/auth/%6Cogin is the login */
+    private fun path(request: HttpServletRequest): String =
+        PATHS.getPathWithinApplication(request).replace(Regex("/{2,}"), "/")
 
     private fun createNewBucket(uri: String): Bucket {
         // Tighter default for GraphQL to mitigate introspection / brute force
@@ -88,5 +93,6 @@ class RateLimitFilter : OncePerRequestFilter() {
         const val ENTRIES = "/api/tester/entries"
         const val FILES = "/api/tester/files"
         const val SITE = "/api/site/downloads"
+        private val PATHS = UrlPathHelper().apply { setUrlDecode(true); setRemoveSemicolonContent(true) }
     }
 }
