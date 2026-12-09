@@ -1,4 +1,4 @@
-import { Component, ViewEncapsulation, computed, inject, linkedSignal } from '@angular/core';
+import { Component, ElementRef, ViewEncapsulation, afterRenderEffect, computed, inject, linkedSignal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -21,7 +21,7 @@ import { TesterStore } from './tester-store';
           @if (worlds().length) { <nav class="t-worlds" [attr.aria-label]="store.l('Area', 'Bereich')">
             @for (w of worlds(); track w.id) { <a [routerLink]="w.link" [attr.aria-current]="place().world === w.id ? 'true' : null"><i class="bi {{ w.icon }}" aria-hidden="true"></i><span>{{ store.t(w.label) }}</span></a> }
           </nav> }
-          <nav class="t-nav" [attr.aria-label]="store.l('Pages', 'Seiten')">
+          <nav #bar class="t-nav" [attr.aria-label]="store.l('Pages', 'Seiten')">
             @for (x of items(); track x.link) {
               <a class="t-navitem n-{{ x.topic }}" [class.on]="x === place()" [class.t-old]="x.old && x !== place()" [attr.aria-current]="x === place() ? 'page' : null" [routerLink]="x.link"><i class="bi {{ x.icon }}" aria-hidden="true"></i><span>{{ store.t(x.label) }}</span>@if (count(x); as n) { <b class="t-count">{{ n }}</b> }</a>
             }
@@ -78,6 +78,14 @@ export class TesterShell {
   count(p: Place): number {
     return p.link === '/test' ? this.store.openMissions() : p.link === '/test/team/problems' ? this.store.all().filter(x => this.store.queue(x) === 'todo').length : 0;
   }
+  private readonly bar = viewChild<ElementRef<HTMLElement>>('bar');
+  /** On phones the bar scrolls sideways: keep the current page in the middle of it. */
+  private readonly centre = afterRenderEffect(() => {
+    this.place();
+    const bar = this.bar()?.nativeElement, on = bar?.querySelector<HTMLElement>('.on');
+    if (!bar || !on || bar.scrollWidth <= bar.clientWidth) return;
+    bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
   /** Asked again on every page. */
   readonly sure = linkedSignal({ source: () => this.url(), computation: () => false });
   async restart(): Promise<void> { this.sure.set(false); if (!await this.store.reset()) { this.store.live.problem.set('offline'); return; } this.router.navigate(['/test/join']); }

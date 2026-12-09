@@ -18,8 +18,12 @@
   // Frame
   .t-brand { display: none; }
   .t-worlds { display: flex; margin: 0; background: #050d14; a { flex: 1; display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.75rem; color: var(--soft); font: 600 .9rem var(--head); &:hover { color: var(--ink); } &[aria-current] { background: var(--ink); color: #07121b; } } }
-  .t-nav { position: fixed; z-index: 5; inset: auto 0 0; display: flex; background: #08141e; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  .t-navitem { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 3.5rem; padding: 0 2px; font-size: .72rem; color: #b4c2cc;
+  // Phones: one row that scrolls sideways when there are more pages than fit. A glow at an edge shows there is more that way.
+  .t-nav { position: fixed; z-index: 5; inset: auto 0 0; display: flex; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+    overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; &::-webkit-scrollbar { display: none; }
+    background: linear-gradient(to right, #08141e 40%, #08141e00) left / 2rem 100% no-repeat local, linear-gradient(to left, #08141e 40%, #08141e00) right / 2rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, #5fd4ff55, #5fd4ff00) left / 1.1rem 100% no-repeat scroll, radial-gradient(farthest-side at 100% 50%, #5fd4ff55, #5fd4ff00) right / 1.1rem 100% no-repeat scroll, #08141e; }
+  .t-navitem { position: relative; flex: 1 0 4.6rem; min-width: 0; scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 3.5rem; padding: 0 2px; font-size: .72rem; color: #b4c2cc;
     i { font-size: 1.2rem; line-height: 1.3; } span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t-count { position: absolute; top: .1rem; left: calc(50% + .6rem); margin: 0; }
     &.on { background: color-mix(in srgb, var(--cy) 24%, #08141e); box-shadow: inset 0 3px 0 var(--cy); color: var(--ink); i { color: var(--cy); } } }
   .t-navitem.t-old { display: none; }
@@ -28,7 +32,7 @@
     .t-side { position: fixed; z-index: 5; inset: 0 auto 0 0; width: var(--nav); display: flex; flex-direction: column; background: #08141e; border-right: 1px solid var(--line); overflow-y: auto; }
     .t-brand { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px 0; img { width: 34px; height: 34px; } span { display: none; font: 600 1.15rem var(--head); } }
     .t-worlds { flex-direction: column; a { flex: none; flex-direction: column; gap: 0; padding: .35rem 0; font-size: .75rem; } }
-    .t-nav { position: static; flex-direction: column; border: 0; padding-top: .8rem; background: none; }
+    .t-nav { position: static; flex-direction: column; border: 0; padding-top: .8rem; background: none; overflow: visible; }
     .t-navitem { flex: none; min-height: 3.2rem; &:hover { background: #ffffff0d; } &.on { box-shadow: inset 4px 0 0 var(--cy); } }
   }
   @media (min-width: 1100px) {
