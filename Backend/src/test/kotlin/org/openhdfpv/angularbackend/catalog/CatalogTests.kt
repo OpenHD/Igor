@@ -212,6 +212,22 @@ class CatalogTests : ApiTest() {
     }
 
     @Test
+    fun `older images keep the day they were released`() {
+        val old = storage("oldbucket", "SOURCE")
+        memory.bucket("oldbucket").files["Downloader/release/OpenHD-image-x20-old.img.gz"] = gz(image)
+        val file = meta("2.4.1", "RELEASE", "x20") + ("releaseDate" to "2023-06-30")
+        assertEquals(400, send("POST", "/api/catalog/adopt", admin, jsonOf("locationId" to old, "key" to "Downloader/release/OpenHD-image-x20-old.img.gz",
+            "file" to file + ("releaseDate" to java.time.LocalDate.now().plusDays(2).toString()))).first)
+        assertEquals(200, send("POST", "/api/catalog/adopt", admin, jsonOf("locationId" to old, "key" to "Downloader/release/OpenHD-image-x20-old.img.gz",
+            "file" to file)).first)
+        upload("OpenHD-image-x20-new.img.gz", gz(image), version = "2.7.0", device = "x20")
+        val shown = feed()["images"]
+        assertEquals(listOf("2.7.0", "2.4.1"), shown.map { it["version"].asText() })
+        assertEquals("2023-06-30", shown[1]["release_date"].asText())
+        assertEquals(java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(), shown[0]["release_date"].asText())
+    }
+
+    @Test
     fun `files from before are found in storage`() {
         val id = upload("before.img", image)
         storage("mirror", "MIRROR")

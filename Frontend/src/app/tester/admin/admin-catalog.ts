@@ -45,6 +45,7 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
             <label>{{ t.l('Kind', 'Art') }}<select (change)="patch({ kind: $any($event.target).value })"><option value="IMAGE" [selected]="meta().kind === 'IMAGE'">{{ t.l('Image for a card', 'Image für eine Karte') }}</option><option value="UPDATE" [selected]="meta().kind === 'UPDATE'">{{ t.l('Update package', 'Update-Paket') }}</option></select></label>
             <label>{{ t.l('Name in the ImageWriter', 'Name im ImageWriter') }}<input [value]="meta().name" (input)="patch({ name: $any($event.target).value })" [placeholder]="'OpenHD ' + (meta().version || '2.7.0')" /></label>
             <label>{{ t.l('Description', 'Beschreibung') }}<input [value]="meta().description" (input)="patch({ description: $any($event.target).value })" /></label>
+            <label>{{ t.l('Released on (only for older images)', 'Veröffentlicht am (nur für ältere Images)') }}<input type="date" [max]="today" [value]="meta().releaseDate || ''" (input)="patch({ releaseDate: $any($event.target).value || null })" /></label>
             <p class="t-quiet">{{ t.l('Igor computes size and checksums itself and publishes the file once it is checked.', 'Größe und Prüfsummen rechnet Igor selbst aus und veröffentlicht die Datei, sobald sie geprüft ist.') }}</p>
             <div class="a-buttons"><button type="button" class="t-btn t-second" (click)="open('none')">{{ t.l('Cancel', 'Abbrechen') }}</button>
               <button type="submit" class="t-btn t-primary" [disabled]="!ready()">{{ panel() === 'upload' ? t.l('Upload', 'Hochladen') : t.l('Take over', 'Übernehmen') }}</button></div>
@@ -109,6 +110,7 @@ export class AdminCatalog {
   readonly search = signal(''); readonly tab = signal<Tab>('all'); readonly sure = signal('');
   readonly panel = signal<'none' | 'upload' | 'adopt'>('none');
   readonly meta = signal<FileInput>(blank());
+  readonly today = new Date().toISOString().slice(0, 10);
   readonly file = signal<File | null>(null);
   readonly source = signal(''); readonly prefix = signal(''); readonly objects = signal<SourceObject[]>([]); readonly chosen = signal('');
   readonly move = signal<{ x: Entry; channel: Channel; select: HTMLSelectElement } | null>(null);

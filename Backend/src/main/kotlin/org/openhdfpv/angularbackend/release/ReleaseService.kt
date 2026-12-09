@@ -56,10 +56,16 @@ class ReleaseService(
     }
 
     /** Release of this version, a new one if there is none; for uploads in the admin pages, which may add to published ones */
-    fun forUpload(version: String, channel: Channel, createdBy: String): Release {
+    fun forUpload(version: String, channel: Channel, createdBy: String, releaseDate: java.time.LocalDate? = null): Release {
         check(NAME.matches(version), "version may only contain letters, digits and . _ -")
-        return releases.findByChannelAndVersionAndStatusNot(channel, version, ReleaseStatus.DELETED)
+        check(releaseDate == null || !releaseDate.isAfter(java.time.LocalDate.now(java.time.ZoneOffset.UTC)), "the release date may not be in the future")
+        val release = releases.findByChannelAndVersionAndStatusNot(channel, version, ReleaseStatus.DELETED)
             ?: releases.save(Release(version, channel, null, null, createdBy, autoPublish = true))
+        // Kept until it is published; publish() takes it instead of the current time
+        if (releaseDate != null && release.status == ReleaseStatus.DRAFT) {
+            release.publishedAt = releaseDate.atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+        }
+        return release
     }
 
     /** Checks what describes a file, and makes the entry; the caller stores the file */
@@ -116,7 +122,8 @@ class ReleaseService(
         }
         if (release.files.any { it.state != FileState.READY }) fail(HttpStatus.CONFLICT, "Some files are still being checked")
         release.status = ReleaseStatus.PUBLISHED
-        release.publishedAt = Instant.now()
+        // An older image taken over keeps the day it was released
+        release.publishedAt = release.publishedAt ?: Instant.now()
         release.files.forEach { activate(it) }
         return releases.save(release)
     }

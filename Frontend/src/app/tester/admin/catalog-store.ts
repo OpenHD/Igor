@@ -25,7 +25,7 @@ export type StorageInput = Omit<Storage, 'id' | 'secretReadable'> & { secretKey:
 export interface Rule { id: string; channel: Channel; device: string | null; keepCount: number; keepDays: number; enabled: boolean; }
 export interface Planned { fileId: string; version: string; channel: Channel; device: string | null; filename: string; ruleId: string; }
 export interface SourceObject { key: string; size: number; modified: string; taken: boolean; }
-export interface FileInput { version: string; channel: Channel; device: string | null; kind: 'IMAGE' | 'UPDATE'; name: string; description: string; }
+export interface FileInput { version: string; channel: Channel; device: string | null; kind: 'IMAGE' | 'UPDATE'; name: string; description: string; releaseDate?: string | null; }
 export interface Progress { name: string; done: number; total: number; error?: string; }
 
 export const CHANNELS: Channel[] = ['RELEASE', 'TESTING', 'NIGHTLY'];
