@@ -96,6 +96,7 @@ class SecurityConfig(
                         "/api/auth/**",
                         "/api/tester/**", // checks the token of the tester itself
                         "/api/devices",
+                        "/api/manufacturers", "/api/manufacturers/icons",
                         "/api/imagewriter/**",
                         "/image_list/**",
                         "/image_lists/**",

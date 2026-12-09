@@ -26,7 +26,8 @@ class ImageWriterFeed(
     private val storage: StorageService,
     private val devices: DeviceService,
     private val testers: TesterService,
-    private val lists: ImagesListRepository
+    private val lists: ImagesListRepository,
+    private val manufacturers: Manufacturers
 ) {
     private fun tester(token: String?) = token?.let { try { testers.tester(it) } catch (e: Exception) { null } }
 
@@ -51,6 +52,14 @@ class ImageWriterFeed(
         return mapOf(
             "imager" to mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: "")),
             "tester" to tester?.let { mapOf("name" to it.name) },
+            "manufacturers" to manufacturers.all().map {
+                mapOf("slug" to it.slug, "name" to it.name, "description" to it.description, "icon" to it.icon, "position" to it.position)
+            },
+            // What is new in each offered version; Markdown
+            "releases" to offered.map { it.release }.distinctBy { it.id }.sortedByDescending { it.publishedAt }.map { r ->
+                mapOf("version" to r.version, "channel" to channelName(r.channel), "title" to r.title, "notes" to r.notes, "branch" to r.branch,
+                    "release_date" to r.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString())
+            },
             "devices" to known.map {
                 mapOf("slug" to it.slug, "name" to it.name, "manufacturer" to it.manufacturer, "manufacturer_name" to it.manufacturerName,
                     "description" to it.description, "icon" to it.icon, "position" to it.position)
@@ -59,7 +68,7 @@ class ImageWriterFeed(
                 val device = byslug[f.device]
                 mapOf(
                     "id" to f.id, "name" to f.name, "description" to f.description, "version" to f.release.version,
-                    "channel" to when (f.release.channel) { Channel.RELEASE -> "stable"; Channel.TESTING -> "testing"; Channel.NIGHTLY -> "development" },
+                    "channel" to channelName(f.release.channel), "branch" to f.release.branch, "build" to f.build,
                     "kind" to f.kind.name.lowercase(),
                     "device" to f.device, "platform" to f.device, "board_name" to device?.name,
                     "manufacturer" to device?.manufacturer, "manufacturer_name" to device?.manufacturerName,
@@ -72,6 +81,8 @@ class ImageWriterFeed(
             }
         )
     }
+
+    private fun channelName(c: Channel) = when (c) { Channel.RELEASE -> "stable"; Channel.TESTING -> "testing"; Channel.NIGHTLY -> "development" }
 
     /** Sends people to a storage location that has the file, and counts the download */
     @LogRequest(type = "DOWNLOAD", origin = "CatalogDownload", relatedEntity = true, description = "Catalog file")

@@ -180,4 +180,89 @@ class ReleaseTests : ApiTest() {
         assertEquals(3, main.files.size)
         assertEquals(3, images.findByIsDeletedFalse().count { i -> i.urls.any { it.url.startsWith("https://main.invalid/") } })
     }
+
+    private fun build(version: String, run: String, file: String, channel: String = "NIGHTLY", branch: String? = null): String {
+        val answer = send("POST", "/api/ci/releases", ci, jsonOf("version" to version, "channel" to channel, "build" to run, "branch" to branch))
+        assertEquals(200, answer.first, answer.second.toString())
+        val id = answer.second["id"].asText()
+        val added = send("POST", "/api/ci/releases/$id/files", ci, jsonOf("filename" to file, "size" to 10, "sha256" to sha, "extractSize" to 20,
+            "extractSha256" to sha, "name" to "Image", "device" to "x20", "build" to run))
+        assertEquals(200, added.first, added.second.toString())
+        main.files[keyOf(id, file)] = content
+        assertEquals(200, publish(id))
+        return id
+    }
+
+    @Test
+    fun `a new build of a published version replaces the files of the older one`() {
+        val id = build("5.0", "100-1", "a-100.img.xz")
+        assertTrue("a-100.img.xz" in listed("nightly"))
+        assertEquals(id, build("5.0", "101-1", "a-101.img.xz"))
+        assertEquals(listOf("a-101.img.xz"), listed("nightly"))
+        // Without a build number a published version stays closed
+        assertEquals(409, create("5.0").first)
+        val view = send("GET", "/api/releases/$id", admin).second
+        assertEquals(setOf("100-1" to true, "101-1" to false), view["files"].map { it["build"].asText() to it["trashed"].asBoolean() }.toSet())
+    }
+
+    @Test
+    fun `branches keep their own nightlies`() {
+        for (i in 1..4) build("6.$i", "r$i", "main-$i.img.xz", branch = "dev-release")
+        build("6.9", "f1", "feature-1.img.xz", branch = "feature/x")
+        jobs.run(Instant.now() + Duration.ofDays(31))
+        assertEquals(setOf("main-2.img.xz", "main-3.img.xz", "main-4.img.xz", "feature-1.img.xz"), listed("nightly").toSet())
+    }
+
+    @Test
+    fun `the next release is planned and written in Igor`() {
+        val planned = send("POST", "/api/releases", admin, jsonOf("version" to "7.0", "title" to "Seven", "notes" to "# New"))
+        assertEquals(200, planned.first, planned.second.toString())
+        val id = planned.second["id"].asText()
+        assertEquals("TESTING", planned.second["channel"].asText())
+        assertEquals(409, send("POST", "/api/releases", admin, jsonOf("version" to "7.0")).first)
+        val renamed = send("PUT", "/api/releases/$id", admin, jsonOf("version" to "7.0.0", "notes" to "## What is new"))
+        assertEquals("7.0.0", renamed.second["version"].asText())
+        assertEquals("Seven", renamed.second["title"].asText())
+        // Not cleaned up like drafts CI left behind
+        jobs.run(Instant.now() + Duration.ofDays(10))
+        assertEquals(200, send("GET", "/api/releases/$id", admin).first)
+        // CI builds into it
+        ci = token(Channel.TESTING)["token"].asText()
+        assertEquals(id, build("7.0.0", "1", "seven.img.xz", channel = "TESTING"))
+        assertEquals(409, send("PUT", "/api/releases/$id", admin, jsonOf("version" to "7.1")).first)
+        val feed = send("GET", "/api/imagewriter/catalog", null).second
+        assertTrue(feed["releases"].isEmpty)
+        val out = send("POST", "/api/releases/$id/promote", admin, jsonOf("channel" to "RELEASE", "reason" to "Pi 5 tested by the team"))
+        assertEquals(200, out.first)
+        assertEquals("Pi 5 tested by the team", out.second["overrideReason"].asText())
+        val released = send("GET", "/api/imagewriter/catalog", null).second
+        assertEquals("## What is new", released["releases"].single()["notes"].asText())
+        assertEquals("stable", released["images"].single()["channel"].asText())
+        // Released: no new builds
+        assertEquals(409, send("POST", "/api/ci/releases", ci, jsonOf("version" to "7.0.0", "channel" to "TESTING", "build" to "2")).first)
+    }
+
+    @Test
+    fun `manufacturers come from Igor`() {
+        val feed = send("GET", "/api/imagewriter/catalog", null).second
+        val openhd = feed["manufacturers"].single { it["slug"].asText() == "openhd" }
+        assertEquals("openhd", openhd["icon"].asText())
+        assertEquals(10, openhd["position"].asInt())
+        val id = send("GET", "/api/manufacturers", null).second.single { it["slug"].asText() == "openhd" }["id"].asText()
+        assertTrue(send("PUT", "/api/catalog/manufacturers/$id", null, jsonOf("slug" to "openhd", "name" to "x")).first in setOf(401, 403))
+        assertEquals(400, send("PUT", "/api/catalog/manufacturers/$id", admin, jsonOf("slug" to "openhd", "name" to "OpenHD", "icon" to "https://evil")).first)
+        assertEquals(200, send("PUT", "/api/catalog/manufacturers/$id", admin, jsonOf("slug" to "openhd", "name" to "OpenHD boards", "icon" to "openhd", "position" to 5)).first)
+        val devices = send("GET", "/api/devices", null).second
+        assertEquals("OpenHD boards", devices.single { it["slug"].asText() == "x20" }["manufacturerName"].asText())
+        assertEquals(409, send("DELETE", "/api/catalog/manufacturers/$id", admin).first)
+        // A device with a new manufacturer brings it along
+        assertEquals(200, send("POST", "/api/catalog/devices", admin, jsonOf("slug" to "newboard", "name" to "New", "manufacturer" to "acme", "manufacturerName" to "ACME")).first)
+        val acme = send("GET", "/api/manufacturers", null).second.single { it["slug"].asText() == "acme" }
+        assertEquals("more", acme["icon"].asText())
+        // Leaves the shared database as it was
+        val board = send("GET", "/api/devices", null).second.single { it["slug"].asText() == "newboard" }["id"].asText()
+        assertEquals(204, send("DELETE", "/api/catalog/devices/$board", admin).first)
+        assertEquals(204, send("DELETE", "/api/catalog/manufacturers/${acme["id"].asText()}", admin).first)
+        assertEquals(200, send("PUT", "/api/catalog/manufacturers/$id", admin, jsonOf("slug" to "openhd", "name" to "OpenHD Hardware", "icon" to "openhd", "position" to 10)).first)
+    }
 }
