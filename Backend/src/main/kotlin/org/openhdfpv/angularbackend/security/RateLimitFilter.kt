@@ -29,7 +29,7 @@ class RateLimitFilter : OncePerRequestFilter() {
         filterChain: FilterChain
     ) {
         val uri = request.requestURI
-        val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN
+        val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN || uri == JOIN || uri == ENTRIES
         if (protected) {
             val key = buildKey(request)
             val userAgent = request.getHeader("User-Agent") ?: "Unknown User-Agent"
@@ -50,11 +50,17 @@ class RateLimitFilter : OncePerRequestFilter() {
 
     private fun createNewBucket(uri: String): Bucket {
         // Tighter default for GraphQL to mitigate introspection / brute force
-        val limit = if (uri == LOGIN) {
-            // Against password guessing
+        val limit = if (uri == LOGIN || uri == JOIN) {
+            // Against guessing of passwords and invitations
             Bandwidth.builder()
                 .capacity(10)
                 .refillGreedy(10, Duration.ofMinutes(1))
+                .build()
+        } else if (uri == ENTRIES) {
+            // Several testers can share one address, for example at a meeting
+            Bandwidth.builder()
+                .capacity(300)
+                .refillGreedy(300, Duration.ofMinutes(1))
                 .build()
         } else if (uri == "/graphql") {
             Bandwidth.builder()
@@ -72,5 +78,7 @@ class RateLimitFilter : OncePerRequestFilter() {
 
     private companion object {
         const val LOGIN = "/api/auth/login"
+        const val JOIN = "/api/tester/join"
+        const val ENTRIES = "/api/tester/entries"
     }
 }

@@ -2,6 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { BENCHMARKS, DEVICES, VERSIONS } from '../tester-data';
 import { TesterStore } from '../tester-store';
+import { newId } from '../tester-sync';
 
 /** Ask testers with certain devices to try or measure something. */
 @Component({
@@ -50,7 +51,7 @@ export class TeamTasks {
     if (!this.ready()) return;
     const own = this.text().trim(), b = this.bench();
     const text = own || !b ? { en: own, de: own } : { en: `Measure: ${b.label.en}`, de: `Messen: ${b.label.de}` };
-    this.store.set({ tasks: [{ id: `k${Date.now()}`, kind: this.kind(), version: this.version(), devices: this.chosen(), text }, ...this.store.s().tasks] });
+    this.store.set({ tasks: [{ id: newId('k'), kind: this.kind(), version: this.version(), devices: this.chosen(), text }, ...this.store.s().tasks] });
     this.text.set(''); this.chosen.set([]);
   }
 }

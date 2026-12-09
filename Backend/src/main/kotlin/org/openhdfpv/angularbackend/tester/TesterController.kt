@@ -1,0 +1,193 @@
+package org.openhdfpv.angularbackend.tester
+
+import org.openhdfpv.angularbackend.release.Channel
+import org.openhdfpv.angularbackend.release.ReleaseRepository
+import org.openhdfpv.angularbackend.release.ReleaseStatus
+import org.springframework.http.HttpStatus
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ResponseStatusException
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import java.security.MessageDigest
+import java.security.Principal
+import java.security.SecureRandom
+import java.time.Duration
+import java.time.Instant
+import java.util.HexFormat
+import java.util.UUID
+
+data class JoinRequest(val code: String = "", val name: String = "")
+data class Joined(val token: String, val name: String)
+data class EntryRequest(val kind: EntryKind, val ref: String, val body: JsonNode)
+data class EntryView(val kind: EntryKind, val ref: String, val body: JsonNode, val who: String, val name: String, val mine: Boolean)
+data class VersionFile(val name: String, val imageId: UUID)
+data class VersionView(val id: String, val stable: Boolean, val date: Instant, val files: List<VersionFile>)
+data class InviteRequest(val label: String = "", val days: Long = 60)
+data class InviteView(val id: UUID, val code: String, val label: String, val expiresAt: Instant, val joined: Int)
+data class TesterView(val id: UUID, val name: String, val invitedBy: String, val createdAt: Instant, val entries: Long)
+
+@Service
+class TesterService(
+    private val invites: TesterInviteRepository, private val testers: TesterRepository, private val entries: TesterEntryRepository,
+    private val releases: ReleaseRepository, private val bodies: EntryBodies, private val json: JsonMapper
+) {
+    private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
+    private val random = SecureRandom()
+    private fun hash(token: String) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.toByteArray()))
+
+    @Transactional
+    fun join(request: JoinRequest): Joined {
+        val invite = invites.findByCode(request.code)?.takeIf { it.expiresAt.isAfter(Instant.now()) }
+            ?: fail(HttpStatus.NOT_FOUND, "This invitation is not valid")
+        val name = request.name.trim()
+        // Nobody should look like the team
+        if (name.isEmpty() || name.length > 30 || name.any { it.isISOControl() } || "openhd" in name.lowercase().filter { it.isLetter() }) {
+            fail(HttpStatus.BAD_REQUEST, "Please choose another name")
+        }
+        val token = "igor_t_" + HexFormat.of().formatHex(ByteArray(32).also { random.nextBytes(it) })
+        testers.save(Tester(name, hash(token), invite.label))
+        invite.joined++
+        return Joined(token, name)
+    }
+
+    fun tester(token: String?): Tester = token?.let { testers.findByHash(hash(it)) } ?: fail(HttpStatus.UNAUTHORIZED, "Not joined")
+
+    /** Everything everybody said. Testers only see names, setups and what was written. */
+    fun all(owner: String): List<EntryView> {
+        val names = testers.findAll().associate { it.id.toString() to it.name }
+        return entries.findAllByOrderByCreatedAt().map {
+            EntryView(it.kind, it.ref, json.readTree(it.body), it.owner, names[it.owner] ?: "OpenHD Team", it.owner == owner)
+        }
+    }
+
+    @Transactional
+    fun put(owner: String, request: EntryRequest) {
+        val team = owner == TesterEntry.TEAM
+        if (request.kind.byTeam != team) fail(HttpStatus.FORBIDDEN, "Not allowed")
+        if (request.ref.isBlank() || request.ref.length > TesterEntry.MAX_REF) fail(HttpStatus.BAD_REQUEST, "Bad ref")
+        // Their refs are the addresses of problems and replies: nobody may take one of somebody else
+        val start = mapOf(EntryKind.REPORT to "r", EntryKind.POST to "t", EntryKind.TEAM_PROBLEM to "q", EntryKind.TEAM_POST to "t")[request.kind]
+        if (start != null) {
+            if (!request.ref.matches(Regex("$start\\d{10,16}[a-z0-9-]{0,20}"))) fail(HttpStatus.BAD_REQUEST, "Bad ref")
+            if (entries.existsByKindAndRefAndOwnerNot(request.kind, request.ref, owner)) fail(HttpStatus.CONFLICT, "Already taken")
+        }
+        val body = try {
+            bodies.check(request.kind, request.body)
+        } catch (e: Exception) {
+            if (e is JacksonException || e is IllegalArgumentException) fail(HttpStatus.BAD_REQUEST, "Bad entry")
+            throw e
+        }
+        val old = entries.findByOwnerAndKindAndRef(owner, request.kind, request.ref)
+        if (old != null) { old.body = body; return }
+        if (!team && entries.countByOwner(owner) >= MAX_ENTRIES) fail(HttpStatus.TOO_MANY_REQUESTS, "Too many entries")
+        entries.save(TesterEntry(owner, request.kind, request.ref, body))
+    }
+
+    @Transactional
+    fun remove(owner: String, kind: EntryKind, ref: String) {
+        entries.findByOwnerAndKindAndRef(owner, kind, ref)?.let { entries.delete(it) }
+    }
+
+    @Transactional
+    fun removeTester(id: UUID) {
+        entries.deleteByOwner(id.toString())
+        testers.deleteById(id)
+    }
+
+    fun versions(): List<VersionView> = listOf(Channel.TESTING, Channel.RELEASE)
+        .flatMap { releases.findByChannelAndStatusOrderByPublishedAtDesc(it, ReleaseStatus.PUBLISHED) }
+        .sortedByDescending { it.publishedAt }
+        // A test version that became a release appears once, as the release
+        .groupBy { it.version }.values.map { same -> same.firstOrNull { it.channel == Channel.RELEASE } ?: same.first() }
+        .map { r -> VersionView(r.version, r.channel == Channel.RELEASE, r.publishedAt!!, r.files.mapNotNull { f -> f.imageId?.let { VersionFile(f.name, it) } }) }
+        .sortedByDescending { it.date }.take(20)
+
+    fun invites() = invites.findAll().sortedByDescending { it.expiresAt }.map { InviteView(it.id!!, it.code, it.label, it.expiresAt, it.joined) }
+
+    fun invite(request: InviteRequest, by: String): InviteView {
+        val label = request.label.trim()
+        if (label.isEmpty() || label.length > 60 || request.days !in 1..365) fail(HttpStatus.BAD_REQUEST, "A label is required")
+        // No letters that look alike, as codes are also typed
+        val code = (1..12).map { "abcdefghjkmnpqrstuvwxyz23456789"[random.nextInt(31)] }.joinToString("")
+        val it = invites.save(TesterInvite(code, label, by, Instant.now() + Duration.ofDays(request.days)))
+        return InviteView(it.id!!, it.code, it.label, it.expiresAt, it.joined)
+    }
+
+    fun testers() = testers.findAll().sortedByDescending { it.createdAt }
+        .map { TesterView(it.id!!, it.name, it.invitedBy, it.createdAt, entries.countByOwner(it.id.toString())) }
+
+    private companion object { const val MAX_ENTRIES = 1000 }
+}
+
+/**
+ * For testers. Open to everyone in SecurityConfig, as the token is checked here: it has a header of its own, so that
+ * somebody from the team can also be a tester.
+ */
+@RestController
+@RequestMapping("/api/tester")
+class TesterController(private val service: TesterService) {
+    @GetMapping("/versions")
+    fun versions() = service.versions()
+
+    @PostMapping("/join")
+    fun join(@RequestBody request: JoinRequest) = service.join(request)
+
+    @GetMapping("/entries")
+    fun entries(@RequestHeader(HEADER, required = false) token: String?) = service.all(service.tester(token).id.toString())
+
+    @PutMapping("/entries")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun put(@RequestHeader(HEADER, required = false) token: String?, @RequestBody request: EntryRequest) =
+        service.put(service.tester(token).id.toString(), request)
+
+    @DeleteMapping("/entries")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun remove(@RequestHeader(HEADER, required = false) token: String?, @RequestParam kind: EntryKind, @RequestParam ref: String) =
+        service.remove(service.tester(token).id.toString(), kind, ref)
+
+    /** The tester and everything they said */
+    @DeleteMapping("/me")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun leave(@RequestHeader(HEADER, required = false) token: String?) = service.removeTester(service.tester(token).id!!)
+
+    companion object { const val HEADER = "X-Igor-Tester" }
+}
+
+/** For admins, see SecurityConfig */
+@RestController
+@RequestMapping("/api/tester-team")
+class TesterTeamController(private val service: TesterService, private val invites: TesterInviteRepository) {
+    @GetMapping("/entries")
+    fun entries(@RequestHeader(TesterController.HEADER, required = false) token: String?) =
+        service.all(token?.let { runCatching { service.tester(it).id.toString() }.getOrNull() } ?: "")
+
+    @PutMapping("/entries")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun put(@RequestBody request: EntryRequest) = service.put(TesterEntry.TEAM, request)
+
+    /** Also what testers wrote, with their id as owner */
+    @DeleteMapping("/entries")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun remove(@RequestParam kind: EntryKind, @RequestParam ref: String, @RequestParam(defaultValue = TesterEntry.TEAM) owner: String) =
+        service.remove(owner, kind, ref)
+
+    @GetMapping("/invites")
+    fun invites() = service.invites()
+
+    @PostMapping("/invites")
+    fun invite(@RequestBody request: InviteRequest, user: Principal) = service.invite(request, user.name)
+
+    @DeleteMapping("/invites/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun removeInvite(@PathVariable id: UUID) = invites.deleteById(id)
+
+    @GetMapping("/testers")
+    fun testers() = service.testers()
+
+    @DeleteMapping("/testers/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun removeTester(@PathVariable id: UUID) = service.removeTester(id)
+}

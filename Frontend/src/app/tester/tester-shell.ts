@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { AdminStore } from './admin/admin-store';
+import { LIVE } from './tester-live';
 import { PLACES, Place, WORLDS, placeOf } from './tester-places';
 import { TesterStore } from './tester-store';
 
@@ -16,9 +17,9 @@ import { TesterStore } from './tester-store';
       @if (nav()) {
         <div class="t-side">
           <div class="t-brand"><img src="tester/logo.webp" alt="" /><span>OpenHD</span></div>
-          <nav class="t-worlds" [attr.aria-label]="store.l('Area', 'Bereich')">
-            @for (w of worlds; track w.id) { <a [routerLink]="w.link" [attr.aria-current]="place().world === w.id ? 'true' : null"><i class="bi {{ w.icon }}" aria-hidden="true"></i><span>{{ store.t(w.label) }}</span></a> }
-          </nav>
+          @if (worlds().length) { <nav class="t-worlds" [attr.aria-label]="store.l('Area', 'Bereich')">
+            @for (w of worlds(); track w.id) { <a [routerLink]="w.link" [attr.aria-current]="place().world === w.id ? 'true' : null"><i class="bi {{ w.icon }}" aria-hidden="true"></i><span>{{ store.t(w.label) }}</span></a> }
+          </nav> }
           <nav class="t-nav" [attr.aria-label]="store.l('Pages', 'Seiten')">
             @for (x of items(); track x.link) {
               <a class="t-navitem n-{{ x.topic }}" [class.on]="x === place()" [attr.aria-current]="x === place() ? 'page' : null" [routerLink]="x.link"><i class="bi {{ x.icon }}" aria-hidden="true"></i><span>{{ store.t(x.label) }}</span>@if (count(x); as n) { <b class="t-count">{{ n }}</b> }</a>
@@ -41,7 +42,9 @@ import { TesterStore } from './tester-store';
         }
         <router-outlet />
         <footer class="t-foot">
-          <span>{{ store.l('Preview. Nothing is sent.', 'Vorschau. Es wird nichts gesendet.') }}</span>
+          @if (!mode) { <span>{{ store.l('Preview. Nothing is sent.', 'Vorschau. Es wird nichts gesendet.') }}</span> }
+          @else if (store.live.problem() === 'offline') { <span role="status"><i class="bi bi-cloud-slash" aria-hidden="true"></i> {{ store.l('No connection. We will send it later.', 'Keine Verbindung. Wird später gesendet.') }}</span> }
+          @else if (store.live.problem() === 'refused') { <span role="alert">{{ store.l('Something could not be saved. Please tell the team.', 'Etwas konnte nicht gespeichert werden. Bitte sag dem Team Bescheid.') }}</span> }
           <button type="button" (click)="store.set({ lang: store.s().lang === 'de' ? 'en' : 'de' })">{{ store.s().lang === 'de' ? 'English' : 'Deutsch' }}</button>
           @if (store.s().name) {
             @if (sure()) {
@@ -59,17 +62,19 @@ export class TesterShell {
   private readonly admin = inject(AdminStore);
   private readonly router = inject(Router);
   private readonly url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => e.urlAfterRedirects)), { initialValue: this.router.url });
-  readonly worlds = WORLDS;
+  readonly mode = LIVE;
+  /** Testers see no other areas. For admins, the real pages of Igor instead of the example ones. */
+  readonly worlds = computed(() => !LIVE ? WORLDS : !this.store.live.team() ? [] : WORLDS.map(w => w.id === 'admin' ? { ...w, link: '/images' } : w));
   private readonly here = computed(() => placeOf(this.url()));
   readonly place = computed(() => this.here().place);
   readonly sub = computed(() => this.here().sub);
   readonly worldName = computed(() => this.store.t(WORLDS.find(w => w.id === this.place().world)!.label));
   readonly nav = computed(() => this.place().world !== 'tester' || !!this.store.s().name && this.store.s().setups.length > 0);
-  readonly items = computed(() => PLACES.filter(p => p.world === this.place().world && (p.link !== '/test/admin/users' || this.admin.canManage())));
+  readonly items = computed(() => PLACES.filter(p => p.world === this.place().world && (LIVE || !p.live) && (p.link !== '/test/admin/users' || this.admin.canManage())));
   count(p: Place): number {
     return p.link === '/test' ? this.store.openMissions() : p.link === '/test/team/problems' ? this.store.all().filter(x => this.store.queue(x) === 'todo').length : 0;
   }
   /** Asked again on every page. */
   readonly sure = linkedSignal({ source: () => this.url(), computation: () => false });
-  restart(): void { this.sure.set(false); this.store.reset(); this.router.navigate(['/test/join']); }
+  async restart(): Promise<void> { this.sure.set(false); if (!await this.store.reset()) { this.store.live.problem.set('offline'); return; } this.router.navigate(['/test/join']); }
 }

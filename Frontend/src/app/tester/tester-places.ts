@@ -12,7 +12,7 @@ export const WORLDS: { id: World; link: string; icon: string; label: Text }[] = 
   { id: 'admin', link: '/test/admin', icon: 'bi-gear', label: x('Admin', 'Admin') },
 ];
 
-export interface Place { link: string; world: World; topic: Topic; icon: string; label: Text; hint: Text; sub?: { match: RegExp; label: Text }[]; }
+export interface Place { link: string; world: World; topic: Topic; icon: string; label: Text; hint: Text; /** Not in the demo. */ live?: boolean; sub?: { match: RegExp; label: Text }[]; }
 export const PLACES: Place[] = [
   { link: '/test', world: 'tester', topic: 'cockpit', icon: 'bi-compass', label: x('Cockpit', 'Cockpit'), hint: x('Your setup and what to do next', 'Dein Aufbau und was ansteht') },
   { link: '/test/problems', world: 'tester', topic: 'problems', icon: 'bi-exclamation-triangle', label: x('Problems', 'Probleme'), hint: x('Report something, follow your reports', 'Etwas melden, Meldungen verfolgen'),
@@ -25,6 +25,7 @@ export const PLACES: Place[] = [
   { link: '/test/team/tasks', world: 'team', topic: 'cockpit', icon: 'bi-crosshair', label: x('Requests', 'Aufträge'), hint: x('Ask testers to try something', 'Tester um etwas bitten') },
   { link: '/test/team/release', world: 'team', topic: 'release', icon: 'bi-rocket-takeoff', label: x('Release', 'Freigabe'), hint: x('Can this version go out?', 'Kann diese Version raus?') },
   { link: '/test/team/values', world: 'team', topic: 'measure', icon: 'bi-graph-up', label: x('Results', 'Messwerte'), hint: x('What testers measured', 'Was Tester gemessen haben') },
+  { link: '/test/team/testers', world: 'team', topic: 'hangar', icon: 'bi-person-plus', label: x('Testers', 'Tester'), hint: x('Invite people, see who joined', 'Leute einladen, sehen wer dabei ist'), live: true },
   { link: '/test/admin/images', world: 'admin', topic: 'admin', icon: 'bi-hdd-stack', label: x('Images', 'Images'), hint: x('What people can download', 'Was man herunterladen kann'),
     sub: [{ match: /^new$/, label: x('New image', 'Neues Image') }, { match: /./, label: x('Edit image', 'Image bearbeiten') }] },
   { link: '/test/admin/categories', world: 'admin', topic: 'admin', icon: 'bi-tags', label: x('Categories', 'Kategorien'), hint: x('How images are grouped', 'Wie Images gruppiert sind') },

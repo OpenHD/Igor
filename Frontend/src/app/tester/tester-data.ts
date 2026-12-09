@@ -1,4 +1,4 @@
-// Example data for the tester mockup. Nothing here comes from a backend.
+// Devices, words and, for the demo, example data. With a real Igor, goLive removes the examples.
 export type Lang = 'en' | 'de';
 export type Text = Record<Lang, string>;
 export type Area = 'picture' | 'radio' | 'telemetry' | 'recording' | 'start' | 'ui' | 'other';
@@ -41,7 +41,7 @@ export const DETAILS: DetailKind[] = [
 /** A report that is being written. */
 export interface Draft { text: string; areas: Area[]; harm: Harm | ''; details: Detail[]; files: string[]; setups: string[]; }
 
-export interface Version { id: string; label: Text; date: Text; news: Text[]; }
+export interface Version { id: string; label: Text; date: Text; news: Text[]; stable?: boolean; files?: { name: string; url: string }[]; }
 export const VERSIONS: Version[] = [
   {
     id: '12', label: x('Test version 12', 'Testversion 12'), date: x('5 December', '5. Dezember'),
@@ -52,7 +52,7 @@ export const VERSIONS: Version[] = [
     id: '11', label: x('Test version 11', 'Testversion 11'), date: x('23 November', '23. November'),
     news: [x('New status sidebar', 'Neue Statusleiste')],
   },
-  { id: '2.6.4', label: x('Stable 2.6.4', 'Stabil 2.6.4'), date: x('May 2025', 'Mai 2025'), news: [] },
+  { id: '2.6.4', label: x('Stable 2.6.4', 'Stabil 2.6.4'), date: x('May 2025', 'Mai 2025'), news: [], stable: true },
 ];
 
 /** What the team sets. Testers see the group and the sentence, never a colour code. */
@@ -257,3 +257,15 @@ export const EXAMPLE_USE: Record<string, Record<string, [number, number]>> = {
 /** 0 is the newest version, -1 is unknown. */
 export const age = (version: string): number => VERSIONS.findIndex(v => v.id === version);
 export const atLeast = (version: string, wanted: string): boolean => age(version) >= 0 && age(version) <= age(wanted);
+
+/** The newest stable version, which test versions are compared with. */
+export const stableVersion = (): string => VERSIONS.find(v => v.stable)?.id ?? '';
+
+/** No more examples, but the real versions. */
+export function goLive(versions: Version[]): void {
+  VERSIONS.splice(0, VERSIONS.length, ...versions);
+  if (!VERSIONS.length) VERSIONS.push({ id: 'dev', label: x('Development version', 'Entwicklungsversion'), date: x('No test version yet', 'Noch keine Testversion'), news: [] });
+  for (const list of [PROBLEMS, POSTS, TASKS, TASK_ANSWERS]) list.length = 0;
+  for (const v of Object.keys(EXAMPLE_USE)) delete EXAMPLE_USE[v];
+  for (const b of BENCHMARKS) b.samples = {};
+}

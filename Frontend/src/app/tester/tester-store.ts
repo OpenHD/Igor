@@ -1,6 +1,8 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
+import { LIVE, TesterLive } from './tester-live';
+import { Entry, Kind, keyOf, newId, timeOf } from './tester-sync';
 
 interface Report { id: string; used: Snapshot; /** The same with other setups. */ also?: Snapshot[]; area: Area; areas?: Area[]; text: string; file: string; flight?: boolean; harm?: Harm | ''; details?: Detail[]; files?: string[]; }
 const allUsed = (r: Report): Snapshot[] => [r.used, ...(r.also ?? [])];
@@ -12,14 +14,14 @@ export interface Mission { id: string; kind: 'update' | 'need' | 'check' | 'task
 export interface Evidence { yes: boolean; facets: string[]; }
 export type Queue = 'todo' | 'waiting' | 'later' | 'done';
 interface Measurement { used: Snapshot; radio: Radio; benchmark: string; value: number; at?: number; }
-interface State {
+export interface State {
   lang: Lang; name: string; stations: Station[]; setups: Setup[]; active: string;
   works: string[]; meToo: string[]; checks: Record<string, 'yes' | 'no'>;
   reports: Report[]; posts: Post[]; measurements: Measurement[]; radio: Radio; hintClosed: boolean;
   states: Record<string, TeamState>; merged: Record<string, string>; warnings: Record<string, string>;
   tasks: Task[]; closedTasks: string[]; taskAnswers: TaskAnswer[]; draft: Draft | null; teamProblems: Problem[];
 }
-const KEY = 'igor-tester-mockup-4', OLD_KEYS = ['igor-tester-mockup-3', 'igor-tester-mockup-2'];
+const KEY = LIVE ? 'igor-tester' : 'igor-tester-mockup-4', OLD_KEYS = LIVE ? [] : ['igor-tester-mockup-3', 'igor-tester-mockup-2'];
 const copy = (s: Station): Station => ({ ...s, modules: [...s.modules], parts: s.parts?.map(p => ({ ...p })) });
 
 function fresh(): State {
@@ -39,10 +41,12 @@ function load(): State {
   } catch { return fresh(); }
 }
 
-/** Mockup state: lives in this browser only, nothing is sent anywhere. */
+/** What this tester has and said, kept in this browser. With a real Igor, TesterLive sends the second part. */
 @Injectable({ providedIn: 'root' })
 export class TesterStore {
   readonly s = signal<State>(load());
+  readonly live = inject(TesterLive);
+  private of(kind: Kind): Entry[] { return this.live.others().filter(e => e.kind === kind); }
   readonly setup = computed(() => this.s().setups.find(x => x.id === this.s().active) ?? this.s().setups[0]);
   readonly used = computed<Snapshot | null>(() => this.setup() ? this.parts(this.setup()) : null);
   /** Identifies hardware and versions, so feedback starts over when something is swapped. */
@@ -50,17 +54,22 @@ export class TesterStore {
     const u = this.used();
     return u ? this.keyOf(u) : '';
   });
-  private keyOf(u: Snapshot): string { return `${u.air.id}/${u.ground.id}:${hardwareKey(u)}:${u.air.camera}:${u.air.version}/${u.ground.version}`; }
+  private keyOf(u: Snapshot): string { return keyOf(u); }
   readonly works = computed(() => this.s().works.includes(this.key()));
   /** Example problems and own reports, with what the team last set. */
   readonly all = computed<Problem[]>(() => [
-    ...this.s().reports.map(r => ({ id: r.id, devices: [...new Set(allUsed(r).flatMap(u => [u.air.device, u.ground.device]))], area: r.area, areas: r.areas, harm: r.harm, details: r.details, status: 'open' as Status, text: { en: r.text || r.file, de: r.text || r.file }, mine: true, flight: r.flight, block: r.flight })),
+    ...this.s().reports.map(r => this.fromReport(r, true)),
+    ...this.of('REPORT').map(e => this.fromReport({ ...e.body, id: e.ref }, false)),
     ...this.s().teamProblems,
     ...PROBLEMS,
   ].filter(p => !this.s().merged[p.id]).map((p: Problem) => {
     const { ask, asked: _, title, ...rest } = this.s().states[p.id] ?? {};
     return { ...p, ...rest, text: title ? { en: title, de: title } : p.text, ask: ask === undefined ? p.ask : ask ? { en: ask, de: ask } : undefined };
   }));
+  private fromReport(r: Report, mine: boolean): Problem {
+    const text = r.text || r.file;
+    return { id: r.id, devices: [...new Set(allUsed(r).flatMap(u => [u.air.device, u.ground.device]))], area: r.area, areas: r.areas, harm: r.harm, details: r.details, status: 'open', text: { en: text, de: text }, mine, flight: r.flight, block: r.flight };
+  }
   readonly problems = computed(() => {
     const u = this.used();
     return u ? this.all().filter(p => this.s().reports.some(r => this.resolve(r.id) === p.id && this.mine(r.id, u)) || !p.mine && ( p.devices.includes(u.air.device) || p.devices.includes(u.ground.device))) : [];
@@ -84,7 +93,8 @@ export class TesterStore {
   /** The sentence under a problem: the team's question, else what the state means. */
   say(p: Problem): string { return p.ask ? this.t(p.ask) : this.t(STATUSES[p.status].say).replace('{v}', this.inline(this.fixIn(p))); }
   fixIn(p: Problem): string { return p.fixIn ?? VERSIONS[0].id; }
-  confirmed(p: Problem): number { return POSTS.filter(x => x.problem === p.id && x.kind === 'fixed').length + (this.check(p) === 'yes' ? 1 : 0); }
+  confirmed(p: Problem): number { return POSTS.filter(x => x.problem === p.id && x.kind === 'fixed').length + (this.check(p) === 'yes' ? 1 : 0)
+    + new Set(this.of('CHECK').filter(e => this.resolve(e.body.problem) === p.id && e.body.value === 'yes').map(e => e.who)).size; }
   isDone(p: Problem): boolean { return p.status === 'confirmed' || STATUSES[p.status].group === 'test' && this.confirmed(p) >= CONFIRMATIONS; }
   team(id: string, patch: TeamState): void {
     const asked = patch.status || patch.ask ? { asked: Date.now() } : {};
@@ -104,7 +114,7 @@ export class TesterStore {
   unmerge(id: string): void { const merged = { ...this.s().merged }; delete merged[id]; this.set({ merged }); }
   mergedInto(id: string): { id: string; text: string }[] {
     return Object.keys(this.s().merged).filter(k => this.s().merged[k] === id).map(k => {
-      const r = this.s().reports.find(x => x.id === k), p = [...this.s().teamProblems, ...PROBLEMS].find(x => x.id === k);
+      const r = this.s().reports.find(x => x.id === k) ?? this.of('REPORT').find(x => x.ref === k)?.body as Report | undefined, p = [...this.s().teamProblems, ...PROBLEMS].find(x => x.id === k);
       return { id: k, text: r ? r.text || r.file : p ? this.t(p.text) : k };
     });
   }
@@ -132,10 +142,10 @@ export class TesterStore {
   }
   taskResults(id: string) {
     return [...TASK_ANSWERS.filter(x => x.task === id).map(x => ({ value: x.value, text: this.t(x.text), used: x.used })),
-      ...this.s().taskAnswers.filter(x => x.task === id).map(x => ({ value: x.value, text: x.text, used: this.usedText(x.used) }))];
+      ...[...this.s().taskAnswers, ...this.of('TASK_ANSWER').map(e => e.body as TaskAnswer)].filter(x => x.task === id).map(x => ({ value: x.value, text: x.text, used: this.usedText(x.used) }))];
   }
   private measuredSince(task: Task): boolean {
-    const made = Number(task.id.slice(1)), u = this.used()!;
+    const made = timeOf(task.id), u = this.used()!;
     return this.s().measurements.some(m => m.benchmark === task.kind && this.keyOf(m.used) === this.keyOf(u) && (m.at ?? 0) >= (made > 1000 ? made : 0));
   }
   readonly missions = computed<Mission[]>(() => {
@@ -148,7 +158,7 @@ export class TesterStore {
     for (const p of this.inGroup('need')) {
       const since = this.s().states[p.id]?.asked ?? 0;
       list.push({ id: p.id, kind: 'need', icon: 'bi-chat-dots', title: this.say(p), sub: this.t(p.text), problem: p, locked: '',
-        done: this.s().posts.some(x => !x.team && this.resolve(x.problem) === p.id && Number(x.id.slice(1)) > since) });
+        done: this.s().posts.some(x => !x.team && this.resolve(x.problem) === p.id && timeOf(x.id) > since) });
     }
     for (const p of this.inGroup('test')) list.push({ id: p.id, kind: 'check', icon: 'bi-arrow-repeat', title: this.t(p.text), sub: this.say(p), problem: p,
       done: !!this.check(p), locked: this.hasFix(p) ? '' : install(this.fixIn(p)) });
@@ -177,6 +187,11 @@ export class TesterStore {
       for (const c of Object.keys(this.s().checks).filter(said)) own.set(key, { yes: this.s().checks[c] === 'no', facets: facets(x) });
     }
     for (const x of this.s().posts) if (here(x.problem) && x.used && !x.team && [...yes, ...no].includes(x.kind)) own.set(this.keyOf(x.used), { yes: yes.includes(x.kind), facets: facets(x.used) });
+    const voice = (e: Entry, u: Snapshot, agrees: boolean) => own.set(`${e.who} ${keyOf(u)}`, { yes: agrees, facets: facets(u) });
+    for (const e of this.of('REPORT').filter(y => here(y.ref))) for (const u of allUsed(e.body)) voice(e, u, true);
+    for (const e of this.of('ME_TOO').filter(y => here(y.body.problem))) voice(e, e.body.used, true);
+    for (const e of this.of('CHECK').filter(y => here(y.body.problem))) voice(e, e.body.used, e.body.value === 'no');
+    for (const e of this.of('POST').filter(y => here(y.body.problem) && y.body.kind !== 'note')) voice(e, e.body.used, yes.includes(e.body.kind));
     return [...POSTS.filter(x => here(x.problem) && !x.team && x.kind !== 'note').map(x => ({ yes: yes.includes(x.kind), facets: parse(x.used) })), ...own.values()];
   }
   affected(id: string): number { return this.evidence(id).filter(x => x.yes).length; }
@@ -186,7 +201,8 @@ export class TesterStore {
     return DEVICES.map(device => {
       const [said, downloads] = EXAMPLE_USE[version]?.[device] ?? [0, 0];
       const me = this.s().setups.map(x => this.parts(x)).some(u => this.s().works.includes(this.keyOf(u)) && [u.air, u.ground].some(y => y.device === device && y.version === version));
-      const works = said + (me ? 1 : 0);
+      const runs = (u: Snapshot) => [u.air, u.ground].some(y => y.device === device && y.version === version);
+      const works = said + (me ? 1 : 0) + new Set(this.of('WORKS').filter(e => runs(e.body.used)).map(e => e.who)).size;
       const open = this.all().filter(p => p.devices.includes(device) && this.queue(p) !== 'done');
       const blockers = open.filter(p => p.block);
       return { device, works, downloads, open: open.length, blockers, missing: Math.max(0, WORKS_NEEDED - works), ready: !blockers.length && works >= WORKS_NEEDED };
@@ -194,14 +210,20 @@ export class TesterStore {
   }
   readonly contributed = computed(() => {
     const s = this.s();
-    return s.works.length + s.meToo.length + s.reports.length + s.posts.length + s.measurements.length + Object.keys(s.checks).length + s.taskAnswers.length > 0;
+    return s.works.length + s.meToo.length + s.reports.length + s.posts.filter(x => !x.team).length + s.measurements.length + Object.keys(s.checks).length + s.taskAnswers.length > 0;
   });
 
   constructor() {
     effect(() => {
       const value = JSON.stringify(this.s());
       try { localStorage.setItem(KEY, value); } catch { /* private mode: keep it in memory */ }
+      if (LIVE) this.live.changed();
     });
+    if (!LIVE) return;
+    const router = inject(Router);
+    this.live.connect({ get: () => this.s(), set: patch => this.set(patch), removed: () => { this.clear(); router.navigate(['/test/join']); } });
+    // Another tab changed something. What the team said always comes from Igor, never from another tab.
+    addEventListener('storage', e => { if (e.key === KEY && e.newValue) { this.live.otherTab(); const s = load(); this.s.set({ ...s, ...this.teamPart(s) }); } });
   }
 
   parts(setup: Setup): Snapshot {
@@ -220,7 +242,7 @@ export class TesterStore {
   station(x: Station): string { return `${x.device} · ${this.modules(x)}`; }
   /** In the middle of a sentence. */
   inline(id: string): string { const n = this.versionName(id); return this.s().lang === 'en' ? n.charAt(0).toLowerCase() + n.slice(1) : n; }
-  versionName(id: string): string { return id === UNKNOWN ? this.word(id) : this.t((VERSIONS.find(v => v.id === id) ?? VERSIONS[0]).label); }
+  versionName(id: string): string { const v = VERSIONS.find(x => x.id === id); return v ? this.t(v.label) : this.word(id); }
   /** "Test version 12" or, if the two sides differ, both. */
   versionsText(u: Snapshot): string {
     return u.air.version === u.ground.version ? this.versionName(u.air.version)
@@ -262,7 +284,18 @@ export class TesterStore {
   t(text: Text): string { return text[this.s().lang]; }
   l(en: string, de: string): string { return this.s().lang === 'de' ? de : en; }
   set(patch: Partial<State>): void { this.s.update(s => ({ ...s, ...patch })); }
-  reset(): void { this.s.set({ ...fresh(), lang: this.s().lang }); }
+  private clear(): void { const s = { ...fresh(), lang: this.s().lang }; this.s.set(LIVE ? { ...s, ...this.teamPart(s) } : s); }
+  /** What belongs to the team and not to this tester: never lost when a tester starts over. */
+  private teamPart(own: State): Partial<State> {
+    const { states, merged, warnings, tasks, closedTasks, teamProblems, posts } = this.s();
+    return { states, merged, warnings, tasks, closedTasks, teamProblems, posts: [...own.posts.filter(p => !p.team), ...posts.filter(p => p.team)] };
+  }
+  /** False if Igor could not be reached. */
+  async reset(): Promise<boolean> {
+    if (LIVE && !await this.live.leave()) return false;
+    this.clear();
+    return true;
+  }
 
   private toggle(list: string[], id: string): string[] { return list.includes(id) ? list.filter(i => i !== id) : [...list, id]; }
   toggleWorks(): void { this.set({ works: this.toggle(this.s().works, this.key()) }); }
@@ -285,11 +318,11 @@ export class TesterStore {
       details: d.details.map(x => ({ ...x, text: x.text.trim() })).filter(x => x.text) };
     if (id) { this.set({ reports: this.s().reports.map(r => r.id === id ? { ...r, ...common } : r) }); return; }
     const setups = this.s().setups.filter(x => d.setups.includes(x.id)), [used, ...also] = (setups.length ? setups : [this.setup()]).map(x => this.freeze(this.parts(x)));
-    this.set({ draft: null, reports: [...this.s().reports, { id: `r${Date.now()}`, used, also, ...common }] });
+    this.set({ draft: null, reports: [...this.s().reports, { id: newId('r'), used, also, ...common }] });
   }
   withdraw(id: string): void { this.set({ reports: this.s().reports.filter(r => r.id !== id), posts: this.s().posts.filter(x => x.problem !== id) }); }
   addProblem(p: Omit<Problem, 'id' | 'status'>): string {
-    const id = `q${Date.now()}`;
+    const id = newId('q');
     this.set({ teamProblems: [{ ...p, id, status: 'open' }, ...this.s().teamProblems] });
     return id;
   }
@@ -310,7 +343,9 @@ export class TesterStore {
     const posts = [
       ...POSTS.filter(x => this.resolve(x.problem) === id).map((x, i) => ({ id: `${id}-${i}`, name: x.name, kind: x.kind, text: this.t(x.text), file: '', used: x.used, extras: [] as string[], team: !!x.team, own: false })),
       ...this.s().posts.filter(x => this.resolve(x.problem) === id).map(x => ({ ...x, name: x.team ? 'OpenHD Team' : this.s().name, used: x.used ? this.usedText(x.used) : '', extras: x.used ? this.extras(x.used) : [], team: !!x.team, own: !x.team })),
+      ...this.of('POST').filter(e => this.resolve(e.body.problem) === id).map(e => ({ id: e.ref, name: e.name, kind: e.body.kind as PostKind, text: e.body.text as string, file: '', used: this.usedText(e.body.used), extras: this.extras(e.body.used), team: false, own: false })),
     ];
+    if (LIVE) posts.sort((a, b) => timeOf(a.id) - timeOf(b.id));
     return { problem, title: this.t(problem.text), test: this.hasFix(problem), mine: this.s().reports.find(x => x.id === id), posts };
   }
   replies(id: string): string {
@@ -318,11 +353,11 @@ export class TesterStore {
     return n ? `${n} ${n === 1 ? this.l('reply', 'Antwort') : this.l('replies', 'Antworten')}` : this.l('No replies yet', 'Noch keine Antworten');
   }
   teamReply(problem: string, text: string): void {
-    this.set({ posts: [...this.s().posts, { id: `t${Date.now()}`, problem, kind: 'note', text, file: '', team: true }] });
+    this.set({ posts: [...this.s().posts, { id: newId('t'), problem, kind: 'note', text, file: '', team: true }] });
   }
   reply(address: string, kind: PostKind, text: string, file: string): void {
     const id = this.resolve(address);
-    this.set({ posts: [...this.s().posts, { id: `t${Date.now()}`, problem: id, kind, text, file, used: this.snapshot() }] });
+    this.set({ posts: [...this.s().posts, { id: newId('t'), problem: id, kind, text, file, used: this.snapshot() }] });
     const p = this.all().find(x => x.id === id)!;
     if (kind === 'same' || kind === 'but') this.addMeToo(p);
     if (kind === 'not' && this.isMeToo(p)) this.toggleMeToo(p);
@@ -330,6 +365,8 @@ export class TesterStore {
     if (kind === 'almost' || kind === 'broken') this.answer(p, 'no');
   }
   removePost(id: string): void { this.set({ posts: this.s().posts.filter(x => x.id !== id) }); }
+  /** Of everyone. */
+  readonly measurements = computed<Measurement[]>(() => [...this.s().measurements, ...this.of('MEASUREMENT').map(e => e.body as Measurement)]);
   /** What this tester last measured with exactly the current units. */
   last(benchmark: string): number | undefined {
     const u = this.used()!;
@@ -341,11 +378,16 @@ export class TesterStore {
     const same = (x: Radio) => x.width === r.width && x.mcs === r.mcs;
     const camera = (c: string) => !b.needsCamera || c === u.air.camera;
     return [...(hardware === EXAMPLE_HARDWARE && same(EXAMPLE_RADIO) && camera(EXAMPLE_CAMERA) ? b.samples[version] ?? [] : []),
-      ...this.s().measurements.filter(m => m.benchmark === b.id && same(m.radio) && hardwareKey(m.used) === hardware && camera(m.used.air.camera)
+      ...this.measurements().filter(m => m.benchmark === b.id && same(m.radio) && hardwareKey(m.used) === hardware && camera(m.used.air.camera)
         && m.used.air.version === version && m.used.ground.version === version).map(m => m.value)];
   }
 }
 
+/** Before the first page: the real versions and what others said. */
+export const startGuard: CanActivateFn = () => { inject(TesterStore); return inject(TesterLive).start().then(() => true); };
+export const teamGuard: CanActivateFn = () => !LIVE || inject(TesterLive).team() || inject(Router).createUrlTree(['/login']);
+/** Igor has real pages for this. */
+export const demoGuard: CanActivateFn = () => !LIVE || inject(Router).createUrlTree(['/images']);
 export const joinedGuard: CanActivateFn = () => {
   const s = inject(TesterStore).s();
   const router = inject(Router);

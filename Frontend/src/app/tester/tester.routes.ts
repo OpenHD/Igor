@@ -20,10 +20,11 @@ import { AdminUsers } from './admin/admin-users';
 import { TeamRelease } from './team/team-release';
 import { TeamTasks } from './team/team-tasks';
 import { TeamValues } from './team/team-values';
-import { joinedGuard, namedGuard, newGuestGuard } from './tester-store';
+import { joinedGuard, namedGuard, newGuestGuard, demoGuard, startGuard, teamGuard } from './tester-store';
+import { TeamTesters } from './team/team-testers';
 
 export const testerRoutes: Routes = [{
-  path: '', title: 'OpenHD Test', component: TesterShell, children: [
+  path: '', title: 'OpenHD Test', component: TesterShell, canActivate: [startGuard], children: [
     { path: '', pathMatch: 'full', component: TesterHome, canActivate: [joinedGuard] },
     { path: 'join', component: TesterJoin, canActivate: [newGuestGuard] },
     { path: 'join/:code', component: TesterJoin, canActivate: [newGuestGuard] },
@@ -34,24 +35,25 @@ export const testerRoutes: Routes = [{
     { path: 'problems/:id/edit', component: TesterProblem, canActivate: [joinedGuard] },
     { path: 'problems/:id', component: TesterThread, canActivate: [joinedGuard] },
     { path: 'measure', component: TesterMeasure, canActivate: [joinedGuard] },
-    // For developers. In the real thing only for people with that role.
+    // For developers, with a real Igor only for admins.
     { path: 'team', pathMatch: 'full', redirectTo: 'team/problems' },
-    { path: 'team/problems', component: TeamProblems },
-    { path: 'team/problems/new', component: TeamProblemEdit },
-    { path: 'team/problems/:id/edit', component: TeamProblemEdit },
-    { path: 'team/problems/:id', component: TeamProblems },
-    { path: 'team/tasks', component: TeamTasks },
-    { path: 'team/release', component: TeamRelease },
-    { path: 'team/values', component: TeamValues },
-    // What Igor can do today: images, categories, lists, users.
+    { path: 'team/testers', component: TeamTesters, canActivate: [teamGuard] },
+    { path: 'team/problems', component: TeamProblems, canActivate: [teamGuard] },
+    { path: 'team/problems/new', component: TeamProblemEdit, canActivate: [teamGuard] },
+    { path: 'team/problems/:id/edit', component: TeamProblemEdit, canActivate: [teamGuard] },
+    { path: 'team/problems/:id', component: TeamProblems, canActivate: [teamGuard] },
+    { path: 'team/tasks', component: TeamTasks, canActivate: [teamGuard] },
+    { path: 'team/release', component: TeamRelease, canActivate: [teamGuard] },
+    { path: 'team/values', component: TeamValues, canActivate: [teamGuard] },
+    // Only in the demo: what Igor can do today: images, categories, lists, users.
     { path: 'admin', pathMatch: 'full', redirectTo: 'admin/images' },
-    { path: 'admin/login', component: AdminLogin },
-    { path: 'admin/images', component: AdminImages, canActivate: [adminGuard] },
-    { path: 'admin/images/new', component: AdminImageEdit, canActivate: [adminGuard] },
-    { path: 'admin/images/:id', component: AdminImageEdit, canActivate: [adminGuard] },
-    { path: 'admin/categories', component: AdminCategories, canActivate: [adminGuard] },
-    { path: 'admin/lists', component: AdminLists, canActivate: [adminGuard] },
-    { path: 'admin/users', component: AdminUsers, canActivate: [adminGuard, usersGuard] },
+    { path: 'admin/login', component: AdminLogin, canActivate: [demoGuard] },
+    { path: 'admin/images', component: AdminImages, canActivate: [demoGuard, adminGuard] },
+    { path: 'admin/images/new', component: AdminImageEdit, canActivate: [demoGuard, adminGuard] },
+    { path: 'admin/images/:id', component: AdminImageEdit, canActivate: [demoGuard, adminGuard] },
+    { path: 'admin/categories', component: AdminCategories, canActivate: [demoGuard, adminGuard] },
+    { path: 'admin/lists', component: AdminLists, canActivate: [demoGuard, adminGuard] },
+    { path: 'admin/users', component: AdminUsers, canActivate: [demoGuard, adminGuard, usersGuard] },
     { path: '**', redirectTo: '' },
   ],
 }];

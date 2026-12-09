@@ -4,6 +4,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { UNKNOWN } from './tester-data';
 import { TesterSpecs } from './tester-specs';
+import { LIVE } from './tester-live';
 import { Mission, TesterStore } from './tester-store';
 
 /** The cockpit: the setup on top, one list of things to do below. */
@@ -94,7 +95,8 @@ import { Mission, TesterStore } from './tester-store';
         <p class="t-quiet">{{ store.t(store.best().date) }} · {{ store.outdated() || store.alarm() ? store.l('Available', 'Verfügbar') : store.l('You have the newest version', 'Du hast die neueste Version') }}</p>
         <ul>@for (n of store.best().news; track n.en) { <li>{{ store.t(n) }}</li> }</ul>
         <div class="t-loads">
-          @for (d of downloads(); track d) { <button type="button" class="t-btn t-second" (click)="loaded.set(d)"><i class="bi bi-download" aria-hidden="true"></i> {{ d }}</button> }
+          @if (live) { @for (f of store.best().files ?? []; track f.url) { <a class="t-btn t-second" [href]="f.url"><i class="bi bi-download" aria-hidden="true"></i> {{ f.name }}</a> } }
+          @else { @for (d of downloads(); track d) { <button type="button" class="t-btn t-second" (click)="loaded.set(d)"><i class="bi bi-download" aria-hidden="true"></i> {{ d }}</button> } }
           @if (store.outdated() || store.alarm()) { <button type="button" class="t-btn t-primary" (click)="store.installed()">{{ store.l('I installed it on both units', 'Auf beiden Geräten installiert') }}</button> }
         </div>
         <p class="t-note" aria-live="polite">@if (loaded()) { {{ store.l('The download would start now.', 'Jetzt würde der Download starten.') }} }</p>
@@ -110,6 +112,7 @@ import { Mission, TesterStore } from './tester-store';
 })
 export class TesterHome {
   readonly store = inject(TesterStore);
+  readonly live = LIVE;
   readonly loaded = signal('');
   readonly note = signal('');
   private readonly route = inject(ActivatedRoute);

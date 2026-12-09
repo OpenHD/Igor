@@ -87,3 +87,15 @@ Needs docker, [k3d](https://k3d.io) and kubectl. Reachable from this computer on
 
 Database backups, HTTPS (ingress/cert-manager), image names and registry, host name,
 managed secrets, and a restore/upgrade plan for PostgreSQL.
+
+## Testers
+
+The pages under `/test` are connected to Igor in a production build; a development server shows a demo with example
+data (`?live` or `?demo` switches for the browser tab).
+
+1. As an admin, open `/test/team/testers` and create an invitation link (valid for 60 days).
+2. Whoever opens it chooses a name and joins, without password or email. The access lives in that browser only.
+3. Testers see each other's names, setups and reports. Only admins act for the team. "Start over" deletes a tester with
+   all contributions.
+
+Versions to choose from are the published releases of the channels TESTING and RELEASE. Files cannot be attached yet.

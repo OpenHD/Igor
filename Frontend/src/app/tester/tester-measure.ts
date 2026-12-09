@@ -2,8 +2,9 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TesterSpecs } from './tester-specs';
+import { LIVE } from './tester-live';
 import { TesterStore } from './tester-store';
-import { BENCHMARKS, MCS, Radio, UNKNOWN, VERSIONS, WIDTHS, isWorse, median } from './tester-data';
+import { BENCHMARKS, MCS, Radio, UNKNOWN, VERSIONS, WIDTHS, isWorse, median, stableVersion } from './tester-data';
 
 @Component({
   selector: 'app-tester-measure',
@@ -35,7 +36,7 @@ import { BENCHMARKS, MCS, Radio, UNKNOWN, VERSIONS, WIDTHS, isWorse, median } fr
                 </tr>
               }
             </table>
-            <p class="t-quiet">{{ store.l('Example values', 'Beispielwerte') }}</p>
+            @if (!live) { <p class="t-quiet">{{ store.l('Example values', 'Beispielwerte') }}</p> }
           } @else {
             <p>{{ why() }}</p>
           }
@@ -76,7 +77,7 @@ export class TesterMeasure {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly params = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
-  readonly benchmarks = BENCHMARKS;
+  readonly benchmarks = BENCHMARKS; readonly live = LIVE;
   readonly raw = signal('');
   readonly bench = computed(() => BENCHMARKS.find(b => b.id === this.params().get('type')));
   readonly done = computed(() => this.params().has('saved') && this.value() !== null);
@@ -120,8 +121,8 @@ export class TesterMeasure {
   });
   readonly worse = computed(() => {
     const b = this.bench();
-    return !!b && this.known() && this.version() !== '2.6.4' &&
-      isWorse(this.store.values(b, this.version()), this.store.values(b, '2.6.4'), b);
+    return !!b && this.known() && !!stableVersion() && this.version() !== stableVersion() &&
+      isWorse(this.store.values(b, this.version()), this.store.values(b, stableVersion()), b);
   });
   readonly problemText = computed(() => `${this.store.t(this.bench()!.label)}: ${this.fmt(this.value()!)} ${this.bench()!.unit} (${this.setupText()})`);
 

@@ -1,0 +1,175 @@
+import { Injectable, inject, isDevMode, signal } from '@angular/core';
+import { ConfigService } from '../services/config.service';
+import { Version, goLive } from './tester-data';
+import type { State } from './tester-store';
+import { Entry, Kind, TEAM_KINDS, entriesOf, splitKey, teamState, without } from './tester-sync';
+
+/**
+ * Live: what testers say is sent to Igor. Demo: example data, nothing is sent. A development server shows the demo.
+ * ?demo or ?live at the end of an address switches, for this browser tab.
+ */
+export const LIVE: boolean = (() => {
+  if (typeof window === 'undefined') return false;
+  const q = new URLSearchParams(location.search), wish = q.has('demo') ? 'demo' : q.has('live') ? 'live' : '';
+  try {
+    if (wish) sessionStorage.setItem('igor-tester-mode', wish);
+    return (wish || sessionStorage.getItem('igor-tester-mode') || (isDevMode() ? 'demo' : 'live')) === 'live';
+  } catch { return (wish || (isDevMode() ? 'demo' : 'live')) === 'live'; }
+})();
+
+const TOKEN = 'igor-tester-token', SENT = 'igor-tester-sent', VERSIONS = 'igor-tester-versions';
+export interface Invite { id: string; code: string; label: string; expiresAt: string; joined: number; }
+export interface Member { id: string; name: string; invitedBy: string; createdAt: string; entries: number; }
+interface ServerVersion { id: string; stable: boolean; date: string; files: { name: string; imageId: string }[]; }
+interface Connected { get(): State; set(patch: Partial<State>): void; removed(): void; }
+const read = (key: string): string => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
+const write = (key: string, value: string): void => { try { value ? localStorage.setItem(key, value) : localStorage.removeItem(key); } catch { /* private mode */ } };
+
+/** The connection between the tester pages and Igor. Does nothing in the demo. */
+@Injectable({ providedIn: 'root' })
+export class TesterLive {
+  private readonly config = inject(ConfigService);
+  /** What other testers said. */
+  readonly others = signal<Entry[]>([]);
+  /** Logged in to Igor as an admin. */
+  readonly team = signal(false);
+  readonly problem = signal<'' | 'offline' | 'refused'>('');
+  private token = read(TOKEN);
+  /** What Igor has, as it was sent. Own entries are kept for the next visit. */
+  private sent = new Map<string, string>();
+  /** What the team said has been loaded once. Before that, a copy from the last visit must not be sent. */
+  private teamLoaded = false;
+  private store?: Connected;
+  private started?: Promise<void>;
+  private queue: Promise<unknown> = Promise.resolve();
+  private timer?: ReturnType<typeof setTimeout>;
+
+  connect(store: Connected): void { this.store = store; }
+  /** Once, before the first page is shown. */
+  start(): Promise<void> { return this.started ??= LIVE ? this.begin() : Promise.resolve(); }
+  private async begin(): Promise<void> {
+    this.loadSent();
+    await Promise.all([this.versions(), this.refresh()]);
+    setInterval(() => document.visibilityState === 'visible' && this.refresh(), 30_000);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
+  }
+  private async versions(): Promise<void> {
+    try { const r = await this.call('GET', '/tester/versions'); if (r.ok) write(VERSIONS, JSON.stringify(await r.json())); } catch { /* the last known ones */ }
+    let list: ServerVersion[] = [];
+    try { list = JSON.parse(read(VERSIONS) || '[]'); } catch { /* none yet */ }
+    const day = (d: string, lang: string) => new Date(d).toLocaleDateString(lang, { day: 'numeric', month: 'long', year: 'numeric' });
+    goLive(list.map((v): Version => ({ id: v.id, stable: v.stable, news: [], label: { en: `${v.stable ? 'Stable' : 'Test version'} ${v.id}`, de: `${v.stable ? 'Stabil' : 'Testversion'} ${v.id}` },
+      date: { en: day(v.date, 'en-GB'), de: day(v.date, 'de') }, files: v.files.map(f => ({ name: f.name, url: `${this.config.baseUrl}/download/image/id/${f.imageId}` })) })));
+  }
+
+  /** Not HttpClient: its interceptor would send a tester without access to the login of Igor. */
+  private call(method: string, path: string, body?: object, login = path.startsWith('/tester-team')): Promise<Response> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }, jwt = login ? read('auth_token') : '';
+    if (this.token) headers['X-Igor-Tester'] = this.token;
+    if (jwt) headers['Authorization'] = `Bearer ${jwt}`;
+    return fetch(this.config.apiBaseUrl + path, { method, headers, body: body && JSON.stringify(body) });
+  }
+  async join(code: string, name: string): Promise<'ok' | 'code' | 'name' | 'later'> {
+    try {
+      const r = await this.call('POST', '/tester/join', { code, name });
+      if (!r.ok) return r.status === 404 ? 'code' : r.status === 400 ? 'name' : 'later';
+      this.forget();
+      this.token = (await r.json()).token; write(TOKEN, this.token);
+      return 'ok';
+    } catch { return 'later'; }
+  }
+  /** Deletes everything this tester ever sent. */
+  async leave(): Promise<boolean> {
+    try {
+      // After what is still on its way, so that nothing arrives later.
+      return await this.run(async () => {
+        const r = this.token ? await this.call('DELETE', '/tester/me') : null;
+        if (r && !r.ok && r.status !== 401) return false;
+        this.forget();
+        return true;
+      });
+    } catch { return false; }
+  }
+  private forget(): void { this.token = ''; write(TOKEN, ''); for (const k of this.sent.keys()) if (!this.byTeam(k)) this.sent.delete(k); this.saveSent(); }
+  private byTeam(key: string): boolean { return TEAM_KINDS.includes(splitKey(key)[0]); }
+  private loadSent(): void { try { this.sent = new Map(JSON.parse(read(SENT) || '[]')); } catch { this.sent = new Map(); } }
+  private saveSent(): void { write(SENT, JSON.stringify([...this.sent].filter(([k]) => !this.byTeam(k)))); }
+  /** Another tab of this browser sent something. */
+  otherTab(): void { const team = [...this.sent].filter(([k]) => this.byTeam(k)); this.token = read(TOKEN); this.loadSent(); for (const [k, v] of team) this.sent.set(k, v); }
+
+  /** One after the other. */
+  private run<T>(job: () => Promise<T>): Promise<T> { const next = this.queue.then(job, job); this.queue = next.catch(() => undefined); return next; }
+  /** Something has changed here. */
+  changed(): void { clearTimeout(this.timer); this.timer = setTimeout(() => this.run(() => this.flush()), 300); }
+  refresh(): Promise<void> { return this.run(() => this.fetchAll()); }
+
+  private pending(): [string, string | null][] {
+    const want = entriesOf(this.store!.get(), this.sent), may = (k: string) => this.byTeam(k) ? this.team() : !!this.token;
+    return [...[...want].filter(([k, v]) => this.sent.get(k) !== v), ...[...this.sent.keys()].filter(k => !want.has(k)).map((k): [string, null] => [k, null])].filter(([k]) => may(k));
+  }
+  /** Sends what Igor does not have yet. False if something is still waiting. */
+  private async flush(): Promise<boolean> {
+    for (const [key, body] of this.pending()) {
+      const [kind, ref] = splitKey(key), base = this.byTeam(key) ? '/tester-team/entries' : '/tester/entries';
+      let r: Response;
+      try {
+        r = body === null ? await this.call('DELETE', `${base}?${new URLSearchParams({ kind, ref })}`) : await this.call('PUT', base, { kind, ref, body: JSON.parse(body) });
+      } catch { this.problem.set('offline'); return false; }
+      if (r.status === 401 || r.status === 403 && this.byTeam(key)) { this.denied(this.byTeam(key)); return false; }
+      if (r.status === 429 || r.status >= 500) { this.problem.set('offline'); return false; }
+      // Anything else will not get better by trying again.
+      if (!r.ok) { console.warn('Igor refused', key, r.status); this.problem.set('refused'); }
+      else if (this.problem() === 'offline') this.problem.set('');
+      if (body === null) this.sent.delete(key); else this.sent.set(key, body);
+      this.saveSent();
+    }
+    return true;
+  }
+  private denied(team: boolean): void {
+    if (team) { this.team.set(false); return; }
+    // Removed by the team
+    this.forget(); this.others.set([]); this.store!.removed();
+  }
+  private async fetchAll(): Promise<void> {
+    if (!await this.flush()) return;
+    let all: Entry[] | undefined;
+    try {
+      if (read('auth_token')) {
+        const r = await this.call('GET', '/tester-team/entries');
+        this.team.set(r.ok);
+        if (r.ok) all = await r.json();
+      } else this.team.set(false);
+      if (!all && this.token) {
+        const r = await this.call('GET', '/tester/entries');
+        if (r.status === 401) { this.denied(false); return; }
+        if (r.ok) all = await r.json();
+      }
+    } catch { this.problem.set('offline'); return; }
+    if (!all) return;
+    if (this.problem() === 'offline') this.problem.set('');
+    // Something was changed meanwhile: that goes first.
+    if (this.pending().some(([k]) => !this.byTeam(k) || this.teamLoaded)) { this.changed(); return; }
+    const mine = new Set(all.filter(e => e.mine).map(e => `${e.kind} ${e.ref}`));
+    const gone = this.token ? [...this.sent.keys()].filter(k => !this.byTeam(k) && !mine.has(k)) : [];
+    gone.forEach(k => this.sent.delete(k)); this.saveSent();
+    const s = this.store!.get();
+    const left = { ...s, ...(gone.length ? without(s, gone) : {}) };
+    const next = { ...left, ...teamState(all, left) };
+    for (const k of [...this.sent.keys()]) if (this.byTeam(k)) this.sent.delete(k);
+    for (const [k, v] of entriesOf(next, this.sent)) if (this.byTeam(k)) this.sent.set(k, v);
+    this.teamLoaded = true;
+    if (JSON.stringify(next) !== JSON.stringify(s)) this.store!.set(next);
+    this.others.set(all.filter(e => !e.mine && !TEAM_KINDS.includes(e.kind)));
+  }
+  // Invitations, for the team
+  private async ask<T>(method: string, path: string, body?: object): Promise<T> {
+    const r = await this.call(method, '/tester-team/' + path, body);
+    if (!r.ok) throw new Error(`${r.status}`);
+    return (r.status === 204 ? undefined : await r.json()) as T;
+  }
+  invites(): Promise<Invite[]> { return this.ask('GET', 'invites'); }
+  invite(label: string): Promise<Invite> { return this.ask('POST', 'invites', { label }); }
+  removeInvite(id: string): Promise<void> { return this.ask('DELETE', 'invites/' + id); }
+  members(): Promise<Member[]> { return this.ask('GET', 'testers'); }
+  async removeMember(id: string): Promise<void> { await this.ask('DELETE', 'testers/' + id); await this.refresh(); }
+}

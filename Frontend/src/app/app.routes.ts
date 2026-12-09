@@ -10,7 +10,7 @@ import { GraphqlGuard } from './guards/graphql.guard';
 
 export const routes: Routes = [
   { path: 'login', component: LoginComponent },
-  // Mockup of the tester pages (example data, no backend)
+  // For testers and the team. On a development server with example data, see tester-live.ts
   { path: 'test', loadChildren: () => import('./tester/tester.routes').then(m => m.testerRoutes) },
   {
     path: '',

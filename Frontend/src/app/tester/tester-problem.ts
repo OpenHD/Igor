@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TesterDetails } from './tester-details';
+import { LIVE } from './tester-live';
 import { TesterStore } from './tester-store';
 import { AREAS, Area, Draft, HARMS, Harm } from './tester-data';
 
@@ -43,11 +44,11 @@ import { AREAS, Area, Draft, HARMS, Harm } from './tester-data';
             <fieldset><legend>{{ store.l('With which setups?', 'Mit welchen Aufbauten?') }}</legend>
               <div class="t-chips">@for (x of store.s().setups; track x.id) { <button type="button" class="t-pick" [attr.aria-pressed]="d().setups.includes(x.id)" (click)="setup(x.id)">{{ store.setupName(x) }}</button> }</div></fieldset>
           }
-          <fieldset><legend>{{ store.l('Photos, videos, logs', 'Fotos, Videos, Logs') }}</legend>
+          @if (!live) { <fieldset><legend>{{ store.l('Photos, videos, logs', 'Fotos, Videos, Logs') }}</legend>
             <div class="t-chips">
               @for (f of d().files; track $index) { <span class="t-filechip"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ f }} <button type="button" class="t-icon" [attr.aria-label]="store.l('Remove', 'Entfernen') + ': ' + f" (click)="dropFile($index)"><i class="bi bi-x-lg" aria-hidden="true"></i></button></span> }
               <label class="t-add t-file"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ store.l('Add files', 'Dateien anhängen') }}<input type="file" multiple (change)="addFiles($event)" /></label>
-            </div></fieldset>
+            </div></fieldset> }
           <fieldset><legend>{{ store.l('Say more', 'Mehr dazu') }}</legend>
             <app-tester-details [details]="d().details" (detailsChange)="patch({ details: $event })" /></fieldset>
 
@@ -66,7 +67,7 @@ export class TesterProblem {
   readonly store = inject(TesterStore);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
-  readonly areas = AREAS; readonly harms = HARMS;
+  readonly areas = AREAS; readonly harms = HARMS; /** Files cannot be sent yet. */ readonly live = LIVE;
   /** Set when an own report is changed. */
   readonly id = this.route.snapshot.paramMap.get('id') ?? '';
   private readonly report = this.store.s().reports.find(r => r.id === this.id);

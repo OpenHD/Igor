@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { PostKind, STATUSES, Snapshot } from './tester-data';
 import { TesterSpecs } from './tester-specs';
+import { LIVE } from './tester-live';
 import { TesterStore } from './tester-store';
 
 /** One problem with everything people said about it. */
@@ -42,7 +43,7 @@ import { TesterStore } from './tester-store';
               [placeholder]="kind() === 'but' ? store.l('But what? One sentence is enough', 'Aber was? Ein Satz reicht') : store.l('Say more (optional)', 'Mehr dazu (freiwillig)')"></textarea>
             <small>{{ store.l('Sent along:', 'Wird mitgeschickt:') }} {{ used(store.used()!) }}@if (store.extras(store.used()!).length) { · {{ store.l('parts and notes', 'Teile und Anmerkungen') }} }</small>
             <div class="t-sendrow">
-              <label class="t-btn t-second t-file"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ file() || store.l('Photo, video or log', 'Foto, Video oder Log') }}<input type="file" (change)="pickFile($event)" /></label>
+              @if (!live) { <label class="t-btn t-second t-file"><i class="bi bi-paperclip" aria-hidden="true"></i> {{ file() || store.l('Photo, video or log', 'Foto, Video oder Log') }}<input type="file" (change)="pickFile($event)" /></label> }
               <button class="t-btn t-primary" type="submit" [disabled]="!ready()">{{ store.l('Send', 'Absenden') }}</button>
             </div>
           </form>
@@ -60,7 +61,7 @@ export class TesterThread {
   readonly kinds: PostKind[] = ['same', 'but', 'not'];
   readonly id = computed(() => this.store.resolve(this.params().get('id') ?? ''));
   readonly thread = computed(() => this.store.thread(this.id()));
-  readonly states = STATUSES;
+  readonly states = STATUSES; /** Files cannot be sent yet. */ readonly live = LIVE;
   readonly group = computed(() => { const p = this.thread()!.problem; return this.store.isDone(p) ? 'done' : STATUSES[p.status].group; });
   readonly groupName = computed(() => {
     const l = this.store.l.bind(this.store);
