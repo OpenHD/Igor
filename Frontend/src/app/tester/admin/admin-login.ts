@@ -46,9 +46,9 @@ export class AdminLogin {
     // The team pages ask Igor whether this is someone from the team.
     await this.tester.refresh();
     this.busy.set(false);
-    this.router.navigateByUrl(this.next.startsWith('/test/') && !this.next.startsWith('/test/admin/login') ? this.next : '/test/admin/images');
+    this.router.navigateByUrl(this.next.startsWith('/test/') && !this.next.startsWith('/test/admin/login') ? this.next : '/test/admin/catalog');
   }
-  pick(event: Event, id: string): void { event.preventDefault(); this.a.set({ me: id }); this.router.navigateByUrl(this.next.startsWith('/test/') ? this.next : '/test/admin/images'); }
+  pick(event: Event, id: string): void { event.preventDefault(); this.a.set({ me: id }); this.router.navigateByUrl(this.next.startsWith('/test/') ? this.next : '/test/admin/catalog'); }
 }
 
 /** Who is signed in, above every admin page. */

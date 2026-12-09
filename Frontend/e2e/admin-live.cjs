@@ -11,7 +11,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
 
  await p.goto(U+'/',{waitUntil:'networkidle'}); ok(/\/test\/admin\/login/.test(p.url()),'start page asks to sign in'); await noScroll('login'); await p.screenshot({path:S+'/admin-login.png'});
  await p.getByLabel('Username').fill('admin'); await p.getByLabel('Password').fill('wrong'); await btn('Sign in').click(); ok(await vis(p.getByText('Username or password is wrong')),'wrong password refused');
- await p.getByLabel('Password').fill(process.env.PW); await btn('Sign in').click(); await p.waitForURL('**/test/admin/images'); ok(true,'signed in');
+ await p.getByLabel('Password').fill(process.env.PW); await btn('Sign in').click(); await p.waitForURL('**/test/admin/catalog'); ok(true,'signed in, catalog first');
  await p.goto(U+'/categories'); await p.waitForURL('**/test/admin/categories'); ok(true,'old address leads to the new page');
 
  // Category

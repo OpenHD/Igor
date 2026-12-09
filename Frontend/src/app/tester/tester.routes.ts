@@ -10,7 +10,11 @@ import { TesterThread } from './tester-thread';
 import { TesterMeasure } from './tester-measure';
 import { TeamProblems } from './team/team-problems';
 import { TeamProblemEdit } from './team/team-problem-edit';
+import { AdminCatalog } from './admin/admin-catalog';
 import { AdminCategories } from './admin/admin-categories';
+import { AdminDevices } from './admin/admin-devices';
+import { AdminRules } from './admin/admin-rules';
+import { AdminStorage } from './admin/admin-storage';
 import { AdminImageEdit } from './admin/admin-image-edit';
 import { AdminImages } from './admin/admin-images';
 import { AdminLists } from './admin/admin-lists';
@@ -47,8 +51,12 @@ export const testerRoutes: Routes = [{
     { path: 'team/tasks', component: TeamTasks, canActivate: [teamGuard] },
     { path: 'team/release', component: TeamRelease, canActivate: [teamGuard] },
     { path: 'team/values', component: TeamValues, canActivate: [teamGuard] },
-    // What Igor manages: images, categories, lists, users, releases, statistics.
-    { path: 'admin', pathMatch: 'full', redirectTo: 'admin/images' },
+    // What Igor manages: the catalog with devices, storage and rules; releases, statistics, users; the older images, categories and lists.
+    { path: 'admin', pathMatch: 'full', redirectTo: 'admin/catalog' },
+    { path: 'admin/catalog', component: AdminCatalog, canActivate: [adminGuard] },
+    { path: 'admin/devices', component: AdminDevices, canActivate: [adminGuard] },
+    { path: 'admin/storage', component: AdminStorage, canActivate: [adminGuard] },
+    { path: 'admin/rules', component: AdminRules, canActivate: [adminGuard] },
     { path: 'admin/login', component: AdminLogin },
     { path: 'admin/images', component: AdminImages, canActivate: [adminGuard] },
     { path: 'admin/images/new', component: AdminImageEdit, canActivate: [adminGuard] },

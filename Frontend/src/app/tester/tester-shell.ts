@@ -23,7 +23,7 @@ import { TesterStore } from './tester-store';
           </nav> }
           <nav class="t-nav" [attr.aria-label]="store.l('Pages', 'Seiten')">
             @for (x of items(); track x.link) {
-              <a class="t-navitem n-{{ x.topic }}" [class.on]="x === place()" [attr.aria-current]="x === place() ? 'page' : null" [routerLink]="x.link"><i class="bi {{ x.icon }}" aria-hidden="true"></i><span>{{ store.t(x.label) }}</span>@if (count(x); as n) { <b class="t-count">{{ n }}</b> }</a>
+              <a class="t-navitem n-{{ x.topic }}" [class.on]="x === place()" [class.t-old]="x.old && x !== place()" [attr.aria-current]="x === place() ? 'page' : null" [routerLink]="x.link"><i class="bi {{ x.icon }}" aria-hidden="true"></i><span>{{ store.t(x.label) }}</span>@if (count(x); as n) { <b class="t-count">{{ n }}</b> }</a>
             }
           </nav>
         </div>

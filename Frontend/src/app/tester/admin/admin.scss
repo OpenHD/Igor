@@ -52,3 +52,15 @@
   .a-tokenform { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; > input { flex: 1 1 12rem; width: auto; } }
   .a-secret { padding: .8rem; border-left: 4px solid var(--green); background: var(--green-bg); input { margin-top: .4rem; } }
 }
+
+/* Catalog */
+.tester {
+  .a-wide { grid-column: 1 / -1; }
+  .a-entries li { padding-block: .5rem; > select { flex: 0 1 9rem; } > .a-stats { flex: 0 0 4rem; } }
+  .a-copies { display: flex; flex-wrap: wrap; gap: .2rem .8rem; .t-yes { color: var(--green); } .t-no { color: var(--red); } .t-wait { color: var(--amber); } }
+  small.t-no { color: var(--red); } small.t-wait { color: var(--amber); } small.t-yes { color: var(--green); }
+  .a-pinned { color: var(--amber); margin-left: .3rem; }
+  .a-upload { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .3rem .8rem; margin-bottom: .8rem; padding: .6rem .8rem; border-left: 4px solid var(--cy); background: #0c1d29; > .a-track { grid-column: 1; } .t-no { color: var(--red); } }
+  .a-objects { max-height: 24rem; overflow: auto; li { padding-block: .3rem; } }
+  .a-plan { margin-top: 1.6rem; display: grid; gap: .8rem; h2 { margin: 0; } .a-buttons { justify-content: flex-start; } }
+}

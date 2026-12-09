@@ -22,7 +22,9 @@
   .t-navitem { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 3.5rem; padding: 0 2px; font-size: .72rem; color: #b4c2cc;
     i { font-size: 1.2rem; line-height: 1.3; } span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .t-count { position: absolute; top: .1rem; left: calc(50% + .6rem); margin: 0; }
     &.on { background: color-mix(in srgb, var(--cy) 24%, #08141e); box-shadow: inset 0 3px 0 var(--cy); color: var(--ink); i { color: var(--cy); } } }
+  .t-navitem.t-old { display: none; }
   @media (min-width: 700px) {
+    .t-navitem.t-old { display: flex; }
     .t-side { position: fixed; z-index: 5; inset: 0 auto 0 0; width: var(--nav); display: flex; flex-direction: column; background: #08141e; border-right: 1px solid var(--line); overflow-y: auto; }
     .t-brand { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px 0; img { width: 34px; height: 34px; } span { display: none; font: 600 1.15rem var(--head); } }
     .t-worlds { flex-direction: column; a { flex: none; flex-direction: column; gap: 0; padding: .35rem 0; font-size: .75rem; } }
