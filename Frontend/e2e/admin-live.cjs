@@ -32,7 +32,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.goto(U+'/test/admin/users'); await btn('New user').click(); await p.getByLabel('Username').fill(name.toLowerCase()); await p.getByLabel('Password',{exact:true}).fill('secret123'); await btn('Save').click(); const u=p.locator('li',{hasText:name.toLowerCase()}); ok(await vis(u),'user created'); await noScroll('users');
  await u.getByRole('button',{name:/^New password/}).click(); await p.getByLabel(/New password for/).fill('secret456'); await btn('Set password').click(); ok(await vis(p.getByText('New password set for')),'password set');
  // Releases and statistics
- await p.goto(U+'/test/admin/releases'); await p.getByLabel('Name',{exact:true}).fill(name); await btn('Create token').click(); ok(await vis(p.getByText('copy it now')),'token created'); await noScroll('releases');
+ await p.goto(U+'/test/admin/ci'); await p.getByLabel('Name',{exact:true}).fill(name); await btn('Create token').click(); ok(await vis(p.getByText('copy it now')),'token created'); await noScroll('ci');
  const tok=p.locator('li',{hasText:name}); await tok.getByRole('button').click(); await tok.getByRole('button').click(); await p.waitForTimeout(800); ok(!await p.locator('li',{hasText:name}).count(),'token revoked');
  await p.goto(U+'/test/admin/stats'); ok(await vis(p.getByText('Downloads per day')),'statistics'); await noScroll('statistics'); await p.screenshot({path:S+'/admin-stats.png'});
  // The team pages need no second login
