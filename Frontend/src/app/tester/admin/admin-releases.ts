@@ -1,9 +1,11 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
-import { Release, ReleaseStore, Run, runState } from './release-store';
+import { PRODUCTS, Product, Release, ReleaseStore, Run, productOf, runState } from './release-store';
 
 /** Every version in one place: what is being prepared, what testers have, what is out, and dev builds by branch. */
 @Component({
@@ -11,15 +13,22 @@ import { Release, ReleaseStore, Run, runState } from './release-store';
   imports: [AdminMe, DatePipe, RouterLink],
   template: `
     <main>
+      <nav class="t-views" [attr.aria-label]="t.l('Product', 'Produkt')">
+        @for (p of products; track p.id) { <a [routerLink]="[]" [queryParams]="{ product: p.slug }" [attr.aria-current]="product() === p.id ? 'page' : null"><i class="bi {{ p.icon }}" aria-hidden="true"></i>&nbsp;{{ p.label }}</a> }
+      </nav>
+      @if (app()) {
+        <p class="t-quiet a-channels">{{ t.l('Update channels: the ImageWriter offers released versions to everyone. Testers can choose “testing” or “development” in its settings and then also get those builds. A channel includes the more stable ones. Move a build up by its page.',
+          'Update-Kanäle: Der ImageWriter bietet allen die veröffentlichten Versionen an. Tester können in seinen Einstellungen „Testing“ oder „Entwicklung“ wählen und bekommen dann auch diese Builds. Ein Kanal enthält immer auch die stabileren. Einen Build hebt man auf seiner Seite eine Stufe höher.') }}</p>
+      }
       <header class="t-head"><app-admin-me />
-        <button type="button" class="t-btn t-primary" (click)="planning.set(!planning())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('Plan the next release', 'Nächstes Release planen') }}</button></header>
+        <button type="button" class="t-btn t-primary" (click)="planning.set(!planning())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ app() ? t.l('Plan the next version', 'Nächste Version planen') : t.l('Plan the next release', 'Nächstes Release planen') }}</button></header>
       @if (planning()) {
         <form class="t-card a-edit" (submit)="plan($event, version.value, title.value, branch.value)">
           <label>{{ t.l('Version', 'Version') }}<input #version class="a-mono" [placeholder]="suggestion()" [value]="suggestion()" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" required /></label>
           <label>{{ t.l('Title (optional)', 'Titel (freiwillig)') }}<input #title placeholder="Albatros" maxlength="255" /></label>
           <label>{{ t.l('Branch (optional)', 'Branch (freiwillig)') }}<input #branch class="a-mono" placeholder="dev-release" /></label>
-          <p class="t-quiet">{{ t.l('The version is written into the images when they are built. Test builds of this release all carry it; they differ by build number. So what testers checked is exactly what goes out.',
-            'Die Version wird beim Bauen in die Images geschrieben. Alle Test-Builds dieses Releases tragen sie und unterscheiden sich nur in der Build-Nummer. So geht genau das raus, was die Tester geprüft haben.') }}</p>
+          @if (!app()) { <p class="t-quiet">{{ t.l('The version is written into the images when they are built. Test builds of this release all carry it; they differ by build number. So what testers checked is exactly what goes out.',
+            'Die Version wird beim Bauen in die Images geschrieben. Alle Test-Builds dieses Releases tragen sie und unterscheiden sich nur in der Build-Nummer. So geht genau das raus, was die Tester geprüft haben.') }}</p> }
           <div class="a-buttons"><button type="button" class="t-btn t-second" (click)="planning.set(false)">{{ t.l('Cancel', 'Abbrechen') }}</button><button type="submit" class="t-btn t-primary">{{ t.l('Plan', 'Planen') }}</button></div>
         </form>
       }
@@ -45,23 +54,35 @@ import { Release, ReleaseStore, Run, runState } from './release-store';
 export class AdminReleases {
   readonly t = inject(TesterStore); readonly r = inject(ReleaseStore);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   readonly planning = signal(false);
+  readonly products = PRODUCTS;
+  readonly product = toSignal(this.route.queryParamMap.pipe(map(q => PRODUCTS.find(p => p.slug === q.get('product'))?.id ?? 'OPENHD' as Product)), { initialValue: 'OPENHD' as Product });
+  readonly app = computed(() => this.product() !== 'OPENHD');
+  private readonly mine = computed(() => this.r.releases().filter(x => productOf(x) === this.product()));
   constructor() { void this.r.load(); }
 
   /** The next minor version after the newest release */
   readonly suggestion = computed(() => {
-    const out = this.r.releases().filter(x => x.channel === 'RELEASE').map(x => x.version.split(/[.-]/).map(Number)).filter(v => v.length >= 2 && v.every(n => !isNaN(n)));
+    if (this.app()) {
+      // Apps count their builds: the next number after the newest one
+      const top = this.mine().map(x => x.version.split('.').map(Number)).filter(v => v.length === 3 && v.every(n => !isNaN(n)))
+        .sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
+      return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : '';
+    }
+    const out = this.mine().filter(x => x.channel === 'RELEASE').map(x => x.version.split(/[.-]/).map(Number)).filter(v => v.length >= 2 && v.every(n => !isNaN(n)));
     const top = out.sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
     return top ? `${top[0]}.${top[1] + 1}.0` : '';
   });
 
   readonly groups = computed(() => {
-    const all = this.r.releases();
+    const all = this.mine();
     const g: { key: string; label: string; releases: Release[] }[] = [
       { key: 'work', label: this.t.l('Being prepared and tested', 'In Vorbereitung und im Test'), releases: all.filter(x => x.channel === 'TESTING') },
       { key: 'out', label: this.t.l('Released', 'Veröffentlicht'), releases: all.filter(x => x.channel === 'RELEASE') },
     ];
     const branches = new Map<string, Release[]>();
+    if (this.app()) { g.push({ key: 'dev', label: this.t.l('Development builds', 'Entwicklungs-Builds'), releases: all.filter(x => x.channel === 'NIGHTLY') }); return g.filter(x => x.releases.length); }
     for (const x of all.filter(y => y.channel === 'NIGHTLY')) branches.set(x.branch ?? '', [...(branches.get(x.branch ?? '') ?? []), x]);
     for (const [b, list] of [...branches].sort((a, c) => (a[0] === 'dev-release' ? -1 : c[0] === 'dev-release' ? 1 : a[0].localeCompare(c[0]))))
       g.push({ key: 'n-' + b, label: `${this.t.l('Dev builds', 'Dev-Builds')} · ${b || this.t.l('branch unknown', 'Branch unbekannt')}`, releases: list });
@@ -81,7 +102,7 @@ export class AdminReleases {
 
   async plan(event: Event, version: string, title: string, branch: string): Promise<void> {
     event.preventDefault();
-    const made = await this.r.plan({ version: version.trim(), title: title.trim(), branch: branch.trim() || undefined, channel: 'TESTING' });
+    const made = await this.r.plan({ version: version.trim(), title: title.trim(), branch: branch.trim() || undefined, channel: 'TESTING', product: this.product() });
     if (made) { this.planning.set(false); void this.router.navigate(['/test/admin/releases', made.id]); }
   }
 }

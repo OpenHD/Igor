@@ -10,6 +10,8 @@ Usage: IGOR_URL=https://… IGOR_TOKEN=igor_ci_… igor-publish.sh OPTIONS FILE.
   --device SLUG                       device of the files that follow, see $IGOR_URL/api/devices (e.g. x20, raspberry-pi-5);
                                       may be given again between files: --device x20 a.img.xz --device raspberry-pi-5 b.img.xz
   --kind image|update                 image for a card (default) or update package, for the files that follow
+  --product openhd|imagewriter        what the release is of (default openhd); for an app, --device is its platform,
+                                      see $IGOR_URL/api/apps/imagewriter/platforms (e.g. imagewriter-windows)
   --category NAME                     group in older ImageWriters (default: the name of the device); required without --device
   --name NAME                         shown in the ImageWriter (default: file name)
   --description TEXT, --icon URL, --init-format FORMAT
@@ -23,7 +25,7 @@ U
   exit 2
 }
 
-channel='' version='' category='' name='' description='' icon='' init=systemd publish=true device='' kind=IMAGE
+channel='' version='' category='' name='' description='' icon='' init=systemd publish=true device='' kind=IMAGE product=OPENHD
 build='' branch=''
 [ -z "${GITHUB_RUN_ID:-}" ] || build="$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
 [ "${GITHUB_REF_TYPE:-}" != branch ] || branch=${GITHUB_REF_NAME:-}
@@ -31,12 +33,13 @@ files=() devices=() kinds=() own=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --draft) publish=false; shift ;;
-    --channel|--version|--category|--name|--description|--icon|--init-format|--device|--kind|--build|--branch)
+    --channel|--version|--category|--name|--description|--icon|--init-format|--device|--kind|--build|--branch|--product)
       [ $# -ge 2 ] || usage
       case "$1" in
         --channel) channel=${2^^} ;; --version) version=$2 ;; --category) category=$2 ;; --name) name=$2 ;;
         --description) description=$2 ;; --icon) icon=$2 ;; --init-format) init=$2 ;;
         --device) device=$2 ;; --build) build=$2 ;; --branch) branch=$2 ;; --kind) kind=${2^^}; [[ $kind =~ ^(IMAGE|UPDATE)$ ]] || usage ;;
+        --product) product=${2^^}; [[ $product =~ ^(OPENHD|IMAGEWRITER)$ ]] || usage ;;
       esac
       shift 2 ;;
     --) shift; for f in "$@"; do files+=("$f") devices+=("$device") kinds+=("$kind"); done; break ;;
@@ -46,6 +49,11 @@ while [ $# -gt 0 ]; do
 done
 : "${IGOR_URL:?}" "${IGOR_TOKEN:?}"
 [ -n "$channel" ] && [ -n "$version" ] || usage
+app=false
+if [ "$product" != OPENHD ]; then # an installer: no image to unpack, always for a platform
+  app=true
+  for i in "${!kinds[@]}"; do kinds[$i]=APP; [ -n "${devices[$i]}" ] || usage; done
+fi
 for d in "${devices[@]}"; do [ -n "$d" ] || [ -n "$category" ] || usage; done
 for f in "${files[@]}"; do [ -f "$f" ] || { echo "Not a file: $f" >&2; exit 1; }; done
 
@@ -66,8 +74,8 @@ unpack() {
 
 build_url=''
 [ -z "${GITHUB_RUN_ID:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ] || build_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-unknown}/actions/runs/$GITHUB_RUN_ID"
-answer=$(api '' "$(jq -n --arg v "$version" --arg c "$channel" --arg s "${GITHUB_SHA:-}" --arg b "$build_url" --arg build "$build" --arg branch "$branch" \
-  '{version:$v, channel:$c, commit:$s} + (if $b == "" then {} else {buildUrl:$b} end)
+answer=$(api '' "$(jq -n --arg p "$product" --arg v "$version" --arg c "$channel" --arg s "${GITHUB_SHA:-}" --arg b "$build_url" --arg build "$build" --arg branch "$branch" \
+  '{version:$v, channel:$c, commit:$s, product:$p} + (if $b == "" then {} else {buildUrl:$b} end)
    + (if $build == "" then {} else {build:$build} end) + (if $branch == "" then {} else {branch:$branch} end)')") || { echo "$answer" >&2; exit 1; }
 id=$(jq -er .id <<<"$answer")
 
@@ -76,10 +84,12 @@ for i in "${!files[@]}"; do
   echo "$file: checking" >&2
   sha=$(sha256sum <"$f" | cut -d' ' -f1)
   tmp=$(mktemp -d)
-  unpack "$f" | tee >(wc -c >"$tmp/size") | sha256sum | cut -d' ' -f1 >"$tmp/sha"
-  until [ -s "$tmp/size" ]; do sleep 0.1; done
+  if $app; then echo 0 >"$tmp/size"; : >"$tmp/sha"; else
+    unpack "$f" | tee >(wc -c >"$tmp/size") | sha256sum | cut -d' ' -f1 >"$tmp/sha"
+    until [ -s "$tmp/size" ]; do sleep 0.1; done
+  fi
   answer=$(api "/$id/files" "$(jq -n --arg filename "$file" --argjson size "$(stat -c %s "$f")" --arg sha256 "$sha" \
-    --argjson extractSize "$(tr -d ' ' <"$tmp/size")" --arg extractSha256 "$(cat "$tmp/sha")" --arg name "${name:-$file}" \
+    --argjson extractSize "$(tr -d ' ' <"$tmp/size")" --arg extractSha256 "$(cat "$tmp/sha")" --arg name "${name:-$($app || echo "$file")}" \
     --arg description "$description" --arg icon "$icon" --arg category "$category" --arg initFormat "$init" \
     --arg device "${devices[$i]}" --arg kind "${kinds[$i]}" --arg build "$build" \
     '$ARGS.named | if .device == "" then del(.device) else . end | if .build == "" then del(.build) else . end')") || { echo "$answer" >&2; exit 1; }

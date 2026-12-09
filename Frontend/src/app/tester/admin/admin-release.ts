@@ -6,7 +6,7 @@ import { map } from 'rxjs';
 import { WORKS_NEEDED } from '../tester-data';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
-import { Form, Job, markdown, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
+import { Form, Job, PRODUCTS, markdown, platformOf, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
 
 /** One release from plan to publication: text, builds, files, what testers say, and going out. */
 @Component({
@@ -14,11 +14,11 @@ import { Form, Job, markdown, Release, ReleaseFile, ReleaseStore, Run, runState 
   imports: [AdminMe, DatePipe, RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me /><a class="t-btn t-second" routerLink="/test/admin/releases"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ t.l('All releases', 'Alle Releases') }}</a></header>
+      <header class="t-head"><app-admin-me /><a class="t-btn t-second" routerLink="/test/admin/releases" [queryParams]="{ product: info().slug }"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ t.l('All releases', 'Alle Releases') }}</a></header>
       @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
       @if (release(); as x) {
         <section class="t-card a-relhead">
-          <h1><span class="a-mono">{{ x.version }}</span>@if (x.title) { <small> – {{ x.title }}</small> }</h1>
+          <h1>@if (app()) { <small>{{ info().label }}</small> }<span class="a-mono">{{ x.version }}</span>@if (x.title) { <small> – {{ x.title }}</small> }</h1>
           <p class="a-steps" [attr.aria-label]="t.l('Stage', 'Stand')">@for (s of steps(); track s.id) { <span [class.on]="s.on" [class.now]="s.now">{{ s.label }}</span> }</p>
           <p class="t-quiet">@if (x.branch) { Branch <span class="a-mono">{{ x.branch }}</span> · }@if (x.commit) { Commit <span class="a-mono">{{ x.commit.slice(0, 8) }}</span> · }{{ t.l('created by', 'angelegt von') }} {{ x.createdBy }}, {{ x.createdAt | date: 'yyyy-MM-dd HH:mm' }}@if (x.publishedAt) { · {{ t.l('published', 'veröffentlicht') }} {{ x.publishedAt | date: 'yyyy-MM-dd' }} }
             @if (x.overrideReason) { <br />{{ t.l('Released without every confirmation:', 'Ohne alle Bestätigungen freigegeben:') }} „{{ x.overrideReason }}“ }</p>
@@ -60,6 +60,7 @@ import { Form, Job, markdown, Release, ReleaseFile, ReleaseStore, Run, runState 
               </div>
               <div class="a-buttons"><button type="button" class="t-btn t-primary" [disabled]="!form() || starting()" (click)="start(x)"><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Start build', 'Build starten') }}</button></div>
               <p class="t-quiet">{{ t.l('Started with your GitHub sign-in, so GitHub shows who started it. Images of this build replace those of older builds once they are checked.', 'Gestartet mit deinem GitHub-Login, GitHub zeigt also, wer es war. Die Images dieses Builds ersetzen die älterer Builds, sobald sie geprüft sind.') }}</p>
+            } @else if (app()) { <p class="t-quiet">{{ t.l('No workflow of', 'Noch kein Workflow aus') }} {{ info().repo }} {{ t.l('may be started yet.', 'darf gestartet werden.') }}</p>
             } @else { <p class="t-quiet">{{ t.l('No workflow may build images yet.', 'Noch darf kein Workflow Images bauen.') }} <a class="t-textlink" routerLink="/test/admin/ci">{{ t.l('Set one up', 'Einrichten') }}</a></p> }
             <ul class="a-list a-runs">
               @for (run of runs(); track run.id) {
@@ -79,13 +80,26 @@ import { Form, Job, markdown, Release, ReleaseFile, ReleaseStore, Run, runState 
           <h2>{{ t.l('Files', 'Dateien') }}</h2>
           <ul class="a-list">
             @for (f of files(); track f.id) {
-              <li [class.off]="f.trashed"><span class="a-name"><i class="bi bi-file-earmark-zip" aria-hidden="true"></i><span><strong>{{ f.filename }}</strong>
-                <small>{{ f.device ?? '' }}@if (f.build) { · {{ t.l('build', 'Build') }} {{ f.build }} } · {{ size(f.size) }}@if (f.trashed) { · {{ t.l('replaced', 'ersetzt') }} }@if (f.state && f.state !== 'READY') { · {{ f.state }} }</small></span></span></li>
+              <li [class.off]="f.trashed"><span class="a-name"><i class="bi {{ platform(f)?.icon ?? 'bi-file-earmark-zip' }}" aria-hidden="true"></i><span><strong>{{ f.filename }}</strong>
+                <small>{{ platform(f)?.label ?? f.device ?? '' }}@if (f.build) { · {{ t.l('build', 'Build') }} {{ f.build }} } · {{ size(f.size) }}@if (f.trashed) { · {{ t.l('replaced', 'ersetzt') }} }@if (f.state && f.state !== 'READY') { · {{ f.state }} }</small></span></span></li>
             } @empty { <li class="t-quiet">{{ t.l('No files yet: start a build.', 'Noch keine Dateien: Build starten.') }}</li> }
           </ul>
         </section>
 
-        @if (x.channel === 'TESTING') {
+        @if (app() && x.status === 'PUBLISHED' && x.channel !== 'RELEASE') {
+          <section class="t-card a-gate">
+            <h2>{{ t.l('Update channel', 'Update-Kanal') }}</h2>
+            <p>{{ x.channel === 'NIGHTLY' ? t.l('Now: development. ImageWriters of testers who chose “development” offer it as an update.', 'Jetzt: Entwicklung. ImageWriter von Testern, die „Entwicklung“ gewählt haben, bieten es als Update an.')
+              : t.l('Now: testing. ImageWriters of testers who chose “testing” or “development” offer it as an update.', 'Jetzt: Testing. ImageWriter von Testern, die „Testing“ oder „Entwicklung“ gewählt haben, bieten es als Update an.') }}</p>
+            <div class="a-buttons">
+              @if (x.channel === 'NIGHTLY') { <button type="button" class="t-btn t-second" [disabled]="waiting(x)" (click)="move(x, 'TESTING')"><i class="bi bi-clipboard-check" aria-hidden="true"></i> {{ t.l('Move to testing', 'Nach Testing') }}</button> }
+              <button type="button" class="t-btn t-primary" [disabled]="!x.notes.trim() || waiting(x)" (click)="publish(x)">
+                <i class="bi bi-rocket-takeoff" aria-hidden="true"></i> {{ sure() ? t.l('Really offer it to everyone?', 'Wirklich allen anbieten?') : t.l('Release to everyone', 'Für alle freigeben') }}</button></div>
+            @if (!x.notes.trim()) { <p class="t-quiet">{{ t.l('Save a text first: the ImageWriter shows it with the update.', 'Zuerst einen Text speichern: der ImageWriter zeigt ihn beim Update.') }}</p> }
+            <p class="t-quiet">{{ t.l('The same files move; nothing is built again.', 'Es wandern genau diese Dateien, nichts wird neu gebaut.') }}</p>
+          </section>
+        }
+        @if (x.channel === 'TESTING' && !app()) {
           <section class="t-card t-gate a-gate" [class.ready]="ready() === rows().length">
             <h2>{{ t.l('Release', 'Freigabe') }}</h2>
             <div><strong>{{ ready() }}<small>/{{ rows().length }}</small></strong><span>{{ t.l('devices confirmed by testers', 'Geräte von Testern bestätigt') }} ({{ needed }}× {{ t.l('“works”', '„Läuft“') }})</span></div>
@@ -134,7 +148,11 @@ export class AdminRelease {
     effect(() => { const w = this.builders()[0]; if (w && !this.workflow()) { this.workflow.set(w.id); void this.loadForm(); } });
   }
 
-  readonly builders = computed(() => this.r.workflows().filter(w => w.dispatchable && w.buildsImages));
+  readonly info = computed(() => PRODUCTS.find(p => p.id === productOf(this.release() ?? {}))!);
+  readonly app = computed(() => this.info().id !== 'OPENHD');
+  /** Images: workflows that build images; apps: those of the app's own repository */
+  readonly builders = computed(() => this.r.workflows().filter(w => w.dispatchable && (this.app() ? w.repo === this.info().repo : w.buildsImages)));
+  platform(f: ReleaseFile) { return platformOf(f.device); }
   readonly runs = computed(() => this.r.runsOf(this.id()));
   readonly html = computed(() => markdown(this.notes()));
   readonly files = computed(() => [...(this.release()?.files ?? [])].sort((a, b) => Number(a.trashed) - Number(b.trashed) || (a.device ?? '').localeCompare(b.device ?? '')));
@@ -189,13 +207,14 @@ export class AdminRelease {
     this.drafting.set(true);
     const from = await this.r.notesDraft(x.id);
     this.drafting.set(false);
-    const done = this.t.all().filter(p => p.fixIn === x.version && this.t.queue(p) === 'done');
-    const known = this.t.all().filter(p => this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && (p.block || p.flight || p.harm === 'unusable' || p.harm === 'flight'));
+    const app = this.app();
+    const done = app ? [] : this.t.all().filter(p => p.fixIn === x.version && this.t.queue(p) === 'done');
+    const known = app ? [] : this.t.all().filter(p => this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && (p.block || p.flight || p.harm === 'unusable' || p.harm === 'flight'));
     const devices = [...new Set(x.files.filter(f => !f.trashed && f.device).map(f => f.device!))];
-    const parts = [`## OpenHD ${x.version}${x.title ? ' – ' + x.title : ''}`, ''];
+    const parts = [`## ${this.info().label} ${x.version}${x.title ? ' – ' + x.title : ''}`, ''];
     if (done.length) parts.push(`### ${this.t.l('Fixed, confirmed by testers', 'Behoben, von Testern bestätigt')}`, '', ...done.map(p => `- ${this.t.t(p.text)}`), '');
     if (known.length) parts.push(`### ${this.t.l('Known problems', 'Bekannte Probleme')}`, '', ...known.map(p => `- ${this.t.t(p.text)} (${p.devices.join(', ')})`), '');
-    if (devices.length) parts.push(`### ${this.t.l('Images for', 'Images für')}`, '', devices.join(', '), '');
+    if (devices.length && !app) parts.push(`### ${this.t.l('Images for', 'Images für')}`, '', devices.join(', '), '');
     if (from?.markdown) parts.push(`### ${this.t.l('Changes', 'Änderungen')}`, '', from.markdown.replace(/^### /gm, '#### '), '');
     const text = parts.join('\n').trim() + '\n';
     this.notes.set(this.notes().trim() ? `${this.notes().trimEnd()}\n\n${text}` : text);
@@ -206,8 +225,9 @@ export class AdminRelease {
   async publish(x: Release): Promise<void> {
     if (!this.sure()) { this.sure.set(true); return; }
     this.sure.set(false);
-    await this.r.promote(x.id, 'RELEASE', this.ready() < this.rows().length ? this.reason().trim() : undefined);
+    await this.r.promote(x.id, 'RELEASE', !this.app() && this.ready() < this.rows().length ? this.reason().trim() : undefined);
   }
+  async move(x: Release, channel: 'TESTING'): Promise<void> { await this.r.promote(x.id, channel); }
   async remove(x: Release): Promise<void> {
     if (!this.sureDelete()) { this.sureDelete.set(true); return; }
     if (await this.r.remove(x.id)) void this.router.navigate(['/test/admin/releases']);

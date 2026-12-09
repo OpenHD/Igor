@@ -12,7 +12,7 @@ export type FileState = 'UPLOADING' | 'CHECKING' | 'READY' | 'FAILED';
 export interface Copy { locationId: string; location: string; role: Role; state: 'OK' | 'FAILED'; message?: string | null; checkedAt: string; }
 export interface Entry {
   id: string; releaseId: string; version: string; channel: Channel; releaseStatus: 'DRAFT' | 'PUBLISHED' | 'DELETED'; filename: string; name: string;
-  description: string; device: string | null; category: string; kind: 'IMAGE' | 'UPDATE'; state: FileState; message?: string | null; size: number;
+  description: string; device: string | null; category: string; kind: 'IMAGE' | 'UPDATE' | 'APP'; state: FileState; message?: string | null; size: number;
   sha256: string; extractSize: number; extractSha256: string; pinned: boolean; trashedAt?: string | null; createdAt?: string | null;
   publishedAt?: string | null; downloads: number; createdBy: string; commit?: string | null; buildUrl?: string | null; copies: Copy[];
 }

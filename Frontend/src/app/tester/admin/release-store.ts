@@ -8,11 +8,28 @@ import { Channel, FileState } from './catalog-store';
 
 // The same fields as Igor's REST answers (releases, CI workflows and runs).
 export interface ReleaseFile { id: string; filename: string; name: string; size: number; sha256: string; device?: string | null; build?: string | null; state?: FileState | null; trashed: boolean; }
+/** What a release is of: OpenHD images, or an app with installers per platform. */
+export type Product = 'OPENHD' | 'IMAGEWRITER';
+export const PRODUCTS: { id: Product; slug: string; label: string; icon: string; repo: string }[] = [
+  { id: 'OPENHD', slug: 'openhd', label: 'OpenHD', icon: 'bi-airplane', repo: 'OpenHD/OpenHD-ImageBuilder' },
+  { id: 'IMAGEWRITER', slug: 'imagewriter', label: 'ImageWriter', icon: 'bi-sd-card', repo: 'OpenHD/OpenHD-ImageWriter' },
+];
+/** The same list as AppPlatforms in the backend */
+export const APP_PLATFORMS: { slug: string; label: string; icon: string }[] = [
+  { slug: 'imagewriter-windows', label: 'Windows', icon: 'bi-windows' },
+  { slug: 'imagewriter-macos-arm64', label: 'macOS (Apple silicon)', icon: 'bi-apple' },
+  { slug: 'imagewriter-macos-x86_64', label: 'macOS (Intel)', icon: 'bi-apple' },
+  { slug: 'imagewriter-ubuntu-noble', label: 'Ubuntu 24.04 (.deb)', icon: 'bi-ubuntu' },
+  { slug: 'imagewriter-ubuntu-jammy', label: 'Ubuntu 22.04 (.deb)', icon: 'bi-ubuntu' },
+];
+export const platformOf = (slug?: string | null) => APP_PLATFORMS.find(p => p.slug === slug);
+export const productOf = (x: { product?: Product }) => x.product ?? 'OPENHD';
 export interface Release {
+  product?: Product;
   id: string; version: string; channel: Channel; status: 'DRAFT' | 'PUBLISHED'; commit?: string | null; buildUrl?: string | null; createdBy: string;
   createdAt: string; publishedAt?: string | null; files: ReleaseFile[]; title: string; notes: string; branch?: string | null; planned: boolean; overrideReason?: string | null;
 }
-export interface ReleaseEdit { version?: string; channel?: Channel; title?: string; notes?: string; branch?: string; }
+export interface ReleaseEdit { version?: string; channel?: Channel; title?: string; notes?: string; branch?: string; product?: Product; }
 export interface Workflow { id: string; name: string; repo: string; file: string; defaultRef: string; dispatchable: boolean; buildsImages: boolean; position: number; url: string; }
 export type WorkflowInput = Omit<Workflow, 'id' | 'url'>;
 export interface FormInput { name: string; description: string; type: string; required: boolean; default?: string | null; options: string[]; filledByIgor: boolean; }
@@ -49,6 +66,12 @@ function example() {
       publishedAt: '2026-12-08T15:50:00Z', planned: false, branch: 'feature/mesh', title: '', notes: '', files: [f('f5', 'openhd-x20-mesh.img.xz', 'x20', '6-1')] },
     { id: 'r5', version: '2.6.4', channel: 'RELEASE', status: 'PUBLISHED', createdBy: 'import', createdAt: '2024-12-01T10:00:00Z', publishedAt: '2024-12-01T10:00:00Z',
       planned: false, branch: null, title: '', notes: '', files: [f('f6', 'OpenHD-image-x20-2.6.4.img.xz', 'x20', '')] },
+    { id: 'r6', product: 'IMAGEWRITER', version: '4.2.118', channel: 'NIGHTLY', status: 'PUBLISHED', commit: 'c0ffee123456', createdBy: 'ImageWriter CI', createdAt: '2026-12-09T12:00:00Z',
+      publishedAt: '2026-12-09T12:30:00Z', planned: false, branch: 'dev-release', title: '', notes: '',
+      files: [f('f7', 'OpenHD-ImageWriter-4.2.118.exe', 'imagewriter-windows', '118-1'), f('f8', 'OpenHDImageWriter-4.2.118-macOS-arm64.dmg', 'imagewriter-macos-arm64', '118-1')] },
+    { id: 'r7', product: 'IMAGEWRITER', version: '4.2.110', channel: 'RELEASE', status: 'PUBLISHED', createdBy: 'ImageWriter CI', createdAt: '2026-12-02T12:00:00Z',
+      publishedAt: '2026-12-03T09:00:00Z', planned: false, branch: 'dev-release', title: '', notes: '## What is new\n\n- Images come from Igor\n',
+      files: [f('f9', 'OpenHD-ImageWriter-4.2.110.exe', 'imagewriter-windows', '110-1'), f('f10', 'openhdimagewriter_4.2.110_amd64.deb', 'imagewriter-ubuntu-noble', '110-1')] },
   ];
   const workflows: Workflow[] = [
     { id: 'w1', name: 'Images', repo: 'OpenHD/OpenHD-ImageBuilder', file: 'update-image.yml', defaultRef: 'dev-release', dispatchable: true, buildsImages: true, position: 10, url: 'https://github.com/OpenHD/OpenHD-ImageBuilder/actions/workflows/update-image.yml' },
@@ -117,7 +140,7 @@ export class ReleaseStore {
   async plan(edit: ReleaseEdit): Promise<Release | null> {
     let made: Release | null = null;
     const demo = (): void => {
-      made = { id: 'r' + Date.now(), version: edit.version ?? '', channel: edit.channel ?? 'TESTING', status: 'DRAFT', createdBy: 'you', createdAt: new Date().toISOString(),
+      made = { id: 'r' + Date.now(), product: edit.product ?? 'OPENHD', version: edit.version ?? '', channel: edit.channel ?? 'TESTING', status: 'DRAFT', createdBy: 'you', createdAt: new Date().toISOString(),
         planned: true, branch: edit.branch || null, title: edit.title ?? '', notes: edit.notes ?? '', files: [] };
       this.demo.releases = [made, ...this.demo.releases];
     };

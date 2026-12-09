@@ -1,6 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { APP_PLATFORMS, platformOf } from './release-store';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
 import { CHANNELS, CatalogStore, Channel, Entry, FileInput, SourceObject, Storage, size } from './catalog-store';
@@ -148,8 +149,11 @@ export class AdminCatalog {
     const devices = this.c.deviceBySlug(), groups = new Map<string, { key: string; name: string; order: number; entries: Entry[] }>();
     for (const x of this.shown()) {
       const d = x.device ? devices.get(x.device) : undefined;
-      const key = d ? d.slug : 'cat:' + x.category, name = d ? `${d.manufacturerName} – ${d.name}` : `${x.category} (${this.t.l('no device', 'ohne Gerät')})`;
-      const g = groups.get(key) ?? { key, name, order: d?.position ?? 1e6, entries: [] };
+      const app = d ? undefined : platformOf(x.device);
+      const key = d ? d.slug : app ? app.slug : 'cat:' + x.category;
+      const name = d ? `${d.manufacturerName} – ${d.name}` : app ? `${x.category} – ${app.label}` : `${x.category} (${this.t.l('no device', 'ohne Gerät')})`;
+      // Apps after the boards
+      const g = groups.get(key) ?? { key, name, order: d?.position ?? (app ? 5e5 + APP_PLATFORMS.indexOf(app) : 1e6), entries: [] };
       g.entries.push(x); groups.set(key, g);
     }
     return [...groups.values()].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));

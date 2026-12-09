@@ -10,6 +10,8 @@ export const routes: Routes = [
   // Testers, the team and the admins. On a development server with example data, see tester-live.ts
   { path: 'test', loadChildren: () => import('./tester/tester.routes').then(m => m.testerRoutes) },
   { path: '', redirectTo: '/test/admin', pathMatch: 'full' },
+  // Download page of an app; older ImageWriters open it when there is a new version
+  { path: 'apps/:product', loadComponent: () => import('./apps/app-download').then(m => m.AppDownload) },
   ...moved,
   // 404 Snake Game - muss am Ende stehen
   { path: '**', component: SnakeGameComponent }
