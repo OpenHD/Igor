@@ -31,6 +31,7 @@ export type ImagePartialInput = {
   name?: string | null | undefined;
   redirectsCount?: number | null | undefined;
   releaseDate?: string | null | undefined;
+  removeCategory?: boolean | null | undefined;
   urls?: Array<ImageUrlInput> | null | undefined;
 };
 

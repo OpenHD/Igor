@@ -140,10 +140,11 @@ export class AdminStore {
     const fields = { name: x.name, description: x.description, icon: x.icon, urls: x.urls.map(({ url, isDefault }) => ({ url, isDefault })), extractSize: x.extractSize,
       extractSha256: x.extractSha256 || null, imageDownloadSize: x.imageDownloadSize, isEnabled: x.isEnabled, categoryId: x.categoryId || null, imagesLists: listIds(x.imagesLists) };
     return this.change(() => this.set({ images: this.put(this.s().images, x) }),
-      () => this.isNew(x.id) ? this.send(CreateImageDocument, { input: fields }) : this.send(UpdateImagePartialDocument, { id: x.id, input: fields }));
+      () => this.isNew(x.id) ? this.send(CreateImageDocument, { input: fields }) : this.send(UpdateImagePartialDocument, { id: x.id, input: { ...fields, removeCategory: !x.categoryId } }));
   }
   patchImage(id: string, p: Partial<Image>): Promise<boolean> {
     const input: Record<string, unknown> = { ...p };
+    if (p.categoryId === '') { delete input['categoryId']; input['removeCategory'] = true; }
     if (p.imagesLists) input['imagesLists'] = listIds(p.imagesLists);
     // Remember the switch right away, so it does not jump back while Igor answers.
     const before = this.s().images;

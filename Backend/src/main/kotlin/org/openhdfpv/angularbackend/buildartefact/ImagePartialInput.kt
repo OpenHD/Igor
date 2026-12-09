@@ -13,5 +13,7 @@ data class ImagePartialInput(
     val releaseDate: String? = null,
     val redirectsCount: Long? = null,
     val categoryId: Long? = null,
+    /** True: the image no longer belongs to a category. */
+    val removeCategory: Boolean? = null,
     val imagesLists: List<Long>? = null
 )

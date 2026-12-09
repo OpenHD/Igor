@@ -27,6 +27,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.getByRole('button',{name:new RegExp('^'+name+' list')}).click(); ok(await vis(img),'image is in the list');
  await img.getByRole('switch').click(); await p.waitForTimeout(800); await p.reload(); ok(!await p.locator('li',{hasText:name+' image'}).getByRole('switch').isChecked(),'switched off, kept after reload');
  await p.locator('li',{hasText:name+' image'}).getByRole('link').click(); await p.getByLabel('Description').fill('Changed by a test'); await btn('Save').click(); await p.waitForURL('**/test/admin/images'); ok(await vis(p.getByText('Changed by a test')),'image changed');
+ await p.getByLabel('Category: '+name+' image').selectOption(''); await p.waitForTimeout(800); await p.reload(); await p.locator('li',{hasText:name+' image'}).waitFor(); ok(await p.getByLabel('Category: '+name+' image').inputValue()==='','category removed, kept after reload');
  // User
  await p.goto(U+'/test/admin/users'); await btn('New user').click(); await p.getByLabel('Username').fill(name.toLowerCase()); await p.getByLabel('Password',{exact:true}).fill('secret123'); await btn('Save').click(); const u=p.locator('li',{hasText:name.toLowerCase()}); ok(await vis(u),'user created'); await noScroll('users');
  await u.getByRole('button',{name:/^New password/}).click(); await p.getByLabel(/New password for/).fill('secret456'); await btn('Set password').click(); ok(await vis(p.getByText('New password set for')),'password set');

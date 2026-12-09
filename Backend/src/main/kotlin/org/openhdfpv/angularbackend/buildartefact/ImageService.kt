@@ -201,6 +201,7 @@ class ImageService(
         input.categoryId?.let {
             existingImage.category = osCategoryService.findCategoryById(it)
         }
+        if (input.removeCategory == true) existingImage.category = null
         val updatedImage = save(existingImage)
 
         // Update imagesLists associations if provided

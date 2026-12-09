@@ -13,7 +13,7 @@ import { AdminStore, Image, ImageUrl } from './admin-store';
         <section class="t-card"><h2>{{ t.l('About', 'Allgemein') }}</h2>
           <label>{{ t.l('Name', 'Name') }}<input [value]="x().name" (input)="patch({ name: $any($event.target).value })" /></label>
           <label>{{ t.l('Description', 'Beschreibung') }}<textarea rows="2" [value]="x().description" (input)="patch({ description: $any($event.target).value })"></textarea></label>
-          <label>{{ t.l('Category', 'Kategorie') }}<select (change)="patch({ categoryId: $any($event.target).value })"><option value="" [selected]="!x().categoryId" [disabled]="a.live && !!old?.categoryId">{{ t.l('No category', 'Ohne Kategorie') }}</option>@for (c of a.s().categories; track c.id) { <option [value]="c.id" [selected]="c.id === x().categoryId">{{ c.name }}</option> }</select></label>
+          <label>{{ t.l('Category', 'Kategorie') }}<select (change)="patch({ categoryId: $any($event.target).value })"><option value="" [selected]="!x().categoryId">{{ t.l('No category', 'Ohne Kategorie') }}</option>@for (c of a.s().categories; track c.id) { <option [value]="c.id" [selected]="c.id === x().categoryId">{{ c.name }}</option> }</select></label>
           <div class="a-icon"><label>{{ t.l('Icon address', 'Icon-Adresse') }}<input type="url" placeholder="https://" [value]="x().icon" (change)="patch({ icon: $any($event.target).value.trim() }); broken.set(false)" /></label>
             @if (a.icon(x().icon); as src) { <img [src]="src" alt="" (error)="broken.set(true)" (load)="broken.set(false)" /> }</div>
           @if (x().icon && broken()) { <p class="t-error">{{ t.l('The icon cannot be loaded.', 'Das Icon lässt sich nicht laden.') }}</p> }
