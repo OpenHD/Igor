@@ -32,6 +32,7 @@ export const PLACES: Place[] = [
   { link: '/test/admin/storage', world: 'admin', topic: 'admin', icon: 'bi-database', label: x('Storage', 'Speicher'), hint: x('S3 buckets and mirrors', 'S3-Buckets und Spiegel') },
   { link: '/test/admin/rules', world: 'admin', topic: 'admin', icon: 'bi-hourglass-split', label: x('Retention', 'Aufbewahrung'), hint: x('How long files stay', 'Wie lange Dateien bleiben') },
   { link: '/test/admin/releases', world: 'admin', topic: 'release', icon: 'bi-box-seam', label: x('Releases', 'Releases'), hint: x('Plan, build, test and publish versions', 'Versionen planen, bauen, testen und veröffentlichen') },
+  { link: '/test/admin/lines', world: 'admin', topic: 'release', icon: 'bi-signpost-split', label: x('Lines', 'Linien'), hint: x('The stable line, the next big release and older ones still kept up', 'Die stabile Linie, das nächste große Release und ältere, die noch gepflegt werden') },
   { link: '/test/admin/ci', world: 'admin', topic: 'release', icon: 'bi-gear-wide-connected', label: x('CI', 'CI'), hint: x('GitHub workflows, their runs, and CI tokens', 'GitHub-Workflows, ihre Läufe und CI-Schlüssel') },
   { link: '/test/admin/stats', world: 'admin', topic: 'measure', icon: 'bi-bar-chart', label: x('Statistics', 'Statistik'), hint: x('How often images are downloaded', 'Wie oft Images geladen werden') },
   { link: '/test/admin/users', world: 'admin', topic: 'admin', icon: 'bi-person-gear', label: x('Users', 'Benutzer'), hint: x('Who may change what', 'Wer was ändern darf') },

@@ -13,8 +13,9 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   const shot=async n=>{if(S)await p.screenshot({path:`${S}/${kind}-${n}.png`,fullPage:true})};
 
   await p.goto(U+'/test/admin/releases',{waitUntil:'networkidle'});
-  ok(await vis(p.getByRole('heading',{name:'Being prepared and tested'})),kind+' releases grouped by stage');
-  ok(await vis(p.getByRole('heading',{name:/Dev builds · feature\/mesh/})),kind+' dev builds grouped by branch');
+  ok(await vis(p.locator('.a-group h2',{hasText:'3.0 Albatros'})),kind+' releases grouped by line');
+  ok(await vis(p.locator('.a-group',{hasText:'3.0 Albatros'}).getByText('3.0.0-dev.20261208.mesh')),kind+' dev builds of a feature branch in their line');
+  ok(await vis(p.locator('.a-group',{hasText:/^\s*2\.6/}).getByText('2.6.5')),kind+' a fix of the stable line next to the next release');
   ok(await vis(p.getByText('building').first()),kind+' shows a running build'); await noScroll('releases'); await shot('releases');
 
   // Plan the next one
@@ -46,6 +47,44 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
     await p.getByLabel(/Why release anyway/).fill('Team flew all devices on 2026-12-08'); }
   await out.click(); ok(await vis(p.getByRole('button',{name:/Really release/})),kind+' asks before releasing'); await p.getByRole('button',{name:/Really release/}).click();
   ok(await vis(p.locator('.a-steps .now',{hasText:'Released'})),kind+' released'); await noScroll('released'); await shot('released');
+
+  // Release lines
+  await p.goto(U+'/test/admin/lines',{waitUntil:'networkidle'});
+  await until(async()=>await p.locator('.a-lines > li strong').count()===3);
+  const rows=await p.locator('.a-lines > li strong').allTextContents();
+  ok(rows.length===3&&rows[0].startsWith('2.6')&&rows[1].startsWith('3.0 Albatros')&&rows[2].startsWith('2.5'),kind+' lines: stable, next, ended '+JSON.stringify(rows));
+  await noScroll('lines'); await shot('lines');
+  await p.getByRole('link',{name:/3\.0 Albatros/}).click(); await p.waitForURL('**/test/admin/lines/l2');
+  ok(await vis(p.locator('.a-timeline li',{hasText:'3.0.0-dev.20261209'})),kind+' timeline of the line');
+  ok(!(await p.locator('.a-timeline li',{hasText:'2.6.4'}).count()),kind+' timeline has only its own versions');
+  await noScroll('line'); await shot('line');
+  // The next line becomes stable: 2.6 keeps getting fixes from its own branch, 3.1 starts on dev-release
+  await btn('Becomes stable').click();
+  ok(await p.getByLabel('Branch for the fixes of 2.6').inputValue()==='release/2.6',kind+' suggests a branch for the old line');
+  ok(await p.getByLabel('3.0 Albatros builds from').inputValue()==='master',kind+' takes over the stable branch');
+  ok(await p.getByLabel('Short name and prefix').inputValue()==='3.1',kind+' suggests the next line');
+  await btn('Make stable').click();
+  ok(await vis(p.locator('.a-relhead .t-tag',{hasText:'stable'})),kind+' 3.0 is stable');
+  await p.getByRole('link',{name:'All lines'}).click(); await p.waitForURL(/\/test\/admin\/lines(\?.*)?$/);
+  await until(async()=>await p.locator('.a-lines > li strong').count()===4);
+  const after=await p.locator('.a-lines > li strong').allTextContents();
+  ok(after.length===4&&after[0].startsWith('3.0 Albatros')&&after.some(x=>x.startsWith('3.1'))&&after.some(x=>/2\.6.*fixes only/.test(x)),kind+' after the switch '+JSON.stringify(after));
+  // Plan a fix in the old line
+  await p.getByRole('link',{name:/^2\.6/}).click();
+  await p.getByRole('button',{name:/Plan the next version/}).click();
+  await p.waitForURL('**/test/admin/releases/r*');
+  ok(await vis(p.locator('h1 .a-mono',{hasText:/^2\.6\.6$/})),kind+' plans the next free fix of 2.6 (2.6.5 is planned already)');
+  ok(await vis(p.locator('.a-linelink',{hasText:'2.6'})),kind+' the release names its line');
+
+  // Backports in the team view
+  await p.goto(U+'/test/team/problems',{waitUntil:'networkidle'});
+  const bp=p.getByRole('button',{name:/^Backports/});
+  ok(await vis(bp),kind+' backports have their own list');
+  await bp.click(); await p.locator('.t-rows a').first().click();
+  ok(await vis(p.locator('.t-line',{hasText:'2.6'}).getByRole('button',{name:'Affected, fix needed',pressed:true})),kind+' the fix still has to go to 2.6');
+  await p.locator('.t-line',{hasText:'2.6'}).getByRole('button',{name:'Fixed',exact:true}).click();
+  ok(await vis(p.locator('.t-line',{hasText:'2.6'}).getByLabel('In version')),kind+' fixed in a version of 2.6');
+  await shot('backport');
 
   // CI
   await p.goto(U+'/test/admin/ci',{waitUntil:'networkidle'});

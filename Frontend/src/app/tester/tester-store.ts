@@ -1,6 +1,6 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Attachment, Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
+import { Line, LineFix, lines, Attachment, Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
 import { LIVE, TesterLive } from './tester-live';
 import { Entry, Kind, keyOf, newId, timeOf } from './tester-sync';
 
@@ -97,6 +97,20 @@ export class TesterStore {
   /** The sentence under a problem: the team's question, else what the state means. */
   say(p: Problem): string { return p.ask ? this.t(p.ask) : this.t(STATUSES[p.status].say).replace('{v}', this.inline(this.fixIn(p))); }
   fixIn(p: Problem): string { return p.fixIn ?? VERSIONS[0].id; }
+  /** The release line of a version, if Igor knows it */
+  lineOf(version: string): string | undefined { return VERSIONS.find(v => v.id === version)?.line; }
+  /** Lines other than the one the fix is in, with what the team said about each */
+  otherLines(p: Problem): { line: Line; fix?: LineFix }[] {
+    const own = this.lineOf(this.fixIn(p));
+    return lines().filter(l => l.id !== own && l.status !== 'ended').map(line => ({ line, fix: p.lines?.[line.id] }));
+  }
+  /** Fixed in its own line, but still to be brought to another one that is kept up */
+  needsBackport(p: Problem): boolean { return this.otherLines(p).some(x => x.fix?.state === 'needed'); }
+  lineFix(id: string, line: string, fix: LineFix | null): void {
+    const p = this.all().find(x => x.id === id), next = { ...(p?.lines ?? {}) };
+    if (fix) next[line] = fix; else delete next[line];
+    this.team(id, { lines: next });
+  }
   confirmed(p: Problem): number { return POSTS.filter(x => x.problem === p.id && x.kind === 'fixed').length + (this.check(p) === 'yes' ? 1 : 0)
     + new Set(this.of('CHECK').filter(e => this.resolve(e.body.problem) === p.id && e.body.value === 'yes').map(e => e.who)).size; }
   isDone(p: Problem): boolean { return p.status === 'confirmed' || STATUSES[p.status].group === 'test' && this.confirmed(p) >= CONFIRMATIONS; }

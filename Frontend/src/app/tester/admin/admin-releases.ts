@@ -5,7 +5,10 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
 import { AdminMe } from './admin-login';
-import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from './release-store';
+import { IMAGES, LineStatus, Release, ReleaseLine, ReleaseStore, Run, compareVersions, productOf, runState } from './release-store';
+
+interface Group { key: string; label: string; releases: Release[]; line?: ReleaseLine; more?: number; }
+const NIGHTLIES = 5;
 
 /** Every version in one place: what is being prepared, what testers have, what is out, and dev builds by branch. */
 @Component({
@@ -37,7 +40,7 @@ import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from './relea
 
       @for (g of groups(); track g.key) {
         <section class="a-group">
-          <h2>{{ g.label }}</h2>
+          <h2>@if (g.line; as l) { <a [routerLink]="['/test/admin/lines', l.id]">{{ g.label }}</a> <span class="t-tag a-line-{{ l.status.toLowerCase() }}">{{ statusName(l.status) }}</span>@if (l.branch) { <small class="a-mono">{{ l.branch }}</small> } } @else { {{ g.label }} }</h2>
           <ul class="a-list a-releases">
             @for (x of g.releases; track x.id) {
               <li>
@@ -48,6 +51,7 @@ import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from './relea
               </li>
             }
           </ul>
+          @if (g.more) { <a class="t-textlink" [routerLink]="['/test/admin/lines', g.line!.id]">{{ g.more }} {{ t.l('older dev builds', 'ältere Dev-Builds') }} →</a> }
         </section>
       } @empty { <p class="t-quiet">{{ t.l('No releases yet.', 'Noch keine Releases.') }}</p> }
     </main>`,
@@ -75,9 +79,29 @@ export class AdminReleases {
     return top ? `${top[0]}.${top[1] + 1}.0` : '';
   });
 
+  /** With release lines: one section per line, stable first; what belongs to none below, by channel */
   readonly groups = computed(() => {
-    const all = this.mine();
-    const g: { key: string; label: string; releases: Release[] }[] = [
+    const lines = this.r.linesOf(this.product());
+    if (!lines.length) return this.byChannel(this.mine());
+    const when = (x: Release) => x.publishedAt ?? x.createdAt;
+    // What is being prepared, then what testers have, then what is out, then dev builds
+    const rank = (x: Release) => x.status === 'DRAFT' ? 0 : { TESTING: 1, RELEASE: 2, NIGHTLY: 3 }[x.channel];
+    const out: Group[] = lines.map(l => {
+      const own = this.mine().filter(x => x.line === l.slug)
+        .sort((a, b) => rank(a) - rank(b) || when(b).localeCompare(when(a)) || compareVersions(b.version, a.version));
+      // Dev builds pile up: the newest few here, all on the page of the line
+      const nightlies = own.filter(x => x.channel === 'NIGHTLY'), shown = new Set(nightlies.slice(0, NIGHTLIES).map(x => x.id));
+      return { key: 'l-' + l.id, label: l.name, line: l, releases: own.filter(x => x.channel !== 'NIGHTLY' || shown.has(x.id)), more: Math.max(0, nightlies.length - NIGHTLIES) };
+    }).filter(g => g.releases.length || g.line!.supported);
+    const rest = this.byChannel(this.mine().filter(x => !x.line || !lines.some(l => l.slug === x.line)));
+    return [...out, ...rest.map(g => ({ ...g, label: `${g.label} · ${this.t.l('no line', 'ohne Linie')}` }))];
+  });
+  statusName(s: LineStatus): string {
+    return { DEVELOPMENT: this.t.l('in development', 'in Entwicklung'), STABLE: this.t.l('stable', 'stabil'), MAINTENANCE: this.t.l('fixes only', 'nur Fixes'), ENDED: this.t.l('ended', 'beendet') }[s];
+  }
+
+  private byChannel(all: Release[]): Group[] {
+    const g: Group[] = [
       { key: 'work', label: this.t.l('Being prepared and tested', 'In Vorbereitung und im Test'), releases: all.filter(x => x.channel === 'TESTING') },
       { key: 'out', label: this.t.l('Released', 'Veröffentlicht'), releases: all.filter(x => x.channel === 'RELEASE') },
     ];
@@ -87,7 +111,7 @@ export class AdminReleases {
     for (const [b, list] of [...branches].sort((a, c) => (a[0] === 'dev-release' ? -1 : c[0] === 'dev-release' ? 1 : a[0].localeCompare(c[0]))))
       g.push({ key: 'n-' + b, label: `${this.t.l('Dev builds', 'Dev-Builds')} · ${b || this.t.l('branch unknown', 'Branch unbekannt')}`, releases: list });
     return g.filter(x => x.releases.length);
-  });
+  }
 
   live(x: Release): number { return x.files.filter(f => !f.trashed).length; }
   builds(x: Release): string { return [...new Set(x.files.filter(f => !f.trashed && f.build).map(f => f.build!.split('-')[0]))].join(', '); }
