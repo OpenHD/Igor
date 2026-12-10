@@ -237,8 +237,9 @@ export class ReleaseStore {
     const taken = new Set(this.releases().filter(x => productOf(x) === l.product).map(x => x.version));
     const released = own.filter(v => /^\d+(\.\d+)*$/.test(v)).sort(compareVersions).at(-1);
     if (l.status !== 'DEVELOPMENT' && released) {
-      const parts = released.split('.').map(Number);
-      while (parts.length < 3) parts.push(0);
+      // Exact numbers, like the betas below
+      const parts = released.split('.').map(BigInt);
+      while (parts.length < 3) parts.push(0n);
       // The next number nobody has planned yet
       do parts[parts.length - 1]++; while (taken.has(parts.join('.')));
       return parts.join('.');
