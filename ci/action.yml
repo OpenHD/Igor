@@ -2,7 +2,7 @@ name: Publish to Igor
 description: Uploads OpenHD images to Igor and publishes them as nightly, testing version or release
 inputs:
   url: {description: Address of Igor, required: true}
-  token: {description: CI token created in Igor, required: true}
+  token: {description: "CI token created in Igor; leave empty on GitHub with 'permissions: id-token: write' (OIDC, no secret)", default: ''}
   channel: {description: "nightly, testing or release", required: true}
   version: {description: "e.g. 2.7.0-nightly.20261208", required: true}
   files: {description: "Image files, one per line; leave empty to publish a draft", default: ''}

@@ -4,7 +4,9 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'U'
-Usage: IGOR_URL=https://… IGOR_TOKEN=igor_ci_… igor-publish.sh OPTIONS FILE...
+Usage: IGOR_URL=https://… [IGOR_TOKEN=igor_ci_…] igor-publish.sh OPTIONS FILE...
+  Without IGOR_TOKEN, on GitHub Actions with "permissions: id-token: write": GitHub's OIDC token proves repository and branch;
+  Igor then allows what the rules of the repository say (integrations page).
   --channel nightly|testing|release   required
   --version VERSION                   required, e.g. 2.7.0 or 2.7.0-nightly.20261208
   --device SLUG                       device of the files that follow, see $IGOR_URL/api/devices (e.g. x20, raspberry-pi-5);
@@ -51,7 +53,10 @@ done
 # A stable release takes the jobs of one build only: re-running a failed job (a new attempt) must stay that build,
 # while nightly and testing builds of a new attempt replace the earlier one
 if [ "$channel" = RELEASE ] && ! $own_build && [ -n "${GITHUB_RUN_ID:-}" ]; then build=$GITHUB_RUN_ID; fi
-: "${IGOR_URL:?}" "${IGOR_TOKEN:?}"
+: "${IGOR_URL:?}"
+if [ -z "${IGOR_TOKEN:-}" ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+  echo "Neither IGOR_TOKEN nor an OIDC token: give the workflow 'permissions: id-token: write', or set IGOR_TOKEN" >&2; exit 2
+fi
 [ -n "$channel" ] && [ -n "$version" ] || usage
 app=false
 if [ "$product" != openhd ]; then # an installer: no image to unpack, always for a platform
@@ -61,9 +66,18 @@ fi
 for d in "${devices[@]}"; do [ -n "$d" ] || [ -n "$category" ] || usage; done
 for f in "${files[@]}"; do [ -f "$f" ] || { echo "Not a file: $f" >&2; exit 1; }; done
 
+# A fresh OIDC token for each call: they last only minutes, and uploads take longer
+token() {
+  if [ -n "${IGOR_TOKEN:-}" ]; then printf %s "$IGOR_TOKEN"; return; fi
+  local audience=${IGOR_URL%/}
+  curl -sS --fail-with-body --retry 3 -K <(printf 'header = "Authorization: bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+    "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=$(jq -rn --arg a "$audience" '$a|@uri')" | jq -er .value
+}
+
 # The token goes through a file descriptor, so it does not show up in the process list
 api() { # path json
-  curl -sS --fail-with-body --retry 3 -K <(printf 'header = "Authorization: Bearer %s"\n' "$IGOR_TOKEN") \
+  local t; t=$(token) || { echo "Could not get a token" >&2; return 1; }
+  curl -sS --fail-with-body --retry 3 -K <(printf 'header = "Authorization: Bearer %s"\n' "$t") \
     -H 'Content-Type: application/json' -d "$2" "${IGOR_URL%/}/api/ci/releases$1" || { echo >&2; return 1; }
 }
 
