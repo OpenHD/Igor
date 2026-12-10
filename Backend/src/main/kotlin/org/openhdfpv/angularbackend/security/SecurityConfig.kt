@@ -99,6 +99,7 @@ class SecurityConfig(
                     .requestMatchers(
                         "/api/auth/**",
                         "/api/tester/**", // checks the token of the tester itself
+                        "/api/reports", "/api/reports/**", // diagnostic reports: a code and a key of their own
                         "/api/devices",
                         "/api/manufacturers", "/api/manufacturers/icons",
                         "/api/imagewriter/**",

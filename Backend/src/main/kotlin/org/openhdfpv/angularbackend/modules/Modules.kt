@@ -26,9 +26,14 @@ import java.util.concurrent.ConcurrentHashMap
  * where it shows something of a module, it asks through an interface, like [PrereleaseAccess].
  * Switching off keeps every table; the module's API answers 404 and its jobs pause until it is switched on again.
  */
-enum class Module(val id: String, val paths: List<String>) {
-    /** Invitations, setups, reports, requests, measurements, confirmations per device; also the way to testing and nightly builds */
-    TESTER("tester", listOf("/api/tester/", "/api/tester-team/"));
+enum class Module(val id: String, val paths: List<String>, private val except: List<String> = emptyList()) {
+    /**
+     * Invitations, setups, reports, requests, measurements, confirmations per device; also the way to testing and nightly builds.
+     * Diagnostic reports come from anyone (QOpenHD, the ImageWriter …), so the team keeps them, although they live below /api/tester-team.
+     */
+    TESTER("tester", listOf("/api/tester/", "/api/tester-team/"), except = listOf("/api/tester-team/reports"));
+
+    fun covers(path: String) = paths.any { path.startsWith(it) } && except.none { path == it || path.startsWith("$it/") }
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } }
 }
@@ -102,12 +107,12 @@ class ModuleFilter(private val modules: Modules) : OncePerRequestFilter() {
 
     override fun shouldNotFilter(request: HttpServletRequest): Boolean {
         val path = path(request)
-        return Module.entries.none { m -> m.paths.any { path.startsWith(it) } }
+        return Module.entries.none { it.covers(path) }
     }
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val path = path(request)
-        val off = Module.entries.firstOrNull { m -> m.paths.any { path.startsWith(it) } && !modules.on(m) }
+        val off = Module.entries.firstOrNull { it.covers(path) && !modules.on(it) }
         if (off == null) return chain.doFilter(request, response)
         response.status = HttpStatus.NOT_FOUND.value()
         response.contentType = "application/json"

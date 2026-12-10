@@ -20,6 +20,12 @@ export const LIVE: boolean = (() => {
 
 const TOKEN = 'igor-tester-token', SENT = 'igor-tester-sent', VERSIONS = 'igor-tester-versions', LINES = 'igor-tester-lines';
 export interface Invite { id: string; code: string; label: string; expiresAt: string; joined: number; }
+/** A diagnostic report, as /api/tester-team/reports gives it */
+export interface DiagReport { id: string; code: string; source: string; version: string; board: string; side: string; crash: boolean; signature: string; fingerprint: string;
+  state: DiagState; problem: string; fixedIn: string; note: string; tester: string | null; bundleName: string; bundleSize: number; bundleAt: string | null; createdAt: string; similar: number;
+  manifest: { text?: string; contact?: string; app?: { name?: string; version?: string }; platform?: Record<string, string>; hardware?: Record<string, string[]>; files?: { name: string; size: number; what: string }[] }; }
+export type DiagState = 'NEW' | 'SEEN' | 'LINKED' | 'FIXED' | 'IGNORED';
+export interface DiagChange { state?: DiagState; problem?: string; fixedIn?: string; note?: string; }
 export interface Member { id: string; name: string; invitedBy: string; createdAt: string; entries: number; }
 interface ServerVersion { id: string; stable: boolean; date: string; files: { name: string; imageId: string }[]; build?: string | null; line?: string | null; lineName?: string | null; lineStatus?: string | null; }
 interface Connected { get(): State; set(patch: Partial<State>): void; removed(): void; }
@@ -232,4 +238,15 @@ export class TesterLive {
   removeInvite(id: string): Promise<void> { return this.ask('DELETE', 'invites/' + id); }
   members(): Promise<Member[]> { return this.ask('GET', 'testers'); }
   async removeMember(id: string): Promise<void> { await this.ask('DELETE', 'testers/' + id); await this.refresh(); }
+
+  // Diagnostic reports, for the team
+  reports(): Promise<DiagReport[]> { return this.ask('GET', 'reports'); }
+  /** [all]: the same for every report of the same fault */
+  changeReport(id: string, change: DiagChange, all: boolean): Promise<DiagReport> { return this.ask('PATCH', `reports/${id}?all=${all}`, change); }
+  removeReport(id: string): Promise<void> { return this.ask('DELETE', 'reports/' + id); }
+  async reportBundle(id: string): Promise<Blob> {
+    const r = await this.call('GET', `/tester-team/reports/${id}/bundle`);
+    if (!r.ok) throw new Error(`${r.status}`);
+    return r.blob();
+  }
 }

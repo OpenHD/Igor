@@ -82,6 +82,9 @@ class ModuleTests : ApiTest() {
         // Spelled differently, as Spring would still find it
         for (path in listOf("/api/%74ester/entries", "/api//tester/entries", "/api/tester;x=1/entries"))
             assertEquals(404, send("GET", path, null, headers = t).first.let { if (it == 400) 404 else it }, path)
+        // Diagnostic reports come from anyone: the team keeps them
+        assertEquals(200, send("GET", "/api/tester-team/reports", admin).first)
+        assertEquals(404, send("GET", "/api/tester-team/reportsx", admin).first)
         assertEquals(1, testerRepo.count())
         assertEquals(200, switch(true))
         assertEquals(200, send("GET", "/api/tester/entries", null, headers = t).first)
