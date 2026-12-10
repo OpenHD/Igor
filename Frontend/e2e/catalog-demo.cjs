@@ -52,19 +52,19 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   await zero.getByRole('button',{name:/^Pin:/}).click(); ok(await vis(zero.getByRole('button',{name:/^Unpin:/})),kind+' pinned');
 
   // Rules
-  await p.goto(U+'/test/team/settings/retention'); await btn('Show').click(); ok(await vis(p.locator('.a-plan li')),kind+' shows what goes into the trash'); await noScroll('rules');
+  await p.goto(U+'/test/admin/retention'); await btn('Show').click(); ok(await vis(p.locator('.a-plan li')),kind+' shows what goes into the trash'); await noScroll('rules');
   await btn('New rule').click(); await p.getByLabel('Channel').selectOption('RELEASE'); await p.getByLabel('Keep the newest').fill('10'); await btn('Save').click();
   ok(await vis(p.getByText('Release · all devices')),kind+' rule added');
 
   // Storage
-  await p.goto(U+'/test/team/settings/storage'); await btn('New storage').click();
+  await p.goto(U+'/test/admin/storage'); await btn('New storage').click();
   await p.getByLabel('Name',{exact:true}).fill('Backup'); await p.getByLabel('S3 address').fill('https://s3.example.net'); await p.getByLabel('Bucket',{exact:true}).fill('backup');
   await p.getByLabel('Download address').fill('https://s3.example.net/backup'); await p.getByLabel('Access key').fill('key'); await p.getByLabel('Secret key').fill('secret'); await btn('Save').click();
   ok(await vis(p.locator('li',{hasText:'Backup'})),kind+' storage added'); await p.locator('li',{hasText:'Backup'}).getByRole('button',{name:'Test'}).click(); ok(await vis(p.getByText('Works.')),kind+' storage tested'); await noScroll('storage');
   ok(await p.locator('li',{hasText:'Igor'}).getByRole('button',{name:/^Remove/}).isDisabled(),kind+' primary cannot be removed');
 
   // Devices
-  await p.goto(U+'/test/team/settings/devices'); await btn('New device').click(); await p.getByLabel('Name',{exact:true}).fill('Test board'); await p.getByLabel('Short name for CI').fill('test-board');
+  await p.goto(U+'/test/admin/devices'); await btn('New device').click(); await p.getByLabel('Name',{exact:true}).fill('Test board'); await p.getByLabel('Short name for CI').fill('test-board');
   await p.getByLabel('Manufacturer',{exact:true}).fill('Radxa'); ok(await p.getByLabel('Short name of the manufacturer').inputValue()==='radxa',kind+' known manufacturer fills its short name');
   await btn('Save').click(); ok(await vis(p.locator('li',{hasText:'test-board'})),kind+' device added'); await noScroll('devices');
   ok(await p.locator('li',{hasText:'raspberry-pi-5'}).getByRole('button',{name:/^Delete/}).isDisabled(),kind+' devices with files cannot be deleted');

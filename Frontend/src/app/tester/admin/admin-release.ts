@@ -82,7 +82,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
               <div class="a-buttons"><button type="button" class="t-btn t-primary" [disabled]="!formReady() || starting()" (click)="start(x)"><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Start build', 'Build starten') }}</button></div>
               <p class="t-quiet">{{ t.l('Started with your GitHub sign-in, so GitHub shows who started it. Images of this build replace those of older builds once they are checked.', 'Gestartet mit deinem GitHub-Login, GitHub zeigt also, wer es war. Die Images dieses Builds ersetzen die älterer Builds, sobald sie geprüft sind.') }}</p>
             } @else if (app()) { <p class="t-quiet">{{ t.l('No workflow of', 'Noch kein Workflow aus') }} {{ info().repo }} {{ t.l('may be started yet.', 'darf gestartet werden.') }}</p>
-            } @else { <p class="t-quiet">{{ t.l('No workflow may build images yet.', 'Noch darf kein Workflow Images bauen.') }} <a class="t-textlink" routerLink="/test/team/settings/ci">{{ t.l('Set one up', 'Einrichten') }}</a></p> }
+            } @else { <p class="t-quiet">{{ t.l('No workflow may build images yet.', 'Noch darf kein Workflow Images bauen.') }} <a class="t-textlink" routerLink="/test/admin/ci">{{ t.l('Set one up', 'Einrichten') }}</a></p> }
             <ul class="a-list a-runs">
               @for (run of runs(); track run.id) {
                 <li [class]="'a-' + state(run)">

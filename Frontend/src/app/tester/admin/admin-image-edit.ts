@@ -37,7 +37,7 @@ import { AdminStore, Image, ImageUrl } from './admin-store';
           <label>SHA-256<input class="a-mono" [value]="x().extractSha256" (input)="patch({ extractSha256: $any($event.target).value.trim() })" [attr.aria-invalid]="badHash()" /></label>
           @if (badHash()) { <p class="t-error">{{ t.l('A SHA-256 has 64 characters (0–9, a–f).', 'Eine SHA-256 hat 64 Zeichen (0–9, a–f).') }}</p> }
         </section>
-        <footer class="t-sendbar"><small class="t-error" role="alert">{{ a.error() }}</small><a class="t-btn t-second" routerLink="/test/team/settings/images">{{ t.l('Cancel', 'Abbrechen') }}</a><button type="submit" class="t-btn t-primary" [disabled]="!ready() || busy()">{{ busy() ? t.l('Saving …', 'Speichern …') : t.l('Save', 'Speichern') }}</button></footer>
+        <footer class="t-sendbar"><small class="t-error" role="alert">{{ a.error() }}</small><a class="t-btn t-second" routerLink="/test/admin/images">{{ t.l('Cancel', 'Abbrechen') }}</a><button type="submit" class="t-btn t-primary" [disabled]="!ready() || busy()">{{ busy() ? t.l('Saving …', 'Speichern …') : t.l('Save', 'Speichern') }}</button></footer>
       </form> }
     </main>`,
 })
@@ -66,6 +66,6 @@ export class AdminImageEdit {
     this.busy.set(true);
     const ok = await this.a.saveImage({ ...this.x(), name: this.x().name.trim() });
     this.busy.set(false);
-    if (ok) this.router.navigate(['/test/team/settings/images']);
+    if (ok) this.router.navigate(['/test/admin/images']);
   }
 }

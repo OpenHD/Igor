@@ -3,7 +3,7 @@ import { Routes } from '@angular/router';
 import { SnakeGameComponent } from './snake-game/snake-game.component';
 
 /** Addresses of the old admin pages, so that bookmarks keep working. */
-const moved: Routes = Object.entries({ images: 'team/settings/images', categories: 'team/settings/categories', lists: 'team/settings/lists', users: 'team/settings/users',
+const moved: Routes = Object.entries({ images: 'admin/images', categories: 'admin/categories', lists: 'admin/lists', users: 'admin/users',
   releases: 'team/releases', stats: 'team/stats', login: 'admin/login' }).map(([path, to]) => ({ path, redirectTo: `/test/${to}`, pathMatch: 'full' as const }));
 
 export const routes: Routes = [

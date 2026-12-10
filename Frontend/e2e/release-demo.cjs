@@ -109,14 +109,14 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   await shot('backport');
 
   // CI
-  await p.goto(U+'/test/team/settings/ci',{waitUntil:'networkidle'});
+  await p.goto(U+'/test/admin/ci',{waitUntil:'networkidle'});
   ok(await vis(p.locator('.t-pick',{hasText:'OpenHD checks'}).locator('.t-no')),kind+' marks a workflow that is red');
   await p.locator('.t-pick',{hasText:'OpenHD checks'}).click(); ok(await until(async()=>await p.locator('.a-runs > li').count()===2),kind+' filters runs by workflow');
   await btn('Watch a workflow').click(); const f=p.locator('form.a-edit'); await f.getByLabel('Name').fill('QOpenHD'); await f.getByLabel('Repository').fill('OpenHD/QOpenHD'); await f.getByLabel('Workflow file').fill('gui.yml'); await p.locator('form.a-edit').getByRole('button',{name:'Save'}).click();
   ok(await vis(p.locator('li',{hasText:'OpenHD/QOpenHD · gui.yml'})),kind+' workflow added'); await noScroll('ci'); await shot('ci');
 
   // Manufacturers
-  await p.goto(U+'/test/team/settings/devices',{waitUntil:'networkidle'});
+  await p.goto(U+'/test/admin/devices',{waitUntil:'networkidle'});
   await p.getByRole('button',{name:'Edit: Radxa'}).click(); await p.getByLabel('Text in the ImageWriter').fill('ROCK and ZERO'); await p.getByRole('button',{name:'x86',exact:true}).click(); await p.locator('form.a-edit').getByRole('button',{name:'Save'}).click();
   ok(await vis(p.locator('.a-maker',{hasText:'ROCK and ZERO'}).locator('img[src*="x86"]')),kind+' manufacturer text and icon changed'); await noScroll('devices'); await shot('devices');
   await c.close();

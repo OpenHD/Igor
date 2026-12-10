@@ -31,7 +31,6 @@ import { AdminLines } from './admin/admin-lines';
 import { AdminStats } from './admin/admin-stats';
 import { TeamOverview } from './team/team-overview';
 import { TeamTests } from './team/team-tests';
-import { TeamSettings, firstSetting } from './team/team-settings';
 import { MOVED } from './tester-places';
 import { TeamTasks } from './team/team-tasks';
 import { TeamValues } from './team/team-values';
@@ -50,7 +49,7 @@ export const testerRoutes: Routes = [{
     { path: 'problems/:id/edit', component: TesterProblem, canActivate: [joinedGuard] },
     { path: 'problems/:id', component: TesterThread, canActivate: [joinedGuard] },
     { path: 'measure', component: TesterMeasure, canActivate: [joinedGuard] },
-    // The workspace of the team and the people who run Igor: by things, like GitHub; what is set up once is under settings.
+    // The team: by things, like GitHub
     { path: 'team', pathMatch: 'full', component: TeamOverview, canActivate: [teamGuard] },
     { path: 'team/releases', component: AdminReleases, canActivate: [adminGuard] },
     { path: 'team/releases/:id', component: AdminRelease, canActivate: [adminGuard] },
@@ -66,22 +65,21 @@ export const testerRoutes: Routes = [{
       { path: 'results', component: TeamValues },
     ] },
     { path: 'team/stats', component: AdminStats, canActivate: [adminGuard] },
-    { path: 'team/settings', component: TeamSettings, canActivate: [teamGuard], children: [
-      { path: '', pathMatch: 'full', canActivate: [firstSetting], children: [] },
-      { path: 'devices', component: AdminDevices, canActivate: [adminGuard] },
-      { path: 'apps', component: AdminApps, canActivate: [adminGuard] },
-      { path: 'storage', component: AdminStorage, canActivate: [adminGuard] },
-      { path: 'retention', component: AdminRules, canActivate: [adminGuard] },
-      { path: 'ci', component: AdminCi, canActivate: [adminGuard] },
-      { path: 'testers', component: TeamTesters },
-      { path: 'users', component: AdminUsers, canActivate: [adminGuard, usersGuard] },
-      { path: 'github', component: AdminGithub, canActivate: [adminGuard] },
-      { path: 'images', component: AdminImages, canActivate: [adminGuard] },
-      { path: 'images/new', component: AdminImageEdit, canActivate: [adminGuard] },
-      { path: 'images/:id', component: AdminImageEdit, canActivate: [adminGuard] },
-      { path: 'categories', component: AdminCategories, canActivate: [adminGuard] },
-      { path: 'lists', component: AdminLists, canActivate: [adminGuard] },
-    ] },
+    // Admin: what is set up once
+    { path: 'admin', pathMatch: 'full', redirectTo: 'admin/devices' },
+    { path: 'admin/devices', component: AdminDevices, canActivate: [adminGuard] },
+    { path: 'admin/apps', component: AdminApps, canActivate: [adminGuard] },
+    { path: 'admin/storage', component: AdminStorage, canActivate: [adminGuard] },
+    { path: 'admin/retention', component: AdminRules, canActivate: [adminGuard] },
+    { path: 'admin/ci', component: AdminCi, canActivate: [adminGuard] },
+    { path: 'admin/testers', component: TeamTesters, canActivate: [teamGuard] },
+    { path: 'admin/users', component: AdminUsers, canActivate: [adminGuard, usersGuard] },
+    { path: 'admin/github', component: AdminGithub, canActivate: [adminGuard] },
+    { path: 'admin/images', component: AdminImages, canActivate: [adminGuard] },
+    { path: 'admin/images/new', component: AdminImageEdit, canActivate: [adminGuard] },
+    { path: 'admin/images/:id', component: AdminImageEdit, canActivate: [adminGuard] },
+    { path: 'admin/categories', component: AdminCategories, canActivate: [adminGuard] },
+    { path: 'admin/lists', component: AdminLists, canActivate: [adminGuard] },
     { path: 'admin/login', component: AdminLogin },
     // Old addresses
     ...MOVED.map(([from, to]) => ({ path: from, pathMatch: 'full' as const,

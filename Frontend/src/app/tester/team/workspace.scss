@@ -1,50 +1,25 @@
-// The workspace of the team: a bar on top with search, "new" and the person; tabs by thing below it, like GitHub.
-// Phones: the tabs sit at the bottom, settings behind the gear on top.
-.tester.w-team {
-  --nav: 0px;
+// Team and admin: the side bar as for testers; above the page a slim bar with search, "new" and the person.
+.tester:is(.w-team, .w-admin) {
   .n-settings, &.s-settings { --cy: #8fb3c9; }
 
-  .w-top { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: .6rem; min-height: 3.4rem; padding: .35rem .75rem; background: #050d14; border-bottom: 1px solid var(--line); }
+  .w-top { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: .35rem; min-height: 3.2rem; margin: -1rem -1rem 0; padding: .35rem .5rem; background: #050d14; border-bottom: 1px solid var(--line); }
+  .w-top + .t-where { margin-top: 0; }
   .w-brand { flex: none; display: flex; align-items: center; gap: .55rem; font: 600 1.1rem var(--head); img { width: 30px; height: 30px; } b { color: #45c8ff; font-weight: 600; } }
   .w-menus { display: flex; align-items: center; gap: .3rem; margin-left: auto; }
   .w-menu { position: relative; }
   .w-menubtn { display: inline-flex; align-items: center; gap: .35rem; min-height: 2.4rem; min-width: 2.4rem; justify-content: center; padding: 0 .6rem; border: 1px solid #315f77; background: #0c1d29; color: var(--ink); font-weight: 600; font-size: .9rem;
-    &:hover, &[aria-expanded=true], &.on { background: var(--hover); } .w-caret { font-size: .6rem; color: var(--soft); } }
-  // Phones: icons only, so the bar fits
-  @media (max-width: 699.98px) { .w-menubtn > span, .w-caret { display: none; } .w-brand span b { display: none; } .w-top { gap: .35rem; padding: .35rem .5rem; } }
+    &:hover, &[aria-expanded=true] { background: var(--hover); } .w-caret { font-size: .6rem; color: var(--soft); } }
   .w-who { max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .w-drop { position: absolute; z-index: 8; top: calc(100% + 6px); left: 0; min-width: 15rem; margin: 0; padding: .3rem 0; list-style: none; background: #0c1d29; border: 1px solid #315f77; box-shadow: 0 10px 30px #000a;
     &.w-right { left: auto; right: 0; }
     a, button { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 2.5rem; padding: 0 .9rem; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; &:hover, &:focus-visible { background: var(--hover); } i { color: var(--link); } }
     .w-dropname { padding: .5rem .9rem; border-bottom: 1px solid var(--line); font-weight: 600; small { display: block; } }
     .w-dropfoot { padding: .4rem .9rem 0; border-top: 1px solid var(--line); margin-top: .3rem; color: var(--soft); font-size: .8rem; } }
-
-  // Tabs: a line in the colour of the thing under the one you are on
-  .w-tabs { position: fixed; z-index: 5; inset: auto 0 0; display: flex; padding-bottom: env(safe-area-inset-bottom); background: #08141e; border-top: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
-  .w-tab { position: relative; flex: 1 0 3.9rem; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; min-height: 3.5rem; padding: 0 2px; color: #b4c2cc; font-size: .7rem;
-    i { font-size: 1.15rem; } span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .t-count { position: absolute; top: .15rem; left: calc(50% + .55rem); margin: 0; }
-    &.on { color: var(--ink); box-shadow: inset 0 3px 0 var(--cy); background: color-mix(in srgb, var(--cy) 18%, #08141e); i { color: var(--cy); } } }
-  .w-settab { display: none; }
-  .w-gear.on { box-shadow: inset 0 -3px 0 var(--cy); }
-
+  // Phones: icons only, so the bar fits
+  @media (max-width: 699.98px) { .w-menubtn > span, .w-caret { display: none; } .w-brand span b { display: none; } }
   @media (min-width: 700px) {
-    .w-top { padding: .4rem 1.5rem; gap: 1rem; }
-    .w-tabs { position: sticky; top: 3.4rem; z-index: 5; inset: auto; gap: .2rem; padding: 0 1.5rem; border-top: 0; border-bottom: 1px solid var(--line); background: #08141e; overflow: visible; }
-    .w-tab { flex: none; flex-direction: row; gap: .5rem; min-height: 2.9rem; padding: 0 .8rem; font-size: .92rem; font-weight: 500;
-      i { font-size: 1rem; color: var(--soft); } .t-count { position: static; }
-      &:hover { color: var(--ink); background: #ffffff0a; }
-      &.on { background: none; box-shadow: inset 0 -3px 0 var(--cy); i { color: var(--cy); } } }
-    .w-settab { display: flex; margin-left: auto; }
-    .w-tabs { overflow-x: auto; scrollbar-width: none; }
-    .w-gear { display: none; }
-    .t-col { padding-bottom: 1.25rem; }
-  }
-  // Tablets: the words stay, the icons go
-  @media (min-width: 700px) and (max-width: 999.98px) {
-    .w-tabs { padding: 0 .75rem; gap: 0; } .w-tab { padding: 0 .55rem; > i { display: none; } }
-    .w-brand span { display: none; }
-    .t-where { margin-top: -1.25rem; }
+    .w-top { margin: -1.25rem -1.5rem 0; padding: .4rem 1.5rem; gap: 1rem; }
+    .w-brand { display: none; }
   }
 
   // Search
@@ -63,20 +38,6 @@
   @media (min-width: 700px) {
     .w-jumpbtn { display: none; }
     .w-jumpbox, &:not(.x) .w-jump.open .w-jumpbox { display: flex; position: relative; inset: auto; }
-  }
-
-  // Settings: the list on the left, the page on the right; on phones the list scrolls sideways above the page
-  .w-settings { display: grid; gap: 1rem; }
-  .w-setnav { display: flex; gap: .3rem; overflow-x: auto; scrollbar-width: none; margin: 0 -1rem; padding: 0 1rem .2rem;
-    h2 { display: none; }
-    a { flex: none; display: flex; align-items: center; gap: .55rem; min-height: var(--tap); padding: 0 .8rem; border: 1px solid var(--line); color: var(--ink); white-space: nowrap; font-weight: 500;
-      i { color: var(--soft); } &:hover { background: var(--hover); } &.on { border-color: var(--cy); background: color-mix(in srgb, var(--cy) 16%, #07121b); i { color: var(--cy); } } } }
-  .w-setpage { min-width: 0; container: page / inline-size; > router-outlet { display: none; } }
-  @media (min-width: 900px) {
-    .w-settings { grid-template-columns: 15rem minmax(0, 1fr); gap: 1.75rem; align-items: start; }
-    .w-setnav { position: sticky; top: 7rem; flex-direction: column; gap: 0; margin: 0; padding: 0; overflow: visible;
-      h2 { display: block; margin: 1rem 0 .3rem; padding: .6rem .8rem 0; border-top: 1px solid var(--line); color: var(--soft); font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
-      a { border: 0; border-left: 3px solid transparent; min-height: 2.4rem; &.on { border-left-color: var(--cy); } } }
   }
 
   // Sub-views of a tab, and the tabs of one release

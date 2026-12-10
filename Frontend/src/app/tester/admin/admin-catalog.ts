@@ -105,7 +105,7 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
         </section>
       } @empty { <p class="t-quiet a-group">{{ tab() === 'trash' ? t.l('The trash is empty.', 'Der Papierkorb ist leer.') : t.l('Nothing here yet. Images come from CI, or upload one.', 'Hier ist noch nichts. Images kommen aus der CI, oder lade eins hoch.') }}</p> }
       <p class="t-quiet a-group a-older">{{ t.l('Images with addresses entered by hand are on the older pages:', 'Images mit von Hand eingetragenen Adressen stehen auf den älteren Seiten:') }}
-        <a routerLink="/test/team/settings/images">{{ t.l('Images', 'Images') }}</a>, <a routerLink="/test/team/settings/categories">{{ t.l('Categories', 'Kategorien') }}</a>, <a routerLink="/test/team/settings/lists">{{ t.l('Lists', 'Listen') }}</a></p>
+        <a routerLink="/test/admin/images">{{ t.l('Images', 'Images') }}</a>, <a routerLink="/test/admin/categories">{{ t.l('Categories', 'Kategorien') }}</a>, <a routerLink="/test/admin/lists">{{ t.l('Lists', 'Listen') }}</a></p>
     </main>`,
 })
 export class AdminCatalog {

@@ -14,7 +14,7 @@ import { AdminStore, Image } from './admin-store';
           <div class="t-tabs" role="group" [attr.aria-label]="t.l('Layout', 'Darstellung')">
             <button type="button" [attr.aria-pressed]="a.s().view === 'grid'" (click)="a.set({ view: 'grid' })"><i class="bi bi-grid" aria-hidden="true"></i> {{ t.l('Tiles', 'Kacheln') }}</button>
             <button type="button" [attr.aria-pressed]="a.s().view === 'list'" (click)="a.set({ view: 'list' })"><i class="bi bi-list" aria-hidden="true"></i> {{ t.l('List', 'Liste') }}</button></div>
-          <a class="t-btn t-primary" routerLink="/test/team/settings/images/new"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New image', 'Neues Image') }}</a></div></header>
+          <a class="t-btn t-primary" routerLink="/test/admin/images/new"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New image', 'Neues Image') }}</a></div></header>
       <div class="t-views" role="group" [attr.aria-label]="t.l('List', 'Liste')">
         @for (x of tabs(); track x.id) { <button type="button" [attr.aria-pressed]="tab() === x.id" (click)="list.set(x.id)">{{ x.name }} <b class="t-count">{{ x.count }}</b></button> }
       </div>
@@ -25,7 +25,7 @@ import { AdminStore, Image } from './admin-store';
           <ul [class.a-grid]="a.s().view === 'grid'" [class.a-list]="a.s().view === 'list'">
             @for (x of g.images; track x.id) {
               <li [class.off]="!x.isEnabled">
-                <a class="a-name" [routerLink]="['/test/team/settings/images', x.id]">@if (a.icon(x.icon); as src) { <img [src]="src" alt="" /> } @else { <i class="bi bi-hdd" aria-hidden="true"></i> }<span><strong>{{ x.name }}</strong><small>{{ x.description }}</small></span></a>
+                <a class="a-name" [routerLink]="['/test/admin/images', x.id]">@if (a.icon(x.icon); as src) { <img [src]="src" alt="" /> } @else { <i class="bi bi-hdd" aria-hidden="true"></i> }<span><strong>{{ x.name }}</strong><small>{{ x.description }}</small></span></a>
                 <select [attr.aria-label]="t.l('Category', 'Kategorie') + ': ' + x.name" (change)="a.patchImage(x.id, { categoryId: $any($event.target).value })"><option value="" [selected]="!x.categoryId">{{ t.l('No category', 'Ohne Kategorie') }}</option>@for (c of a.s().categories; track c.id) { <option [value]="c.id" [selected]="c.id === x.categoryId">{{ c.name }}</option> }</select>
                 <span class="a-stats"><span [class]="state(x)"><i class="bi {{ state(x) === 't-yes' ? 'bi-check-circle' : 'bi-exclamation-triangle' }}" aria-hidden="true"></i> {{ a.up(x) }}/{{ x.urls.length }} {{ t.l('available', 'erreichbar') }}</span>
                   <span><i class="bi bi-download" aria-hidden="true"></i> {{ x.redirectsCount }}<span class="visually-hidden"> Downloads</span></span></span>

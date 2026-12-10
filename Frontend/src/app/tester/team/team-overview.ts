@@ -18,7 +18,7 @@ import { TesterStore } from '../tester-store';
         <a routerLink="/test/team/problems" [queryParams]="{ view: 'blocks' }"><strong>{{ blockers().length }}</strong>{{ t.l('block a release', 'blockieren ein Release') }}</a>
         @if (admin()) {
           <a routerLink="/test/team/releases"><strong>{{ working().length }}</strong>{{ t.l('releases in the works', 'Releases in Arbeit') }}</a>
-          <a routerLink="/test/team/settings/ci"><strong>{{ running().length }}</strong>{{ t.l('builds running', 'Builds laufen') }}</a>
+          <a routerLink="/test/admin/ci"><strong>{{ running().length }}</strong>{{ t.l('builds running', 'Builds laufen') }}</a>
         }
         <a routerLink="/test/team/tests"><strong>{{ t.tasks().length }}</strong>{{ t.l('open requests', 'offene Aufträge') }}</a>
       </div>
@@ -43,7 +43,7 @@ import { TesterStore } from '../tester-store';
 
       @if (admin()) {
         <section class="t-card w-panel n-settings">
-          <h2><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Latest builds', 'Letzte Builds') }} <a routerLink="/test/team/settings/ci">CI →</a></h2>
+          <h2><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Latest builds', 'Letzte Builds') }} <a routerLink="/test/admin/ci">CI →</a></h2>
           <ul>@for (run of runs(); track run.id) {
             <li><span><strong><i class="bi {{ runIcon(run) }}" aria-hidden="true"></i> {{ run.title }}</strong><small>{{ run.workflow }} · {{ run.branch }} · {{ run.createdAt | date: 'yyyy-MM-dd HH:mm' }}</small></span>
               @if (releaseOf(run); as x) { <a class="w-chip" [routerLink]="['/test/team/releases', x.id]" [queryParams]="{ tab: 'builds' }">{{ x.version }}</a> }</li>
