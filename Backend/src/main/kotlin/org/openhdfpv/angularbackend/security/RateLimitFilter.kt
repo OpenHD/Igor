@@ -30,7 +30,7 @@ class RateLimitFilter : OncePerRequestFilter() {
         filterChain: FilterChain
     ) {
         val uri = path(request)
-        val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN || uri == JOIN || uri == ENTRIES || uri == FILES || uri == SITE
+        val protected = uri.startsWith("/download/") || uri == "/graphql" || uri == LOGIN || uri == JOIN || uri == ENTRIES || uri == FILES || uri == SITE || reports(uri)
         if (protected) {
             val key = buildKey(request)
             val userAgent = request.getHeader("User-Agent") ?: "Unknown User-Agent"
@@ -46,8 +46,11 @@ class RateLimitFilter : OncePerRequestFilter() {
         filterChain.doFilter(request, response)
     }
 
+    /** Diagnostic reports share one bucket per address: sending, uploading and looking up codes */
+    private fun reports(uri: String) = uri == REPORTS || uri.startsWith("$REPORTS/")
+
     private fun buildKey(request: HttpServletRequest): String =
-        "${IpUtils.resolveClientIp(request)}:${path(request)}"
+        "${IpUtils.resolveClientIp(request)}:${path(request).let { if (reports(it)) REPORTS else it }}"
 
     /** The path as Spring matches it: decoded, without ;parameters, without doubled slashes. /api/auth/%6Cogin is the login */
     private fun path(request: HttpServletRequest): String =
@@ -66,6 +69,12 @@ class RateLimitFilter : OncePerRequestFilter() {
             Bandwidth.builder()
                 .capacity(300)
                 .refillGreedy(300, Duration.ofMinutes(1))
+                .build()
+        } else if (reports(uri)) {
+            // A field with many devices behind one phone may send a few at once; a device in a loop may not flood
+            Bandwidth.builder()
+                .capacity(60)
+                .refillGreedy(60, Duration.ofHours(1))
                 .build()
         } else if (uri == SITE) {
             // Page views of the website; many visitors can share one address
@@ -93,6 +102,7 @@ class RateLimitFilter : OncePerRequestFilter() {
         const val ENTRIES = "/api/tester/entries"
         const val FILES = "/api/tester/files"
         const val SITE = "/api/site/downloads"
+        const val REPORTS = "/api/reports"
         private val PATHS = UrlPathHelper().apply { setUrlDecode(true); setRemoveSemicolonContent(true) }
     }
 }
