@@ -19,7 +19,9 @@ data class NewRelease(val version: String = "", val channel: Channel? = null, va
 /** Made or changed in Igor. Null leaves a field as it is. */
 data class ReleaseEdit(val version: String? = null, val channel: Channel? = null, val title: String? = null, val notes: String? = null, val branch: String? = null,
                        /** Only when it is planned */
-                       val product: String? = null)
+                       val product: String? = null,
+                       /** Slug of a release line; empty: none. Null: found from the version (when planned or renamed) */
+                       val line: String? = null)
 data class NewFile(
     val filename: String = "", val size: Long = 0, val sha256: String = "",
     val extractSize: Long = 0, val extractSha256: String = "",
@@ -42,7 +44,8 @@ class ReleaseService(
     private val devices: DeviceService,
     private val legacy: LegacyImages,
     private val catalog: CatalogService,
-    private val apps: AppRepository
+    private val apps: AppRepository,
+    private val lines: ReleaseLines
 ) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private fun check(ok: Boolean, message: String) = if (!ok) fail(HttpStatus.BAD_REQUEST, message) else Unit
@@ -79,9 +82,14 @@ class ReleaseService(
             new.commit?.let { release.commitId = it }
             new.buildUrl?.let { release.buildUrl = it }
             if (release.branch == null) release.branch = new.branch
+            lines.assign(release)
+            lines.requireOpen(release)
             return releases.save(release)
         }
-        return releases.save(Release(new.version, channel, new.commit, new.buildUrl, createdBy, branch = new.branch, product = new.product))
+        val release = Release(new.version, channel, new.commit, new.buildUrl, createdBy, branch = new.branch, product = new.product)
+        lines.assign(release)
+        lines.requireOpen(release)
+        return releases.save(release)
     }
 
     /** Takes files: a draft, or a published test or nightly release that gets a new build */
@@ -105,6 +113,7 @@ class ReleaseService(
         if (releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED) != null) fail(HttpStatus.CONFLICT, "$version already exists in this channel")
         val release = Release(version, channel, null, null, createdBy, planned = true, product = product)
         texts(release, edit)
+        line(release, edit.line)
         return releases.save(release)
     }
 
@@ -128,7 +137,17 @@ class ReleaseService(
             channel?.let { release.channel = it }
         }
         texts(release, edit)
+        if (edit.line != null) line(release, edit.line) else if (version != null) lines.assign(release, again = true)
         return releases.save(release)
+    }
+
+    /** Chosen by hand, or found from the version */
+    private fun line(release: Release, slug: String?) {
+        when {
+            slug == null -> lines.assign(release, again = true)
+            slug.isEmpty() -> release.line = null
+            else -> release.line = (lines.bySlug(release.product, slug) ?: fail(HttpStatus.BAD_REQUEST, "There is no line $slug")).slug
+        }
     }
 
     private fun texts(release: Release, edit: ReleaseEdit) {
@@ -143,7 +162,7 @@ class ReleaseService(
         check(NAME.matches(version), "version may only contain letters, digits and . _ -")
         check(releaseDate == null || !releaseDate.isAfter(java.time.LocalDate.now(java.time.ZoneOffset.UTC)), "the release date may not be in the future")
         val release = releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED)
-            ?: releases.save(Release(version, channel, null, null, createdBy, autoPublish = true, product = product))
+            ?: releases.save(Release(version, channel, null, null, createdBy, autoPublish = true, product = product).also { lines.assign(it) })
         // An admin who uploads into a planned release wants it out once the files are checked
         if (release.status == ReleaseStatus.DRAFT) release.autoPublish = true
         // Kept until it is published; publish() takes it instead of the current time

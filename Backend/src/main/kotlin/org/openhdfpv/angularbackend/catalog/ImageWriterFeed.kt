@@ -3,7 +3,12 @@ package org.openhdfpv.angularbackend.catalog
 import jakarta.servlet.http.HttpServletRequest
 import org.openhdfpv.angularbackend.imager.ImagesListRepository
 import org.openhdfpv.angularbackend.release.Channel
+import org.openhdfpv.angularbackend.release.LineStatus
+import org.openhdfpv.angularbackend.release.Release
+import org.openhdfpv.angularbackend.release.ReleaseLine
+import org.openhdfpv.angularbackend.release.ReleaseLines
 import org.openhdfpv.angularbackend.release.isApp
+import org.openhdfpv.angularbackend.release.IMAGES
 import org.openhdfpv.angularbackend.release.ReleaseFile
 import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
@@ -30,7 +35,8 @@ class ImageWriterFeed(
     private val devices: DeviceService,
     private val testers: TesterService,
     private val lists: ImagesListRepository,
-    private val manufacturers: Manufacturers
+    private val manufacturers: Manufacturers,
+    private val lines: ReleaseLines
 ) {
     private fun tester(token: String?) = token?.let { try { testers.tester(it) } catch (e: Exception) { null } }
     private fun where(file: ReleaseFile) = links.where(file)
@@ -50,26 +56,38 @@ class ImageWriterFeed(
         // Newer ImageWriters update themselves from their own releases in Igor; the version in the old list is the fallback
         // Stable here, if the ImageWriter is an app in Igor; ImageWriters with an update channel ask /api/apps/<slug>
         val update = apps.feed(IMAGEWRITER, false, base, present = present)
+        val imageLines = lines.all(IMAGES)
+        val lineOf = imageLines.associateBy { it.slug }
+        fun line(r: Release) = r.line?.let { lineOf[it] }
+        val recommended = recommended(offered, lineOf)
+        val newestFirst = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }.reversed()
         return mapOf(
             "imager" to (update?.let { imagerBlock(it) } ?: mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: ""))),
             "tester" to tester?.let { mapOf("name" to it.name) },
             "manufacturers" to manufacturers.all().map {
                 mapOf("slug" to it.slug, "name" to it.name, "description" to it.description, "icon" to it.icon, "position" to it.position)
             },
+            // Release lines with something offered, stable first: the ImageWriter shows older lines below the current one
+            "lines" to imageLines.filter { l -> offered.any { it.release.line == l.slug } }.map { lineView(it) },
             // What is new in each offered version; Markdown
-            "releases" to offered.map { it.release }.distinctBy { it.id }.sortedByDescending { it.publishedAt }.map { r ->
+            "releases" to offered.sortedWith(newestFirst).map { it.release }.distinctBy { it.id }.map { r ->
                 mapOf("version" to r.version, "channel" to channelName(r.channel), "title" to r.title, "notes" to r.notes, "branch" to r.branch,
+                    "line" to r.line, "line_name" to line(r)?.name, "line_status" to line(r)?.status?.name?.lowercase(),
                     "release_date" to r.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString())
             },
             "devices" to known.map {
                 mapOf("slug" to it.slug, "name" to it.name, "manufacturer" to it.manufacturer, "manufacturer_name" to it.manufacturerName,
                     "description" to it.description, "icon" to it.icon, "position" to it.position)
             },
-            "images" to offered.sortedWith(compareByDescending<ReleaseFile> { it.release.publishedAt }.thenBy { it.filename }).map { f ->
+            "images" to offered.sortedWith(newestFirst.thenBy { it.filename }).map { f ->
                 val device = byslug[f.device]
                 mapOf(
                     "id" to f.id, "name" to f.name, "description" to f.description, "version" to f.release.version,
                     "channel" to channelName(f.release.channel), "branch" to f.release.branch, "build" to f.build,
+                    "line" to f.release.line, "line_name" to line(f.release)?.name, "line_status" to line(f.release)?.status?.name?.lowercase(),
+                    "supported" to (line(f.release)?.status?.supported ?: true),
+                    // The one to pick for this device: the newest stable version of the stable line
+                    "recommended" to (f.id in recommended),
                     "kind" to f.kind.name.lowercase(),
                     "device" to f.device, "platform" to f.device, "board_name" to device?.name,
                     "manufacturer" to device?.manufacturer, "manufacturer_name" to device?.manufacturerName,
@@ -81,6 +99,24 @@ class ImageWriterFeed(
                 )
             }
         )
+    }
+
+    private fun lineView(l: ReleaseLine) = mapOf("slug" to l.slug, "name" to l.name, "status" to l.status.name.lowercase(),
+        "supported" to l.status.supported, "branch" to l.branch, "description" to l.description,
+        "target_date" to l.targetDate?.toString(), "support_until" to l.supportUntil?.toString())
+
+    /**
+     * For each device (or category, for files without one) and kind: the newest released file of the stable line.
+     * Without a stable line, or when the stable line has nothing for it: the newest released file.
+     */
+    private fun recommended(offered: List<ReleaseFile>, lineOf: Map<String, ReleaseLine>): Set<java.util.UUID> {
+        val released = offered.filter { it.release.channel == Channel.RELEASE && it.kind == org.openhdfpv.angularbackend.release.FileKind.IMAGE }
+        val newest = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }
+        return released.groupBy { it.device ?: "category:${it.category}" }.values.mapNotNull { files ->
+            val stable = files.filter { f -> f.release.line?.let { lineOf[it] }?.status == LineStatus.STABLE }
+            (stable.ifEmpty { files.filter { f -> f.release.line?.let { lineOf[it] }?.status?.supported ?: true }.ifEmpty { files } })
+                .maxWithOrNull(newest)?.id
+        }.toSet()
     }
 
     /** latest_version and url as older ImageWriters read them; the rest lets newer ones download the installer of their platform */

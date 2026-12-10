@@ -47,6 +47,8 @@ class Release(
     @Column(columnDefinition = "boolean default false not null") var planned: Boolean = false,
     /** IMAGES, or the slug of an App */
     @ColumnDefault("'openhd'") @Column(nullable = false, length = 60) var product: String = IMAGES,
+    /** Slug of the ReleaseLine of the product it belongs to, e.g. 3.0; null: none fits */
+    @Column(name = "release_line", length = 60) var line: String? = null,
     @OneToMany(mappedBy = "release", cascade = [CascadeType.ALL], orphanRemoval = true, fetch = FetchType.EAGER)
     var files: MutableList<ReleaseFile> = mutableListOf(),
     /** Two simultaneous changes: the second one fails */

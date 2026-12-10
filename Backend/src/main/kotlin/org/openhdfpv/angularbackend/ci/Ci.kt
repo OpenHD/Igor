@@ -100,6 +100,8 @@ class ReleaseSettings(
     @Column(nullable = false, columnDefinition = "text") var noteRepos: String = DEFAULT_NOTE_REPOS,
     /** The ImageWriter was put in once (DefaultApps); not again after an admin removed it */
     @Column(columnDefinition = "boolean default false not null") var appsCreated: Boolean = false,
+    /** Lines were made from the existing versions (DefaultLines); not again */
+    @Column(columnDefinition = "boolean default false not null") var linesCreated: Boolean = false,
     @Id var id: Int = 1
 ) {
     companion object {

@@ -31,10 +31,12 @@ class FileLinks(private val catalog: CatalogService, private val storage: Storag
     }
 }
 
-data class AppReleaseView(val version: String, val channel: String, val title: String, val notes: String, val releaseDate: String?)
+data class AppReleaseView(val version: String, val channel: String, val title: String, val notes: String, val releaseDate: String?,
+                          val line: String? = null)
 data class AppPlatformView(val slug: String, val label: String, val os: String, val arch: String,
                            val version: String, val channel: String, val releaseDate: String?,
-                           val filename: String, val size: Long, val sha256: String, val url: String)
+                           val filename: String, val size: Long, val sha256: String, val url: String, val line: String? = null)
+data class AppLineView(val slug: String, val name: String, val status: String, val supported: Boolean, val supportUntil: String?)
 data class AppFeedView(val product: String, val name: String, val page: String,
                        /** The update channel this answer is for, and the ones the asker may choose */
                        val channel: String, val channels: List<String>,
@@ -42,7 +44,9 @@ data class AppFeedView(val product: String, val name: String, val page: String,
                        /** Newest first; an app shows the text of every version newer than itself */
                        val releases: List<AppReleaseView>,
                        /** The newest installer for each platform */
-                       val platforms: List<AppPlatformView>)
+                       val platforms: List<AppPlatformView>,
+                       /** The line this answer is limited to (?line=), and the lines with something in the channel */
+                       val line: String? = null, val lines: List<AppLineView> = emptyList())
 
 /**
  * Compares versions like 4.2.117 by their numbers. A part is its leading number and the rest (1a = 1 and "a");
@@ -73,20 +77,26 @@ object Versions : Comparator<String> {
  * A channel includes the more stable ones, so a newer stable version also reaches people on testing.
  */
 @Component
-class AppFeed(private val catalog: CatalogService, private val links: FileLinks, private val apps: AppRepository) {
+class AppFeed(private val catalog: CatalogService, private val links: FileLinks, private val apps: AppRepository, private val lines: ReleaseLines) {
     fun allowed(tester: Boolean) = if (tester) listOf(Channel.RELEASE, Channel.TESTING, Channel.NIGHTLY) else listOf(Channel.RELEASE)
 
-    /** [present]: the catalog read once by a caller that needs it several times */
+    /**
+     * [present]: the catalog read once by a caller that needs it several times.
+     * [line]: only versions of this release line, so that an app on 2.6 is not offered 3.0.
+     */
     fun feed(slug: String, tester: Boolean, base: String, wanted: Channel = Channel.RELEASE,
-             present: List<ReleaseFile> = catalog.present()): AppFeedView? {
+             present: List<ReleaseFile> = catalog.present(), line: String? = null): AppFeedView? {
         val app = apps.findBySlug(slug) ?: return null
         val allowed = allowed(tester)
         val chosen = wanted.takeIf { it in allowed } ?: Channel.RELEASE
         val channels = allowed.take(allowed.indexOf(chosen) + 1).toSet()
-        val files = present
+        val inChannels = present
             .filter { it.offered && it.release.product == app.slug && it.release.channel in channels && it.kind == FileKind.APP }
             .mapNotNull { f -> links.where(f)?.let { f } }
+        val files = if (line == null) inChannels else inChannels.filter { it.release.line == line }
         if (files.isEmpty()) return null
+        val known = lines.all(app.slug).filter { l -> inChannels.any { it.release.line == l.slug } }
+            .map { AppLineView(it.slug, it.name, it.status.name.lowercase(), it.status.supported, it.supportUntil?.toString()) }
         // Two installers for one platform in one release: the later one
         val newest = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }.thenBy { it.createdAt }.reversed()
         val releases = files.map { it.release }.distinctBy { it.id }
@@ -96,13 +106,13 @@ class AppFeed(private val catalog: CatalogService, private val links: FileLinks,
         val platforms = app.platforms.mapNotNull { platform ->
             val f = byslug[platform.slug]?.sortedWith(newest)?.first() ?: return@mapNotNull null
             AppPlatformView(platform.slug, platform.label, platform.os, platform.arch, f.release.version, channel(f.release.channel),
-                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}")
+                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}", f.release.line)
         }
         return AppFeedView(app.slug, app.name, "$base/apps/${app.slug}", channel(chosen), allowed.map { channel(it) },
-            releases.first(), releases.take(10), platforms)
+            releases.first(), releases.take(10), platforms, line, known)
     }
 
-    private fun view(r: Release) = AppReleaseView(r.version, channel(r.channel), r.title, r.notes, day(r))
+    private fun view(r: Release) = AppReleaseView(r.version, channel(r.channel), r.title, r.notes, day(r), r.line)
     private fun day(r: Release) = r.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString()
 
     companion object {
@@ -203,15 +213,15 @@ class AppController(private val feed: AppFeed, private val service: AppService, 
 
     @LogRequest(type = "LIST", origin = "AppFeed", description = "App updates")
     @GetMapping("/api/apps/{product}")
-    fun feed(@PathVariable product: String, @RequestParam(required = false) channel: String?,
+    fun feed(@PathVariable product: String, @RequestParam(required = false) channel: String?, @RequestParam(required = false) line: String?,
              @RequestHeader(TesterController.HEADER, required = false) token: String?): AppFeedView {
         val app = service.all().firstOrNull { it.slug == product } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No such app")
         val wanted = if (channel == null) Channel.RELEASE else AppFeed.channelOf(channel)
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "channel is stable, testing or development")
         val tester = token?.let { try { testers.tester(it) } catch (e: Exception) { null } } != null
         // Without an invitation the answer is for stable; its channel field says so
-        return feed.feed(app.slug, tester, ServletUriComponentsBuilder.fromCurrentContextPath().toUriString(), wanted)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "${app.name} has no released version yet")
+        return feed.feed(app.slug, tester, ServletUriComponentsBuilder.fromCurrentContextPath().toUriString(), wanted, line = line?.takeIf { it.isNotBlank() })
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, if (line.isNullOrBlank()) "${app.name} has no released version yet" else "${app.name} has no version in the line $line")
     }
 
     @PostMapping("/api/catalog/apps")

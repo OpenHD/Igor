@@ -90,7 +90,7 @@ class SecurityConfig(
                     .requestMatchers("/api/github-settings", "/api/github-settings/**").hasAuthority("OWNER")
                     .requestMatchers("/api/stats", "/api/stats/**", "/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**",
                         "/api/storage", "/api/storage/**", "/api/catalog/**",
-                        "/api/ci-workflows", "/api/ci-workflows/**", "/api/ci-runs", "/api/ci-runs/**", "/api/release-settings",
+                        "/api/ci-workflows", "/api/ci-workflows/**", "/api/ci-runs", "/api/ci-runs/**", "/api/release-settings", "/api/release-lines", "/api/release-lines/**",
                         "/api/tester-team/**")
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers(
