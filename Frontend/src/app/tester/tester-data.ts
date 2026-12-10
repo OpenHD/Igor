@@ -280,6 +280,10 @@ export const EXAMPLE_USE: Record<string, Record<string, [number, number]>> = {
   '12': { 'X20': [3, 41], 'X21': [2, 18], 'Raspberry Pi': [4, 63], 'Radxa Zero 3W': [1, 12], 'Rock 5': [3, 15], 'Luckfox': [0, 4], 'PC (x86)': [3, 9], 'QOpenHD App': [5, 58] },
   '11': { 'X20': [5, 77], 'X21': [3, 30], 'Raspberry Pi': [8, 120], 'Radxa Zero 3W': [3, 25], 'Rock 5': [4, 31], 'Luckfox': [1, 9], 'PC (x86)': [3, 22], 'QOpenHD App': [6, 101] },
 };
+// In the demo, release 3.0.0 on the release pages is what testers know as test version 12; with a real Igor both are the version
+const DEMO_SAME: Record<string, string> = { '3.0.0': '12' };
+/** The version as testers know it, for a version of the release pages */
+export const testerVersion = (version: string): string => VERSIONS.some(v => v.id === version) ? version : DEMO_SAME[version] ?? version;
 /** 0 is the newest version, -1 is unknown. */
 export const age = (version: string): number => VERSIONS.findIndex(v => v.id === version);
 export const atLeast = (version: string, wanted: string): boolean => age(version) >= 0 && age(version) <= age(wanted);
@@ -299,5 +303,6 @@ export function goLive(versions: Version[]): void {
   if (!VERSIONS.length) VERSIONS.push({ id: 'dev', label: x('Development version', 'Entwicklungsversion'), date: x('No test version yet', 'Noch keine Testversion'), news: [] });
   for (const list of [PROBLEMS, POSTS, TASKS, TASK_ANSWERS]) list.length = 0;
   for (const v of Object.keys(EXAMPLE_USE)) delete EXAMPLE_USE[v];
+  for (const v of Object.keys(DEMO_SAME)) delete DEMO_SAME[v];
   for (const b of BENCHMARKS) b.samples = {};
 }

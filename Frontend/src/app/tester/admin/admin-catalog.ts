@@ -1,9 +1,9 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { DEVICES } from '../tester-data';
 import { ReleaseStore } from './release-store';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { CHANNELS, CatalogStore, Channel, Entry, FileInput, SourceObject, Storage, size } from './catalog-store';
 
 type Tab = 'all' | Channel | 'trash';
@@ -12,11 +12,13 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
 /** Everything people can download, by device: upload, take over from old buckets, move, pin, delete. */
 @Component({
   selector: 'app-admin-catalog',
-  imports: [AdminMe, DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me />
+      <header class="t-head">
         <div class="a-tools"><input type="search" [attr.aria-label]="t.l('Search', 'Suchen')" [placeholder]="t.l('Search', 'Suchen')" [value]="search()" (input)="search.set($any($event.target).value)" />
+          <select class="a-devpick" [attr.aria-label]="t.l('Filter by device', 'Nach Gerät filtern')" (change)="device.set($any($event.target).value)"><option value="">{{ t.l('All devices', 'Alle Geräte') }}</option>
+            @for (d of c.devices(); track d.id) { <option [value]="d.slug" [selected]="d.slug === device()">{{ d.manufacturerName }} – {{ d.name }}</option> }</select>
           <button type="button" class="t-btn t-second" [attr.aria-pressed]="panel() === 'adopt'" (click)="open('adopt')"><i class="bi bi-box-arrow-in-down" aria-hidden="true"></i> {{ t.l('From a bucket', 'Aus Bucket') }}</button>
           <button type="button" class="t-btn t-primary" [attr.aria-pressed]="panel() === 'upload'" (click)="open('upload')"><i class="bi bi-upload" aria-hidden="true"></i> {{ t.l('Upload', 'Hochladen') }}</button></div></header>
 
@@ -67,12 +69,13 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
 
       @for (g of groups(); track g.key) {
         <section class="a-group">
-          <h2>{{ g.name }} <small>{{ g.entries.length }}</small></h2>
+          <h2>@if (g.device && !device()) { <a [routerLink]="[]" [queryParams]="{ device: g.device }" queryParamsHandling="merge">{{ g.name }}</a> } @else { {{ g.name }} } <small>{{ g.entries.length }}</small>
+            @if (g.device && deviceProblems(g.device)) { <a class="w-chip a-h2link" routerLink="/test/team/problems" [queryParams]="{ view: 'all', device: deviceProblems(g.device) }" [title]="t.l('Problems with this device', 'Probleme mit diesem Gerät')"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i></a> }</h2>
           <ul class="a-list a-entries">
             @for (x of g.entries; track x.id) {
               <li [class.off]="x.trashedAt">
                 <span class="a-name"><i class="bi {{ x.kind === 'UPDATE' ? 'bi-arrow-repeat' : 'bi-sd-card' }}" aria-hidden="true"></i>
-                  <span><strong>{{ x.name }} @if (!x.name.includes(x.version)) { <span class="t-tag">{{ x.version }}</span> }@if (x.pinned) { <i class="bi bi-pin-angle-fill a-pinned" [attr.title]="t.l('Pinned: rules leave it alone', 'Angeheftet: Regeln lassen es in Ruhe')" aria-hidden="true"></i> }</strong>
+                  <span><strong>{{ x.name }} <a class="w-chip" [routerLink]="['/test/team/releases', x.releaseId]" [title]="t.l('Its release', 'Sein Release')"><i class="bi bi-box-seam" aria-hidden="true"></i> {{ x.version }}</a>@if (x.pinned) { <i class="bi bi-pin-angle-fill a-pinned" [attr.title]="t.l('Pinned: rules leave it alone', 'Angeheftet: Regeln lassen es in Ruhe')" aria-hidden="true"></i> }</strong>
                     <small><span class="a-mono">{{ x.filename }}</span> · {{ fmt(x.size) }} · {{ (x.publishedAt || x.createdAt) | date: 'yyyy-MM-dd' }} · {{ x.createdBy }}@if (x.buildUrl) { · <a [href]="x.buildUrl" target="_blank" rel="noopener">Build</a> }</small>
                     @if (x.state !== 'READY' || x.message) { <small [class]="x.state === 'FAILED' ? 't-no' : 't-wait'">{{ stateName(x) }}@if (x.message) { – {{ x.message }} }</small> }
                     <small class="a-copies">@for (k of x.copies; track k.locationId) { <span [class]="k.state === 'OK' ? 't-yes' : 't-no'" [attr.title]="k.message || ''"><i class="bi {{ k.state === 'OK' ? 'bi-check-circle' : 'bi-exclamation-triangle' }}" aria-hidden="true"></i> {{ k.location }}</span> }
@@ -102,14 +105,24 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
         </section>
       } @empty { <p class="t-quiet a-group">{{ tab() === 'trash' ? t.l('The trash is empty.', 'Der Papierkorb ist leer.') : t.l('Nothing here yet. Images come from CI, or upload one.', 'Hier ist noch nichts. Images kommen aus der CI, oder lade eins hoch.') }}</p> }
       <p class="t-quiet a-group a-older">{{ t.l('Images with addresses entered by hand are on the older pages:', 'Images mit von Hand eingetragenen Adressen stehen auf den älteren Seiten:') }}
-        <a routerLink="/test/admin/images">{{ t.l('Images', 'Images') }}</a>, <a routerLink="/test/admin/categories">{{ t.l('Categories', 'Kategorien') }}</a>, <a routerLink="/test/admin/lists">{{ t.l('Lists', 'Listen') }}</a></p>
+        <a routerLink="/test/team/settings/images">{{ t.l('Images', 'Images') }}</a>, <a routerLink="/test/team/settings/categories">{{ t.l('Categories', 'Kategorien') }}</a>, <a routerLink="/test/team/settings/lists">{{ t.l('Lists', 'Listen') }}</a></p>
     </main>`,
 })
 export class AdminCatalog {
   readonly t = inject(TesterStore); readonly c = inject(CatalogStore); readonly r = inject(ReleaseStore);
   readonly channels = CHANNELS;
-  readonly search = signal(''); readonly tab = signal<Tab>('all'); readonly sure = signal('');
-  readonly panel = signal<'none' | 'upload' | 'adopt'>('none');
+  // What is shown lives in the address: links from releases, devices and the search open the right view
+  private readonly route = inject(ActivatedRoute); private readonly router = inject(Router);
+  private readonly asked = this.route.snapshot.queryParamMap;
+  readonly search = signal(this.asked.get('q') ?? ''); readonly tab = signal<Tab>((this.asked.get('channel') as Tab) || 'all'); readonly sure = signal('');
+  readonly device = signal(this.asked.get('device') ?? '');
+  readonly panel = signal<'none' | 'upload' | 'adopt'>(this.asked.get('upload') === '1' ? 'upload' : 'none');
+  private readonly keep = effect(() => {
+    const q = this.search().trim(), device = this.device(), tab = this.tab();
+    untracked(() => void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, queryParams: { q: q || null, device: device || null, channel: tab === 'all' ? null : tab, upload: null } }));
+  });
+  /** The device name testers use for problems, e.g. X20 for x20 */
+  deviceProblems(slug: string): string { const d = this.c.deviceBySlug().get(slug); return DEVICES.find(n => d && (n.toLowerCase() === d.name.toLowerCase() || d.name.toLowerCase().startsWith(n.toLowerCase()))) ?? ''; }
   readonly meta = signal<FileInput>(blank());
   readonly today = new Date().toISOString().slice(0, 10);
   readonly file = signal<File | null>(null);
@@ -143,17 +156,17 @@ export class AdminCatalog {
   })).filter(x => x.id !== 'trash' || x.count));
   readonly shown = computed(() => {
     const q = this.search().trim().toLowerCase(), tab = this.tabs().some(x => x.id === this.tab()) ? this.tab() : 'all';
-    return this.c.entries().filter(x => this.matches(x, tab) && `${x.name} ${x.version} ${x.filename} ${x.device ?? ''} ${x.category}`.toLowerCase().includes(q));
+    return this.c.entries().filter(x => this.matches(x, tab) && (!this.device() || x.device === this.device()) && `${x.name} ${x.version} ${x.filename} ${x.device ?? ''} ${x.category}`.toLowerCase().includes(q));
   });
   readonly groups = computed(() => {
-    const devices = this.c.deviceBySlug(), groups = new Map<string, { key: string; name: string; order: number; entries: Entry[] }>();
+    const devices = this.c.deviceBySlug(), groups = new Map<string, { key: string; name: string; order: number; entries: Entry[]; device?: string }>();
     for (const x of this.shown()) {
       const d = x.device ? devices.get(x.device) : undefined;
       const app = d ? undefined : this.r.platform(x.device);
       const key = d ? d.slug : app ? app.slug : 'cat:' + x.category;
       const name = d ? `${d.manufacturerName} – ${d.name}` : app ? `${x.category} – ${app.label}` : `${x.category} (${this.t.l('no device', 'ohne Gerät')})`;
       // Apps after the boards
-      const g = groups.get(key) ?? { key, name, order: d?.position ?? (app ? 5e5 + app.position : 1e6), entries: [] };
+      const g = groups.get(key) ?? { key, name, order: d?.position ?? (app ? 5e5 + app.position : 1e6), entries: [], device: d?.slug };
       g.entries.push(x); groups.set(key, g);
     }
     return [...groups.values()].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));

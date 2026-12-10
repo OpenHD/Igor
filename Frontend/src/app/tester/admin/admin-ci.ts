@@ -2,7 +2,6 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { Channel } from './catalog-store';
 import { CiToken, Job, ReleaseStore, Run, runState, Workflow, WorkflowInput } from './release-store';
 
@@ -11,10 +10,10 @@ type Draft = WorkflowInput & { id: string | null };
 /** GitHub Actions at a glance: which workflows Igor watches or may start, their runs, and the tokens CI uses to publish. */
 @Component({
   selector: 'app-admin-ci',
-  imports: [AdminMe, DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me />
+      <header class="t-head">
         <button type="button" class="t-btn t-second" (click)="refresh()"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> {{ t.l('Ask GitHub now', 'Jetzt bei GitHub nachsehen') }}</button>
         <button type="button" class="t-btn t-primary" (click)="edit.set({ id: null, name: '', repo: 'OpenHD/', file: '', defaultRef: 'dev-release', dispatchable: false, buildsImages: false, position: next() })"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('Watch a workflow', 'Workflow beobachten') }}</button></header>
       @if (edit(); as e) {
@@ -53,7 +52,7 @@ type Draft = WorkflowInput & { id: string | null };
             <li [class]="'a-' + state(run)">
               <a class="a-name" [href]="run.url" target="_blank" rel="noopener"><i class="bi" [class]="icon(run)" aria-hidden="true"></i><span><strong>{{ run.title }}</strong>
                 <small>{{ run.workflow }} · <span class="a-mono">{{ run.branch }}</span> · {{ run.event }} · {{ run.actor }} · {{ run.createdAt | date: 'yyyy-MM-dd HH:mm' }}</small></span></a>
-              @if (run.releaseId; as rid) { <a class="t-btn t-second" [routerLink]="['/test/admin/releases', rid]">{{ version(rid) }}</a> }
+              @if (run.releaseId; as rid) { <a class="t-btn t-second" [routerLink]="['/test/team/releases', rid]">{{ version(rid) }}</a> }
               @if (state(run) === 'failed') { <button type="button" class="t-btn t-second" (click)="why(run)">{{ t.l('Why?', 'Warum?') }}</button> }
               @if (jobs()[run.id]; as js) { <ul class="a-jobs">@for (j of js; track j.name) { @if (j.conclusion !== 'success' && j.conclusion !== 'skipped') { <li><a [href]="j.url" target="_blank" rel="noopener">{{ j.name }}</a>: {{ j.failedSteps.join(', ') || j.conclusion || j.status }}</li> } }</ul> }
             </li>

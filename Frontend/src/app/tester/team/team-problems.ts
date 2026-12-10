@@ -1,9 +1,12 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AREAS, DEVICES, Problem, STATUSES, Status, VERSIONS } from '../tester-data';
 import { TesterGallery } from '../tester-gallery';
 import { Queue, TesterStore } from '../tester-store';
+import { ReleaseStore } from '../admin/release-store';
+import { AdminStore } from '../admin/admin-store';
+import { LIVE } from '../tester-live';
 
 /** All problems of all devices: pick one on the left, decide on the right. */
 @Component({
@@ -18,11 +21,11 @@ import { Queue, TesterStore } from '../tester-store';
         </div>
         <div class="t-filter">
           <input type="search" [attr.aria-label]="store.l('Search', 'Suchen')" [placeholder]="store.l('Search', 'Suchen')" [value]="search()" (input)="search.set($any($event.target).value)" />
-          <select [attr.aria-label]="store.l('Device', 'Gerät')" (change)="device.set($any($event.target).value)"><option value="">{{ store.l('All devices', 'Alle Geräte') }}</option>@for (d of devices; track d) { <option [value]="d">{{ d }}</option> }</select>
+          <select [attr.aria-label]="store.l('Device', 'Gerät')" (change)="device.set($any($event.target).value)"><option value="">{{ store.l('All devices', 'Alle Geräte') }}</option>@for (d of devices; track d) { <option [value]="d" [selected]="d === device()">{{ d }}</option> }</select>
         </div>
         <ul class="t-rows">
           @for (p of list(); track p.id) {
-            <li class="g-{{ store.isDone(p) ? 'done' : states[p.status].group }}"><a [class.on]="p.id === problem()?.id" [routerLink]="['/test/team/problems', p.id]">
+            <li class="g-{{ store.isDone(p) ? 'done' : states[p.status].group }}"><a [class.on]="p.id === problem()?.id" [routerLink]="['/test/team/problems', p.id]" queryParamsHandling="preserve">
               <span>{{ store.t(p.text) }}<small>{{ deviceText(p) }} · {{ store.t(states[p.status].team) }}@if (p.owner) { · {{ p.owner }} }@if (store.needsBackport(p)) { · {{ store.l('backport open', 'Backport offen') }} }</small></span>
               @if (p.block) { <em class="t-flag"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ p.flight ? store.l('Flight', 'Flug') : store.l('Blocks', 'Blockiert') }}</em> }
               @if (store.allFiles(p.id).length; as n) { <small class="t-clip" [title]="store.l('files', 'Dateien')"><i class="bi bi-paperclip" aria-hidden="true"></i>{{ n }}</small> }
@@ -34,10 +37,11 @@ import { Queue, TesterStore } from '../tester-store';
 
       @if (problem(); as p) {
         <article class="t-case">
-          <a class="t-back" routerLink="/test/team/problems"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('All problems', 'Alle Probleme') }}</a>
+          <a class="t-back" routerLink="/test/team/problems" queryParamsHandling="preserve"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('All problems', 'Alle Probleme') }}</a>
           <header class="t-card t-casehead">
             <div><small class="t-label">{{ deviceText(p) }} · {{ area(p) }}</small><h2>{{ store.t(p.text) }}</h2>
-              <p class="t-quiet">{{ store.l('Testers see:', 'Tester sehen:') }} {{ seen(p) }}</p></div>
+              <p class="t-quiet">{{ store.l('Testers see:', 'Tester sehen:') }} {{ seen(p) }}
+                @if (p.fixIn && fixRelease(p.fixIn); as x) { · <a class="w-chip" [routerLink]="['/test/team/releases', x.id]"><i class="bi bi-box-seam" aria-hidden="true"></i> {{ store.l('fix in', 'Fix in') }} {{ x.version }}</a> }</p></div>
             <div class="t-chips">
               <a class="t-btn t-second" [routerLink]="['/test/team/problems', p.id, 'edit']"><i class="bi bi-pencil" aria-hidden="true"></i> {{ store.l('Edit', 'Bearbeiten') }}</a>
               <button type="button" class="t-pick" [attr.aria-pressed]="!!p.owner" (click)="store.team(p.id, { owner: p.owner ? '' : me() })">{{ p.owner ? store.l('Taken by', 'Übernommen von') + ' ' + p.owner : store.l('I take it', 'Ich übernehme') }}</button>
@@ -118,8 +122,18 @@ export class TeamProblems {
     return [{ label: l('The team works on it', 'Das Team arbeitet daran'), list: list('open', 'failed') }, { label: l('Ask testers', 'Tester fragen'), list: list('reproduce', 'info') },
       { label: l('Let testers check', 'Tester prüfen lassen'), list: list('attempt', 'fixed', 'retest') }, { label: l('Put aside', 'Ablegen'), list: list('later', 'confirmed') }];
   });
-  readonly queue = signal<Queue | 'all' | 'backport'>('todo');
-  readonly search = signal(''); readonly device = signal(''); readonly text = signal(''); readonly copied = signal(false);
+  // Filters live in the address, so a view can be bookmarked or sent to someone
+  private readonly query = this.route.snapshot.queryParamMap;
+  /** The release a fix is in, when Igor knows it */
+  private readonly releases = inject(ReleaseStore);
+  fixRelease(version: string) { const name = this.store.versionName(version); return this.releases.releases().find(x => x.version === version || x.version === name); }
+  readonly queue = signal<Queue | 'all' | 'backport' | 'blocks'>((this.query.get('view') as Queue) || 'todo');
+  readonly search = signal(this.query.get('q') ?? ''); readonly device = signal(this.query.get('device') ?? '');
+  private readonly router = inject(Router);
+  private readonly keep = effect(() => {
+    const view = this.queue(), q = this.search().trim(), device = this.device();
+    untracked(() => void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, queryParams: { view: view === 'todo' ? null : view, q: q || null, device: device || null } }));
+  }); readonly text = signal(''); readonly copied = signal(false);
   readonly problem = computed(() => { const id = this.store.resolve(this.params().get('id') ?? ''); return this.store.all().find(p => p.id === id); });
   readonly me = computed(() => this.store.s().name || 'Team');
   private readonly found = computed(() => {
@@ -132,8 +146,9 @@ export class TeamProblems {
     return [
       { id: 'todo' as const, label: l('To do', 'Zu tun'), count: n('todo') }, { id: 'waiting' as const, label: l('With testers', 'Bei Testern'), count: n('waiting') },
       { id: 'later' as const, label: l('Later', 'Später'), count: n('later') }, { id: 'done' as const, label: l('Fixed', 'Behoben'), count: n('done') },
+      { id: 'blocks' as const, label: l('Blocks', 'Blockiert'), count: all.filter(p => p.block && this.store.queue(p) !== 'done').length },
       { id: 'backport' as const, label: l('Backports', 'Backports'), count: all.filter(p => this.store.needsBackport(p)).length },
-      { id: 'all' as const, label: l('All', 'Alle'), count: all.length }].filter(q => q.id !== 'backport' || q.count);
+      { id: 'all' as const, label: l('All', 'Alle'), count: all.length }].filter(q => (q.id !== 'backport' && q.id !== 'blocks') || q.count || this.queue() === q.id);
   });
   readonly fixChoices = computed(() => {
     const l = this.store.l.bind(this.store);
@@ -149,7 +164,7 @@ export class TeamProblems {
   readonly list = computed(() => {
     const weight = (p: Problem) => (p.flight ? 2000 : 0) + (p.block ? 1000 : 0) + this.store.affected(p.id);
     const q = this.queue();
-    return this.found().filter(p => q === 'all' || (q === 'backport' ? this.store.needsBackport(p) : this.store.queue(p) === q)).sort((a, b) => weight(b) - weight(a));
+    return this.found().filter(p => q === 'all' || (q === 'backport' ? this.store.needsBackport(p) : q === 'blocks' ? !!p.block && this.store.queue(p) !== 'done' : this.store.queue(p) === q)).sort((a, b) => weight(b) - weight(a));
   });
   readonly others = computed(() => this.store.all().filter(p => p.id !== this.problem()?.id));
   readonly evidence = computed(() => { const p = this.problem(); return p ? this.store.evidence(p.id) : []; });
@@ -168,6 +183,7 @@ export class TeamProblems {
   readonly suspect = computed(() => this.pattern().flatMap(f => f.values.filter(v => v.hot).map(v => `${f.name} ${v.value}`)).join(', '));
 
   constructor() {
+    if (!LIVE || inject(AdminStore).signedIn()) void this.releases.load();
     // Another problem: never carry over a half-written reply. Show the list it is in when opened by a link.
     effect(() => { this.params().get('id'); untracked(() => {
       this.text.set(''); this.copied.set(false);

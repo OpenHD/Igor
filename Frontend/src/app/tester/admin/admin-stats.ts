@@ -4,8 +4,9 @@ import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '../../services/config.service';
 import { Bar, Count, DayCount, bars, niceMax, top } from '../../stats/stats';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { AdminStore } from './admin-store';
+import { IMAGES, ReleaseStore, productOf } from './release-store';
+import { RouterLink } from '@angular/router';
 
 interface Stats {
   from: string; to: string; downloads: number; before: number; people: number; lists: number; listsBefore: number;
@@ -31,10 +32,10 @@ function example(days: number): Stats {
 /** How often images are downloaded, without personal data. */
 @Component({
   selector: 'app-admin-stats',
-  imports: [AdminMe],
+  imports: [RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me />
+      <header class="t-head">
         <div class="t-tabs" role="group" [attr.aria-label]="t.l('Period', 'Zeitraum')">
           @for (r of ranges; track r.days) { <button type="button" [attr.aria-pressed]="days() === r.days" (click)="load(r.days)">{{ t.t(r.label) }}</button> }
         </div></header>
@@ -68,7 +69,7 @@ function example(days: number): Stats {
             <div class="a-ranks">
               @for (l of lists(); track l.title) {
                 <section class="t-card"><h2>{{ l.title }}</h2>
-                  <dl>@for (r of l.rows; track r.name) { <div><dt>{{ r.name }}</dt><dd>{{ number(r.count) }}</dd><span class="a-track"><span [style.width.%]="r.count / s.downloads * 100"></span></span></div> }</dl>
+                  <dl>@for (r of l.rows; track r.name) { <div><dt>@if (l.versions && releaseOf(r.name); as x) { <a class="t-textlink" [routerLink]="['/test/team/releases', x.id]">{{ r.name }}</a> } @else { {{ r.name }} }</dt><dd>{{ number(r.count) }}</dd><span class="a-track"><span [style.width.%]="r.count / s.downloads * 100"></span></span></div> }</dl>
                 </section>
               }
             </div>
@@ -90,19 +91,22 @@ export class AdminStats {
   readonly weekly = computed(() => (this.stats()?.perDay.length ?? 0) > 90);
   readonly max = computed(() => niceMax(Math.max(0, ...this.bars().map(b => b.count))));
   private readonly lang = computed(() => this.t.s().lang === 'de' ? 'de' : 'en');
-  readonly lists = computed(() => {
+  /** A version in the numbers leads to its release */
+  private readonly releases = inject(ReleaseStore);
+  releaseOf(version: string) { return this.releases.releases().find(x => x.version === version && productOf(x) === IMAGES); }
+  readonly lists = computed((): { title: string; versions?: boolean; rows: { name: string; count: number }[] }[] => {
     const s = this.stats(), l = (en: string, de: string) => this.t.l(en, de);
     if (!s) return [];
     const rows = (c: Count[], unnamed: string) => top(c, unnamed).map(r => ({ ...r, name: r.name.replace(/^(\d+) others$/, l('$1 others', '$1 weitere')) }));
     return [
       { title: 'Images', rows: rows(s.images, l('Deleted images', 'Gelöschte Images')) },
-      { title: l('Versions', 'Versionen'), rows: rows(s.versions, l('Not published by CI', 'Nicht von CI veröffentlicht')) },
+      { title: l('Versions', 'Versionen'), versions: true, rows: rows(s.versions, l('Not published by CI', 'Nicht von CI veröffentlicht')) },
       { title: l('Devices', 'Geräte'), rows: rows(s.devices, l('No category', 'Ohne Kategorie')) },
       { title: l('Countries', 'Länder'), rows: rows(s.countries.map(c => ({ ...c, name: c.name && this.country(c.name) })), l('Unknown', 'Unbekannt')) },
       { title: l('Programs', 'Programme'), rows: rows(s.programs, l('Unknown', 'Unbekannt')) },
     ];
   });
-  constructor() { void this.load(30); }
+  constructor() { void this.load(30); void this.releases.load(); }
   async load(days: number): Promise<void> {
     this.days.set(days); this.loading.set(true);
     try {

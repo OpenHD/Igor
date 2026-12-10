@@ -1,10 +1,11 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
+import { TeamHere } from '../team/team-here';
+import { ReleasesNav } from './releases-nav';
 import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, compareVersions, productOf } from './release-store';
 
 /**
@@ -13,15 +14,12 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
  */
 @Component({
   selector: 'app-admin-lines',
-  imports: [AdminMe, DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, ReleasesNav],
   template: `
     <main>
-      <nav class="t-views" [attr.aria-label]="t.l('Product', 'Produkt')">
-        @for (p of r.products(); track p.slug) { <a [routerLink]="['/test/admin/lines']" [queryParams]="{ product: p.slug }" [attr.aria-current]="product() === p.slug && !line() ? 'page' : null"><i class="bi {{ p.icon }}" aria-hidden="true"></i>&nbsp;{{ p.name }}</a> }
-      </nav>
-      <header class="t-head"><app-admin-me />
-        @if (line()) { <a class="t-btn t-second" routerLink="/test/admin/lines" [queryParams]="{ product: product() }"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ t.l('All lines', 'Alle Linien') }}</a> }
-        @else { <button type="button" class="t-btn t-primary" (click)="edit.set(blank())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New line', 'Neue Linie') }}</button> }</header>
+      <app-releases-nav view="lines" [product]="product()" />
+      <header class="t-head"><span></span>
+        @if (!line()) { <button type="button" class="t-btn t-primary" (click)="edit.set(blank())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New line', 'Neue Linie') }}</button> }</header>
       @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
 
       @if (edit(); as e) {
@@ -94,7 +92,7 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
           <ol class="a-list a-timeline">
             @for (x of timeline(); track x.id) {
               <li [class]="'a-ch-' + x.channel.toLowerCase()">
-                <a class="a-name" [routerLink]="['/test/admin/releases', x.id]"><i class="bi" [class]="icon(x)" aria-hidden="true"></i><span>
+                <a class="a-name" [routerLink]="['/test/team/releases', x.id]"><i class="bi" [class]="icon(x)" aria-hidden="true"></i><span>
                   <strong><span class="a-mono">{{ x.version }}</span>@if (x.title) { – {{ x.title }} }@if (x.status === 'DRAFT') { <span class="t-tag a-draft">{{ x.files.length ? t.l('not published', 'nicht veröffentlicht') : t.l('planned', 'geplant') }}</span> }</strong>
                   <small>{{ channelName(x) }} · {{ (x.publishedAt ?? x.createdAt) | date: 'yyyy-MM-dd' }}@if (x.branch) { · <span class="a-mono">{{ x.branch }}</span> } · {{ x.files.length }} {{ t.l('files', 'Dateien') }}</small></span></a>
               </li>
@@ -109,10 +107,11 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
         <ul class="a-list a-lines">
           @for (l of lines(); track l.id) {
             <li [class.off]="!l.supported">
-              <a class="a-name" [routerLink]="['/test/admin/lines', l.id]"><i class="bi" [class]="lineIcon(l.status)" aria-hidden="true"></i><span>
+              <a class="a-name" [routerLink]="['/test/team/lines', l.id]"><i class="bi" [class]="lineIcon(l.status)" aria-hidden="true"></i><span>
                 <strong>{{ l.name }} <span class="t-tag a-line-{{ l.status.toLowerCase() }}">{{ statusName(l.status) }}</span></strong>
                 <small>@if (l.branch) { <span class="a-mono">{{ l.branch }}</span> · }{{ l.releases }} {{ t.l('versions', 'Versionen') }}@if (l.latest.RELEASE) { · {{ t.l('released', 'veröffentlicht') }} <span class="a-mono">{{ l.latest.RELEASE }}</span> }@if (l.latest.TESTING) { · {{ t.l('testing', 'im Test') }} <span class="a-mono">{{ l.latest.TESTING }}</span> }@if (l.latest.NIGHTLY) { · dev <span class="a-mono">{{ l.latest.NIGHTLY }}</span> }</small></span></a>
               <span class="a-row">
+                @if (l.supported) { <button type="button" class="t-btn t-second" (click)="planNext(l)" [title]="t.l('Plan the next version', 'Nächste Version planen')"><i class="bi bi-plus-lg" aria-hidden="true"></i> <span class="a-mono">{{ next(l) }}</span></button> }
                 @if (l.status === 'DEVELOPMENT' || l.status === 'MAINTENANCE') { <button type="button" class="t-btn t-second" (click)="startSwitch(l)">{{ t.l('Becomes stable', 'Wird stabil') }}</button> }
                 <button type="button" class="t-icon" [attr.aria-label]="t.l('Edit', 'Bearbeiten') + ': ' + l.name" (click)="edit.set(copy(l))"><i class="bi bi-pencil" aria-hidden="true"></i></button>
                 <button type="button" class="t-btn t-danger" [disabled]="l.releases > 0" [attr.aria-label]="(sure() === l.id ? t.l('Really delete', 'Wirklich löschen') : t.l('Delete', 'Löschen')) + ': ' + l.name" (click)="remove(l)">@if (sure() === l.id) { {{ t.l('Really?', 'Wirklich?') }} } @else { <i class="bi bi-trash" aria-hidden="true"></i> }</button>
@@ -149,7 +148,18 @@ export class AdminLines {
   readonly edit = signal<(LineInput & { id?: string }) | null>(null);
   readonly switching = signal<{ line: ReleaseLine; previous: 'MAINTENANCE' | 'ENDED'; previousBranch: string; branch: string; withNext: boolean; nextName: string; nextSlug: string; nextBranch: string } | null>(null);
   readonly sure = signal('');
-  constructor() { void this.r.load(); }
+  private readonly here = inject(TeamHere);
+  constructor() {
+    void this.r.load();
+    // "+ New" → release line: the form is open at once
+    if (this.route.snapshot.queryParamMap.get('new') === '1') this.edit.set(this.blank());
+    effect(() => {
+      const l = this.line(); if (!l) return;
+      const name = this.r.product(l.product).name;
+      untracked(() => this.here.set(`/test/team/lines/${l.id}`, [{ label: 'Releases', link: '/test/team/releases', query: { product: l.product } },
+        { label: this.t.l('Release lines', 'Release-Linien'), link: '/test/team/lines', query: { product: l.product } }], l.product === IMAGES ? l.name : `${name} ${l.name}`));
+    });
+  }
 
   private readonly mine = computed(() => this.r.releases().filter(x => productOf(x) === this.product()));
   readonly timeline = computed(() => {
@@ -183,24 +193,9 @@ export class AdminLines {
   icon(x: Release): string { return x.channel === 'RELEASE' ? 'bi-rocket-takeoff' : x.channel === 'TESTING' ? 'bi-clipboard-check' : 'bi-moon-stars'; }
   channelName(x: Release): string { return { RELEASE: this.t.l('released', 'veröffentlicht'), TESTING: this.t.l('test version', 'Testversion'), NIGHTLY: this.t.l('dev build', 'Dev-Build') }[x.channel]; }
 
-  /** The next version to plan: a fix after the newest release, or the next test version of a line in development */
-  next(l: ReleaseLine): string {
-    const own = this.mine().filter(x => x.line === l.slug).map(x => x.version);
-    const released = own.filter(v => /^\d+(\.\d+)*$/.test(v)).sort(compareVersions).at(-1);
-    if (l.status !== 'DEVELOPMENT' && released) {
-      const parts = released.split('.').map(Number);
-      while (parts.length < 3) parts.push(0);
-      // The next number nobody has planned yet
-      do parts[parts.length - 1]++; while (own.includes(parts.join('.')));
-      return parts.join('.');
-    }
-    const betas = own.map(v => new RegExp(`^${l.prefix.replace(/[.]/g, '\\.')}.*?beta(\\d+)$`).exec(v)).filter(Boolean).map(m => Number(m![1]));
-    return `${l.prefix}${/\d$/.test(l.prefix) && !/\.\d+\.\d+$/.test(l.prefix) ? '.0' : ''}-beta${betas.length ? Math.max(...betas) + 1 : 1}`;
-  }
-  async planNext(l: ReleaseLine): Promise<void> {
-    const made = await this.r.plan({ version: this.next(l), channel: 'TESTING', product: l.product, branch: l.branch ?? undefined, line: l.slug, title: '' });
-    if (made) void this.router.navigate(['/test/admin/releases', made.id]);
-  }
+  next(l: ReleaseLine): string { return this.r.nextVersion(l); }
+  /** Opens the form on the releases page, filled in for this line: nothing is made before it is sent */
+  planNext(l: ReleaseLine): void { void this.router.navigate(['/test/team/releases'], { queryParams: { product: l.product, plan: '1', line: l.slug } }); }
 
   blank(): LineInput { return { product: this.product(), slug: '', name: '', prefix: '', branch: '', status: 'DEVELOPMENT', description: '', targetDate: null, supportUntil: null }; }
   copy(l: ReleaseLine): LineInput & { id: string } {

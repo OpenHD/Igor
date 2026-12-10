@@ -4,7 +4,6 @@ import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '../../services/config.service';
 import { LIVE } from '../tester-live';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { AdminStore } from './admin-store';
 
 interface Settings { enabled: boolean; clientId: string; secretSet: boolean; secretReadable: boolean; org: string; adminTeam: string; recheck: boolean; accounts: number; }
@@ -13,10 +12,9 @@ type Draft = Omit<Settings, 'secretSet' | 'secretReadable' | 'accounts'> & { cli
 /** Sign-in with GitHub: the OAuth App, which organisation may sign in, which team becomes admin. Owners only. */
 @Component({
   selector: 'app-admin-github',
-  imports: [AdminMe],
+  imports: [],
   template: `
     <main>
-      <header class="t-head"><app-admin-me /></header>
       <p class="t-quiet">{{ t.l('Members of the GitHub organisation sign in with their GitHub account. Members of the admin team become ADMIN, everyone else USER. The roles follow GitHub; OWNER is only given here in Igor.', 'Mitglieder der GitHub-Organisation melden sich mit ihrem GitHub-Konto an. Mitglieder des Admin-Teams werden ADMIN, alle anderen USER. Die Rollen folgen GitHub; OWNER wird nur hier in Igor vergeben.') }}</p>
       @if (!a.isOwner() && live) { <p class="t-error" role="alert">{{ t.l('Only owners can change this.', 'Das dürfen nur Owner ändern.') }}</p> }
       @else if (d(); as e) {

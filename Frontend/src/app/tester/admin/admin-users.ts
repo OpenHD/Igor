@@ -1,14 +1,13 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { AdminStore, Role, User } from './admin-store';
 
 @Component({
   selector: 'app-admin-users',
-  imports: [AdminMe],
+  imports: [],
   template: `
     <main>
-      <header class="t-head"><app-admin-me /><button type="button" class="t-btn t-primary" (click)="start({ id: a.newId(), username: '', roles: ['USER'] })"><i class="bi bi-person-plus" aria-hidden="true"></i> {{ t.l('New user', 'Neuer Benutzer') }}</button></header>
+      <header class="t-head"><button type="button" class="t-btn t-primary" (click)="start({ id: a.newId(), username: '', roles: ['USER'] })"><i class="bi bi-person-plus" aria-hidden="true"></i> {{ t.l('New user', 'Neuer Benutzer') }}</button></header>
       @if (edit(); as e) {
         <form class="t-card a-edit" (submit)="save($event)">
           <label>{{ t.l('Username', 'Benutzername') }}<input autocomplete="off" [value]="e.username" (input)="edit.set({ id: e.id, roles: e.roles, username: $any($event.target).value })" /></label>

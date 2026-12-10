@@ -1,4 +1,5 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Router, Routes } from '@angular/router';
 import { TesterShell } from './tester-shell';
 import { TesterJoin } from './tester-join';
 import { TesterSetups } from './tester-setups';
@@ -28,7 +29,10 @@ import { AdminRelease } from './admin/admin-release';
 import { AdminCi } from './admin/admin-ci';
 import { AdminLines } from './admin/admin-lines';
 import { AdminStats } from './admin/admin-stats';
-import { TeamRelease } from './team/team-release';
+import { TeamOverview } from './team/team-overview';
+import { TeamTests } from './team/team-tests';
+import { TeamSettings, firstSetting } from './team/team-settings';
+import { MOVED } from './tester-places';
 import { TeamTasks } from './team/team-tasks';
 import { TeamValues } from './team/team-values';
 import { joinedGuard, namedGuard, newGuestGuard, startGuard, teamGuard } from './tester-store';
@@ -46,37 +50,42 @@ export const testerRoutes: Routes = [{
     { path: 'problems/:id/edit', component: TesterProblem, canActivate: [joinedGuard] },
     { path: 'problems/:id', component: TesterThread, canActivate: [joinedGuard] },
     { path: 'measure', component: TesterMeasure, canActivate: [joinedGuard] },
-    // For developers, with a real Igor only for admins.
-    { path: 'team', pathMatch: 'full', redirectTo: 'team/problems' },
-    { path: 'team/testers', component: TeamTesters, canActivate: [teamGuard] },
+    // The workspace of the team and the people who run Igor: by things, like GitHub; what is set up once is under settings.
+    { path: 'team', pathMatch: 'full', component: TeamOverview, canActivate: [teamGuard] },
+    { path: 'team/releases', component: AdminReleases, canActivate: [adminGuard] },
+    { path: 'team/releases/:id', component: AdminRelease, canActivate: [adminGuard] },
+    { path: 'team/lines', component: AdminLines, canActivate: [adminGuard] },
+    { path: 'team/lines/:id', component: AdminLines, canActivate: [adminGuard] },
+    { path: 'team/downloads', component: AdminCatalog, canActivate: [adminGuard] },
     { path: 'team/problems', component: TeamProblems, canActivate: [teamGuard] },
     { path: 'team/problems/new', component: TeamProblemEdit, canActivate: [teamGuard] },
     { path: 'team/problems/:id/edit', component: TeamProblemEdit, canActivate: [teamGuard] },
     { path: 'team/problems/:id', component: TeamProblems, canActivate: [teamGuard] },
-    { path: 'team/tasks', component: TeamTasks, canActivate: [teamGuard] },
-    { path: 'team/release', component: TeamRelease, canActivate: [teamGuard] },
-    { path: 'team/values', component: TeamValues, canActivate: [teamGuard] },
-    // What Igor manages: the catalog with devices, storage and rules; releases, statistics, users; the older images, categories and lists.
-    { path: 'admin', pathMatch: 'full', redirectTo: 'admin/catalog' },
-    { path: 'admin/catalog', component: AdminCatalog, canActivate: [adminGuard] },
-    { path: 'admin/devices', component: AdminDevices, canActivate: [adminGuard] },
-    { path: 'admin/apps', component: AdminApps, canActivate: [adminGuard] },
-    { path: 'admin/storage', component: AdminStorage, canActivate: [adminGuard] },
-    { path: 'admin/rules', component: AdminRules, canActivate: [adminGuard] },
-    { path: 'admin/github', component: AdminGithub, canActivate: [adminGuard] },
+    { path: 'team/tests', component: TeamTests, canActivate: [teamGuard], children: [
+      { path: '', component: TeamTasks },
+      { path: 'results', component: TeamValues },
+    ] },
+    { path: 'team/stats', component: AdminStats, canActivate: [adminGuard] },
+    { path: 'team/settings', component: TeamSettings, canActivate: [teamGuard], children: [
+      { path: '', pathMatch: 'full', canActivate: [firstSetting], children: [] },
+      { path: 'devices', component: AdminDevices, canActivate: [adminGuard] },
+      { path: 'apps', component: AdminApps, canActivate: [adminGuard] },
+      { path: 'storage', component: AdminStorage, canActivate: [adminGuard] },
+      { path: 'retention', component: AdminRules, canActivate: [adminGuard] },
+      { path: 'ci', component: AdminCi, canActivate: [adminGuard] },
+      { path: 'testers', component: TeamTesters },
+      { path: 'users', component: AdminUsers, canActivate: [adminGuard, usersGuard] },
+      { path: 'github', component: AdminGithub, canActivate: [adminGuard] },
+      { path: 'images', component: AdminImages, canActivate: [adminGuard] },
+      { path: 'images/new', component: AdminImageEdit, canActivate: [adminGuard] },
+      { path: 'images/:id', component: AdminImageEdit, canActivate: [adminGuard] },
+      { path: 'categories', component: AdminCategories, canActivate: [adminGuard] },
+      { path: 'lists', component: AdminLists, canActivate: [adminGuard] },
+    ] },
     { path: 'admin/login', component: AdminLogin },
-    { path: 'admin/images', component: AdminImages, canActivate: [adminGuard] },
-    { path: 'admin/images/new', component: AdminImageEdit, canActivate: [adminGuard] },
-    { path: 'admin/images/:id', component: AdminImageEdit, canActivate: [adminGuard] },
-    { path: 'admin/categories', component: AdminCategories, canActivate: [adminGuard] },
-    { path: 'admin/lists', component: AdminLists, canActivate: [adminGuard] },
-    { path: 'admin/users', component: AdminUsers, canActivate: [adminGuard, usersGuard] },
-    { path: 'admin/releases', component: AdminReleases, canActivate: [adminGuard] },
-    { path: 'admin/releases/:id', component: AdminRelease, canActivate: [adminGuard] },
-    { path: 'admin/lines', component: AdminLines, canActivate: [adminGuard] },
-    { path: 'admin/lines/:id', component: AdminLines, canActivate: [adminGuard] },
-    { path: 'admin/ci', component: AdminCi, canActivate: [adminGuard] },
-    { path: 'admin/stats', component: AdminStats, canActivate: [adminGuard] },
+    // Old addresses
+    ...MOVED.map(([from, to]) => ({ path: from, pathMatch: 'full' as const,
+      redirectTo: (r: { params: Record<string, string>; queryParams: Record<string, string> }) => inject(Router).createUrlTree(['/test/' + to.replace(':id', r.params['id'] ?? '')], { queryParams: r.queryParams }) })),
     { path: '**', redirectTo: '' },
   ],
 }];

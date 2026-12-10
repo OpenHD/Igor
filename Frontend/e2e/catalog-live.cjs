@@ -10,7 +10,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  p.on('pageerror',e=>ok(false,'page error '+e.message));
  const f=()=>p.locator('form'),vis=l=>l.first().waitFor().then(()=>true,()=>false),btn=n=>p.getByRole('button',{name:n,exact:true}),stamp=Date.now(),file=path.basename(process.env.FILE);
  const until=async(f,ms=180000)=>{for(const end=Date.now()+ms;Date.now()<end;){await p.reload();await p.locator('main').waitFor();if(await f())return true;await p.waitForTimeout(3000);}return false;};
- await p.goto(U+'/test/admin/login?next=/test/admin/storage'); await p.getByLabel('Username').fill('admin'); await p.getByLabel('Password').fill(process.env.PW); await btn('Sign in').click(); await p.waitForURL('**/test/admin/storage');
+ await p.goto(U+'/test/admin/login?next=/test/team/settings/storage'); await p.getByLabel('Username').fill('admin'); await p.getByLabel('Password').fill(process.env.PW); await btn('Sign in').click(); await p.waitForURL('**/test/team/settings/storage');
  ok(await vis(p.locator('li',{hasText:'Primary'})),'primary storage taken over from the settings');
 
  // Mirror and old bucket: folders in the same bucket
@@ -22,7 +22,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  }
 
  // Upload in parts through the page
- await p.goto(U+'/test/admin/catalog'); await btn('Upload').click(); await f().getByLabel('File').setInputFiles(process.env.FILE);
+ await p.goto(U+'/test/team/downloads'); await btn('Upload').click(); await f().getByLabel('File').setInputFiles(process.env.FILE);
  await f().getByLabel('Version').fill('e2e-'+stamp); await f().getByLabel('Channel').selectOption('RELEASE'); await f().getByLabel('Device').selectOption('raspberry-pi-5'); await f().getByRole('button',{name:'Upload',exact:true}).click();
  const row=()=>p.locator('li',{hasText:file});
  ok(await vis(row()),'uploaded');
@@ -52,7 +52,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.getByRole('button',{name:/^Trash/}).click();
  for(const n of [file,'OpenHD-live-old.img.gz']){ const t=p.locator('li',{hasText:n}).filter({hasText:'e2e'}); await t.getByRole('button',{name:'Delete for good'}).click(); await t.getByRole('button',{name:/Really/}).click(); await p.waitForTimeout(800); }
  ok(!await p.locator('li',{hasText:'e2e-'+stamp}).count(),'deleted for good');
- await p.goto(U+'/test/admin/storage');
+ await p.goto(U+'/test/team/settings/storage');
  for(const n of ['E2E mirror','E2E old']){ const r=p.locator('li',{hasText:n}); await await r.getByRole('button',{name:'Remove: '+n}).click(); await r.getByRole('button',{name:'Really remove: '+n}).click(); await p.waitForTimeout(500); }
  ok(!await p.locator('li',{hasText:'E2E'}).count(),'test storage removed');
  await b.close(); console.log(bad?bad+' failed':'all ok'); process.exit(bad?1:0);

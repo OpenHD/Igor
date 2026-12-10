@@ -226,6 +226,20 @@ export class ReleaseStore {
   release(id: string): Release | undefined { return this.releases().find(r => r.id === id); }
 
   // Release lines
+  /** The next version to plan in a line: a fix after the newest release, or the next test version of a line in development */
+  nextVersion(l: ReleaseLine): string {
+    const own = this.releases().filter(x => productOf(x) === l.product && x.line === l.slug).map(x => x.version);
+    const released = own.filter(v => /^\d+(\.\d+)*$/.test(v)).sort(compareVersions).at(-1);
+    if (l.status !== 'DEVELOPMENT' && released) {
+      const parts = released.split('.').map(Number);
+      while (parts.length < 3) parts.push(0);
+      // The next number nobody has planned yet
+      do parts[parts.length - 1]++; while (own.includes(parts.join('.')));
+      return parts.join('.');
+    }
+    const betas = own.map(v => new RegExp(`^${l.prefix.replace(/[.]/g, '\\.')}.*?beta(\\d+)$`).exec(v)).filter(Boolean).map(m => Number(m![1]));
+    return `${l.prefix}${/\d$/.test(l.prefix) && !/\.\d+\.\d+$/.test(l.prefix) ? '.0' : ''}-beta${betas.length ? Math.max(...betas) + 1 : 1}`;
+  }
   linesOf(product: Product): ReleaseLine[] { return sortLines(this.lines().filter(l => l.product === product)); }
   line(product: Product, slug?: string | null): ReleaseLine | undefined { return slug ? this.lines().find(l => l.product === product && l.slug === slug) : undefined; }
   lineById(id: string): ReleaseLine | undefined { return this.lines().find(l => l.id === id); }

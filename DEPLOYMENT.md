@@ -37,7 +37,7 @@ Members of a GitHub organisation can sign in with their GitHub account. Off whil
    Homepage: `https://<igor address>`, callback URL: `https://<igor address>/api/auth/github/callback`.
    Turn on "Expire user access tokens": Igor stores the tokens encrypted and renews them itself.
 2. As OWNER, enter client ID, secret, organisation and admin team on the admin page "GitHub sign-in"
-   (`/test/admin/github`). The variables below are only start values, used until the page was saved once.
+   (`/test/team/settings/github`). The variables below are only start values, used until the page was saved once.
 
 | Variable | |
 |---|---|
@@ -156,7 +156,7 @@ Nobody is told when a backup fails: watch the job `backup`, and run `check` from
 The pages under `/test` are connected to Igor in a production build; a development server shows a demo with example
 data (`?live` or `?demo` switches for the browser tab).
 
-1. As an admin, open `/test/team/testers` and create an invitation link (valid for 60 days).
+1. As an admin, open `/test/team/settings/testers` and create an invitation link (valid for 60 days).
 2. Whoever opens it chooses a name and joins, without password or email. The access lives in that browser only.
 3. Testers see each other's names, setups and reports. Only admins act for the team. "Start over" deletes a tester with
    all contributions.

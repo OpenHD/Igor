@@ -1,7 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { AppInfo, AppPlatform, OS, ReleaseStore, osIcon, productOf } from './release-store';
 
 /**
@@ -10,10 +9,10 @@ import { AppInfo, AppPlatform, OS, ReleaseStore, osIcon, productOf } from './rel
  */
 @Component({
   selector: 'app-admin-apps',
-  imports: [AdminMe, RouterLink],
+  imports: [RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me />
+      <header class="t-head">
         <button type="button" class="t-btn t-primary" (click)="edit.set(blank())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New app', 'Neue App') }}</button></header>
       @if (edit(); as e) {
         <form class="t-card a-edit" (submit)="save($event)">
@@ -43,7 +42,7 @@ import { AppInfo, AppPlatform, OS, ReleaseStore, osIcon, productOf } from './rel
       @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
       <ul class="a-list">
         @for (a of r.apps(); track a.slug) {
-          <li><a class="a-name" [routerLink]="['/test/admin/releases']" [queryParams]="{ product: a.slug }"><i class="bi {{ a.icon || 'bi-app' }}" aria-hidden="true"></i><span><strong>{{ a.name }}</strong>
+          <li><a class="a-name" [routerLink]="['/test/team/releases']" [queryParams]="{ product: a.slug }"><i class="bi {{ a.icon || 'bi-app' }}" aria-hidden="true"></i><span><strong>{{ a.name }}</strong>
             <small><span class="a-mono">{{ a.slug }}</span>@if (a.repo) { · {{ a.repo }} } · @for (p of a.platforms; track p.slug) { <i class="bi {{ icon(p) }}" [attr.title]="p.label" aria-hidden="true"></i> } {{ a.platforms.length }} {{ t.l('platforms', 'Plattformen') }}</small></span></a>
             <span class="a-stats">{{ releases(a) }} {{ t.l('releases', 'Releases') }}</span>
             <span class="a-row"><a class="t-icon" [href]="'/apps/' + a.slug" target="_blank" rel="noopener" [attr.aria-label]="t.l('Download page', 'Download-Seite') + ': ' + a.name"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
