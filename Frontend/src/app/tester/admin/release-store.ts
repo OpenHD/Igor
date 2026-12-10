@@ -237,12 +237,15 @@ export class ReleaseStore {
     const taken = new Set(this.releases().filter(x => productOf(x) === l.product).map(x => x.version));
     const released = own.filter(v => /^\d+(\.\d+)*$/.test(v)).sort(compareVersions).at(-1);
     if (l.status !== 'DEVELOPMENT' && released) {
-      // Exact numbers, like the betas below
-      const parts = released.split('.').map(BigInt);
-      while (parts.length < 3) parts.push(0n);
+      // The line's prefix stays as written (2.6, 02.06, 2.6.0); only what follows it counts up, exactly like the betas below
+      const prefix = l.prefix.replace(/\.$/, ''), ours = released === prefix || released.startsWith(prefix + '.');
+      const head = ours ? prefix : '', tail = (ours ? released.slice(prefix.length + 1) : released).split('.').filter(Boolean).map(BigInt);
+      if (!tail.length) tail.push(0n);
+      for (let n = (head ? head.split('.').length : 0) + tail.length; n < 3; n++) tail.push(0n);
+      const name = () => [head, ...tail.map(String)].filter(Boolean).join('.');
       // The next number nobody has planned yet
-      do parts[parts.length - 1]++; while (taken.has(parts.join('.')));
-      return parts.join('.');
+      do tail[tail.length - 1]++; while (taken.has(name()));
+      return name();
     }
     const betas = own.map(v => new RegExp(`^${l.prefix.replace(/[.]/g, '\\.')}.*?beta(\\d+)$`).exec(v)).filter(Boolean).map(m => BigInt(m![1]));
     const base = `${l.prefix}${/\d$/.test(l.prefix) && !/\.\d+\.\d+$/.test(l.prefix) ? '.0' : ''}-beta`;

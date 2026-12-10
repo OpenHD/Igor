@@ -14,7 +14,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
   imports: [DatePipe, RouterLink],
   template: `
     <main>
-      @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
+      @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}@if (!release()) { <button type="button" class="t-btn t-second" (click)="r.load()">{{ t.l('Try again', 'Nochmal versuchen') }}</button> }</p> }
       @if (release(); as x) {
         <nav class="w-subtabs" [attr.aria-label]="t.l('Release', 'Release')">
           @for (x2 of tabs(); track x2.id) { <a [routerLink]="[]" [queryParams]="{ tab: x2.id === 'overview' ? null : x2.id }" [attr.aria-current]="tab() === x2.id ? 'page' : null"><i class="bi {{ x2.icon }}" aria-hidden="true"></i> {{ x2.label }}@if (x2.count) { <b class="t-count">{{ x2.count }}</b> }</a> }
@@ -166,7 +166,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
         }
         }
       } @else if (r.loaded()) { <p class="t-quiet">{{ t.l('This release does not exist (any more).', 'Dieses Release gibt es nicht (mehr).') }} <a routerLink="/test/team/releases">{{ t.l('All releases', 'Alle Releases') }}</a></p>
-      } @else { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p> }
+      } @else if (!r.error()) { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p> }
     </main>`,
 })
 export class AdminRelease {
