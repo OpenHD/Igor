@@ -32,6 +32,9 @@ const EXAMPLE: ReportState = { code: 'K7M3QX9PRT', state: 'LINKED', createdAt: '
             @if (!s.bundle) { <p class="rp-quiet">{{ de ? 'Die Protokolle sind noch nicht angekommen. Das Gerät schickt sie, sobald es Internet hat.' : 'The logs have not arrived yet. The device sends them as soon as it is online.' }}</p> }
           </section>
           <p class="rp-quiet">{{ de ? 'Merke dir den Code, wenn du im Forum oder Discord darüber schreibst: so findet das Team die Protokolle.' : 'Mention the code when you write about it in the forum or on Discord: then the team finds the logs.' }}</p>
+        } @else if (lookupFailed()) {
+          <p class="rp-lead">{{ de ? 'Igor ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal.' : 'Igor cannot be reached right now. Please try again in a moment.' }}</p>
+          <p><button type="button" (click)="reload()">{{ de ? 'Noch einmal' : 'Try again' }}</button></p>
         } @else if (missing()) {
           <p class="rp-lead">{{ de ? 'Diesen Bericht gibt es nicht (mehr). Berichte werden nach einiger Zeit gelöscht.' : 'There is no such report (any more). Reports are deleted after a while.' }}</p>
         } @else { <p class="rp-lead">…</p> }
@@ -53,7 +56,7 @@ const EXAMPLE: ReportState = { code: 'K7M3QX9PRT', state: 'LINKED', createdAt: '
             <label>{{ de ? 'Version (wenn bekannt)' : 'Version (if known)' }}<input maxlength="60" placeholder="2.6.4" [value]="version()" (input)="version.set($any($event.target).value)" /></label>
             <label>{{ de ? 'Protokoll-Datei (freiwillig, z. B. openhd-report-….tar.gz)' : 'Log file (optional, e.g. openhd-report-….tar.gz)' }}<input type="file" (change)="file.set($any($event.target).files?.[0] ?? null)" /></label>
             <label>{{ de ? 'Kontakt für Rückfragen (freiwillig, z. B. Discord-Name)' : 'Contact for questions (optional, e.g. Discord name)' }}<input maxlength="200" [value]="contact()" (input)="contact.set($any($event.target).value)" /></label>
-            <p class="rp-quiet">{{ de ? 'Protokolle sieht nur das OpenHD-Team. Sie werden nach 90 Tagen gelöscht.' : 'Only the OpenHD team sees logs. They are deleted after 90 days.' }}</p>
+            <p class="rp-quiet">{{ de ? 'Protokolle sieht nur das OpenHD-Team. Sie werden nach etwa 90 Tagen gelöscht; gehören sie zu einem offenen Problem, bleiben sie, bis es erledigt ist.' : 'Only the OpenHD team sees logs. They are deleted after about 90 days; if they belong to an open problem, they stay until it is solved.' }}</p>
             <button type="submit" [disabled]="!canSend()">{{ busy() ? (de ? 'Wird gesendet …' : 'Sending …') : (de ? 'Senden' : 'Send') }}</button>
             <p class="rp-error" role="alert">{{ error() }}</p>
           </form>
@@ -83,6 +86,11 @@ export class ReportPage {
   readonly code = toSignal(inject(ActivatedRoute).paramMap.pipe(map(p => (p.get('code') ?? '').toUpperCase())), { initialValue: '' });
   readonly state = signal<ReportState | null>(null);
   readonly missing = signal(false);
+  readonly lookupFailed = signal(false);
+  /** Each lookup, so that a slow earlier answer cannot show another report */
+  private lookup = 0;
+  /** Igor has the report but not yet the file: the next try only sends the file */
+  private receipt: (Received & { file: File }) | null = null;
   readonly typed = signal(''); readonly text = signal(''); readonly version = signal(''); readonly contact = signal('');
   readonly file = signal<File | null>(null);
   readonly busy = signal(false); readonly error = signal('');
@@ -93,14 +101,20 @@ export class ReportPage {
     inject(ActivatedRoute).paramMap.subscribe(() => void this.load());
   }
 
+  reload(): void { void this.load(); }
+
   private async load(): Promise<void> {
-    this.state.set(null); this.missing.set(false);
-    if (!this.code()) return;
-    if (!LIVE) { this.state.set({ ...EXAMPLE, code: this.code() }); return; }
+    const mine = ++this.lookup, code = this.code();
+    this.state.set(null); this.missing.set(false); this.lookupFailed.set(false);
+    if (!code) return;
+    if (!LIVE) { this.state.set({ ...EXAMPLE, code }); return; }
     try {
-      const r = await fetch(`${this.api}/reports/${encodeURIComponent(this.code())}`);
-      if (r.ok) this.state.set(await r.json()); else this.missing.set(true);
-    } catch { this.missing.set(true); }
+      const r = await fetch(`${this.api}/reports/${encodeURIComponent(code)}`);
+      // Only 404 means there is no such report; 429, 5xx and no network are passing
+      const result = r.ok ? await r.json() as ReportState : null;
+      if (mine !== this.lookup) return;
+      if (result) this.state.set(result); else if (r.status === 404) this.missing.set(true); else this.lookupFailed.set(true);
+    } catch { if (mine === this.lookup) this.lookupFailed.set(true); }
   }
 
   lookUp(event: Event): void {
@@ -139,19 +153,27 @@ export class ReportPage {
     };
     try {
       if (!LIVE) { await this.router.navigate(['/report', EXAMPLE.code]); return; }
-      const r = await fetch(`${this.api}/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(manifest) });
-      if (!r.ok) throw new Error(r.status === 429 ? 'later' : 'failed');
-      const got = await r.json() as Received;
+      let got: Received;
+      if (file && this.receipt?.file === file) got = this.receipt;
+      else {
+        const r = await fetch(`${this.api}/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(manifest) });
+        if (!r.ok) throw new Error(r.status === 429 ? 'later' : 'failed');
+        got = await r.json() as Received;
+        if (file) this.receipt = { ...got, file };
+      }
       if (file) {
         if (file.size > got.maxSize) throw new Error('size');
         const u = await fetch(`${this.api}/reports/${got.code}/bundle?${new URLSearchParams({ name: file.name })}`,
           { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'X-Igor-Report-Key': got.key }, body: file });
-        if (!u.ok) throw new Error(u.status === 413 ? 'size' : 'failed');
+        // 409: it arrived on an earlier try whose answer was lost
+        if (!u.ok && u.status !== 409) throw new Error(u.status === 413 ? 'size' : 'file');
+        this.receipt = null;
       }
       await this.router.navigate(['/report', got.code]);
     } catch (e) {
       const why = (e as Error).message;
       this.error.set(why === 'size' ? (this.de ? 'Die Datei ist zu groß.' : 'The file is too large.')
+        : why === 'file' ? (this.de ? `Der Bericht ${this.receipt?.code} ist angekommen, die Datei noch nicht. „Senden“ versucht nur die Datei noch einmal.` : `Report ${this.receipt?.code} arrived, the file did not yet. “Send” tries only the file again.`)
         : why === 'later' ? (this.de ? 'Gerade kommen zu viele Berichte. Bitte versuche es später noch einmal.' : 'Too many reports right now. Please try again later.')
         : (this.de ? 'Das hat nicht geklappt. Bitte versuche es noch einmal.' : 'That did not work. Please try again.'));
     } finally { this.busy.set(false); }

@@ -27,6 +27,16 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
+/** Like FakeFiles, but deleting can be made to fail */
+class FlakyFiles : TesterFileStore {
+    val stored = mutableMapOf<String, ByteArray>()
+    var failDelete = false
+    override val enabled = true
+    override fun put(key: String, file: java.nio.file.Path) { stored[key] = java.nio.file.Files.readAllBytes(file) }
+    override fun get(key: String) = stored.getValue(key).inputStream()
+    override fun delete(key: String) { if (failDelete) error("S3 is away"); stored.remove(key) }
+}
+
 /** Diagnostic reports, from a device without an account to the team, over real HTTP. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
@@ -34,8 +44,8 @@ import kotlin.test.assertTrue
 @Import(ReportTests.Config::class)
 class ReportTests {
     @TestConfiguration
-    class Config { @Bean @Primary fun files() = FakeFiles() }
-    @Autowired lateinit var store: FakeFiles
+    class Config { @Bean @Primary fun files() = FlakyFiles() }
+    @Autowired lateinit var store: FlakyFiles
     @Autowired lateinit var reports: DiagnosticReportRepository
     @Autowired lateinit var service: ReportService
     @Autowired lateinit var testerService: TesterService
@@ -51,7 +61,7 @@ class ReportTests {
 
     @BeforeEach
     fun start() {
-        reports.deleteAll(); store.stored.clear(); users.deleteAll(); testers.deleteAll(); invites.deleteAll()
+        reports.deleteAll(); store.stored.clear(); store.failDelete = false; users.deleteAll(); testers.deleteAll(); invites.deleteAll()
         admin = jwt.generateToken(UserPrincipal(users.save(User("admin", "x", mutableSetOf(Role.ADMIN)))))
         user = jwt.generateToken(UserPrincipal(users.save(User("user", "x", mutableSetOf(Role.USER)))))
     }
@@ -110,6 +120,35 @@ class ReportTests {
         assertEquals(400, send("POST", "/api/reports", manifest().replace("\"format\":1", "\"format\":2")).statusCode())
         assertEquals(400, send("POST", "/api/reports", "[1]").statusCode())
         assertEquals(413, send("POST", "/api/reports", manifest(extra = ",\"pad\":\"${"x".repeat(20_000)}\"")).statusCode())
+    }
+
+    @Test
+    fun `what Igor stores is what it read, so odd types cannot break the team pages`() {
+        val r = send("POST", "/api/reports", manifest().replace("\"text\":\"Picture froze\"", "\"text\":123,\"extra\":{\"deep\":[1,2,3]}"))
+        assertEquals(200, r.statusCode(), r.body())
+        val m = read(send("GET", "/api/tester-team/reports", jwt = admin)).toList().single()["manifest"]
+        assertTrue(m["text"].isString)
+        assertEquals("123", m["text"].asString())
+        assertFalse(m.has("extra"))
+    }
+
+    @Test
+    fun `a big body is refused before it is parsed`() {
+        val nested = "[".repeat(5000) + "]".repeat(5000)
+        assertEquals(413, send("POST", "/api/reports", """{"format":1,"x":$nested,"pad":"${"y".repeat(15000)}"}""").statusCode())
+    }
+
+    @Test
+    fun `when the archive cannot be deleted the report stays and the team is told`() {
+        val r = read(send("POST", "/api/reports", manifest()))
+        send("PUT", "/api/reports/${r["code"].asString()}/bundle", bytes = byteArrayOf(1), headers = mapOf(ReportController.KEY to r["key"].asString()))
+        val id = reports.findByCode(r["code"].asString())!!.id
+        store.failDelete = true
+        assertEquals(503, send("DELETE", "/api/tester-team/reports/$id", jwt = admin).statusCode())
+        assertEquals(1, reports.count())
+        store.failDelete = false
+        assertEquals(204, send("DELETE", "/api/tester-team/reports/$id", jwt = admin).statusCode())
+        assertTrue(store.stored.isEmpty())
     }
 
     @Test

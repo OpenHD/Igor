@@ -131,11 +131,22 @@ class ReportService(
     private fun hash(s: String) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
 
     @Transactional
+    /** The manifest as sent, read only up to its size limit: nothing big is parsed for anybody */
+    fun receive(input: InputStream, length: Long, testerToken: String?): Received {
+        if (length > MAX_MANIFEST) fail(HttpStatus.CONTENT_TOO_LARGE, "Manifest too long")
+        val raw = input.readNBytes(MAX_MANIFEST + 1)
+        if (raw.size > MAX_MANIFEST) fail(HttpStatus.CONTENT_TOO_LARGE, "Manifest too long")
+        val body = try { json.readTree(raw) } catch (e: JacksonException) { fail(HttpStatus.BAD_REQUEST, "Bad manifest") }
+        if (body == null || !body.isObject) fail(HttpStatus.BAD_REQUEST, "Bad manifest")
+        return receive(body, testerToken)
+    }
+
     fun receive(body: JsonNode, testerToken: String?): Received {
         // A safety net, should many devices loop on a fault
         if (reports.countByCreatedAtAfter(Instant.now() - Duration.ofDays(1)) >= perDay) fail(HttpStatus.SERVICE_UNAVAILABLE, "Too many reports today")
         val m = try { json.treeToValue(body, ReportManifest::class.java) } catch (e: JacksonException) { fail(HttpStatus.BAD_REQUEST, "Bad manifest") }
-        val text = json.writeValueAsString(body)
+        // Stored as Igor read it: known fields with their types, so the team pages get what they expect
+        val text = json.writeValueAsString(m)
         if (text.length > MAX_MANIFEST) fail(HttpStatus.CONTENT_TOO_LARGE, "Manifest too long")
         val source = word(m.source, 30) ?: fail(HttpStatus.BAD_REQUEST, "Source missing")
         if (m.format != 1) fail(HttpStatus.BAD_REQUEST, "Unknown format")
@@ -151,8 +162,8 @@ class ReportService(
             crash = m.crash, signature = signature, fingerprint = fingerprint(source, signature), manifest = text, tester = tester
         )
         // Known fault that the team already looked at: the new one joins it
-        reports.findByFingerprint(report.fingerprint).takeIf { report.fingerprint.isNotEmpty() }
-            ?.filter { it.state != ReportState.NEW }?.maxByOrNull { it.createdAt }
+        (if (report.fingerprint.isEmpty()) emptyList() else reports.findByFingerprint(report.fingerprint))
+            .filter { it.state != ReportState.NEW }?.maxByOrNull { it.createdAt }
             ?.let { if (it.state != ReportState.IGNORED) { report.state = it.state; report.problem = it.problem; report.fixedIn = it.fixedIn } }
         reports.save(report)
         return Received(report.code, key, maxSize, statusLink(report.code), similar(report))
@@ -183,7 +194,13 @@ class ReportService(
             }
             if (total == 0L) fail(HttpStatus.BAD_REQUEST, "Empty")
             store.put(storeKey(report), temp)
-            saveBundle(report.id, name, total)
+            try {
+                saveBundle(report.id, name, total)
+            } catch (e: Exception) {
+                // No archive without its report: nothing could ever delete it
+                runCatching { store.delete(storeKey(report)) }
+                throw e
+            }
         } finally {
             Files.deleteIfExists(temp)
         }
@@ -246,15 +263,22 @@ class ReportService(
     }
 
     @Transactional
-    fun remove(id: UUID) = remove(get(id))
-
-    private fun remove(r: DiagnosticReport) {
-        if (r.bundleAt != null) try {
-            store.delete(storeKey(r))
+    fun remove(id: UUID) {
+        val r = get(id)
+        try {
+            remove(r)
         } catch (e: Exception) {
-            log.warn("Archive of report {} cannot be deleted, trying again tomorrow: {}", r.code, e.message)
-            return
+            log.warn("Archive of report {} cannot be deleted: {}", r.code, e.message)
+            fail(HttpStatus.SERVICE_UNAVAILABLE, "The archive cannot be deleted now, please try again")
         }
+    }
+
+    /**
+     * The archive first, then the row: a row without an archive is harmless, an archive without a row is lost.
+     * Also tried without bundleAt, in case an upload stored it but could not note it.
+     */
+    private fun remove(r: DiagnosticReport) {
+        if (store.enabled) store.delete(storeKey(r))
         reports.delete(r)
     }
 
@@ -283,7 +307,13 @@ class ReportService(
                 ReportState.FIXED, ReportState.IGNORED -> r.createdAt < now - Duration.ofDays(minOf(30, keepDays))
                 else -> r.createdAt < now - Duration.ofDays(keepDays)
             }
-        }.forEach { remove(it) }
+        }.forEach {
+            try {
+                remove(it)
+            } catch (e: Exception) {
+                log.warn("Archive of report {} cannot be deleted, trying again tomorrow: {}", it.code, e.message)
+            }
+        }
     }
 
     private fun storeKey(r: DiagnosticReport) = "report/${r.id}"
@@ -328,7 +358,9 @@ class ReportService(
 @RequestMapping("/api/reports")
 class ReportController(private val service: ReportService) {
     @PostMapping
-    fun receive(@RequestBody body: JsonNode, @RequestHeader(TesterController.HEADER, required = false) tester: String?) = service.receive(body, tester)
+    /** The body is the manifest (JSON); read by the service only up to its size limit */
+    fun receive(request: HttpServletRequest, @RequestHeader(TesterController.HEADER, required = false) tester: String?) =
+        service.receive(request.inputStream, request.contentLengthLong, tester)
 
     /** The body is the archive. */
     @PutMapping("/{code}/bundle")

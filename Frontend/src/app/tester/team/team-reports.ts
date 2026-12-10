@@ -36,7 +36,7 @@ interface Group { key: string; title: string; source: string; reports: DiagRepor
           <input type="search" [attr.aria-label]="store.l('Search', 'Suchen')" [placeholder]="store.l('Search: code, text, board …', 'Suchen: Code, Text, Board …')" [value]="search()" (input)="search.set($any($event.target).value)" />
           <select [attr.aria-label]="store.l('Sent by', 'Gesendet von')" (change)="source.set($any($event.target).value)"><option value="">{{ store.l('All sources', 'Alle Quellen') }}</option>@for (s of sources(); track s) { <option [value]="s" [selected]="s === source()">{{ s }}</option> }</select>
         </div>
-        <p class="t-error" role="alert">@if (failed()) { {{ store.l('That did not work. Please try again.', 'Das hat nicht geklappt. Bitte versuche es noch einmal.') }} }</p>
+        <p class="t-error" role="alert">@if (failed() && !group()) { {{ store.l('That did not work. Please try again.', 'Das hat nicht geklappt. Bitte versuche es noch einmal.') }} }</p>
         <ul class="t-rows">
           @for (g of list(); track g.key) {
             <li class="g-{{ tone(g.newest.state) }}"><a [class.on]="g.key === group()?.key" [routerLink]="['/test/team/reports', g.newest.id]">
@@ -52,6 +52,8 @@ interface Group { key: string; title: string; source: string; reports: DiagRepor
       @if (group(); as g) {
         <article class="t-case">
           <a class="t-back" routerLink="/test/team/reports"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ store.l('All reports', 'Alle Berichte') }}</a>
+          <!-- On a phone the list is hidden here, so errors of actions show here too -->
+          @if (failed()) { <p class="t-error" role="alert">{{ store.l('That did not work. Please try again.', 'Das hat nicht geklappt. Bitte versuche es noch einmal.') }}</p> }
           <header class="t-card t-casehead">
             <div><small class="t-label">{{ g.source }} · {{ versions(g) }}@if (g.reports.length > 1) { · {{ g.reports.length }} {{ store.l('reports', 'Berichte') }} }</small><h2>{{ g.title }}</h2>
               @if (g.newest.signature && g.newest.signature !== g.title) { <p class="t-quiet"><code>{{ g.newest.signature }}</code></p> }</div>
@@ -111,10 +113,10 @@ export class TeamReports {
   /** The same fault is one group; reports without a signature stay alone */
   readonly groups = computed<Group[]>(() => {
     const by = new Map<string, DiagReport[]>();
-    for (const r of this.all()) { const k = r.fingerprint || 'r:' + r.id; by.set(k, [...(by.get(k) ?? []), r]); }
+    for (const r of this.all()) { const k = r.fingerprint || 'r:' + r.id, list = by.get(k); if (list) list.push(r); else by.set(k, [r]); }
     return [...by].map(([key, reports]) => {
       reports.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const newest = reports[0], text = reports.map(r => r.manifest.text?.trim()).find(t => !!t);
+      const newest = reports[0], text = reports.map(r => typeof r.manifest.text === 'string' ? r.manifest.text.trim() : '').find(t => !!t);
       return { key, reports, newest, source: newest.source, title: newest.signature || (text ? text.split('\n')[0].slice(0, 120) : newest.code) };
     }).sort((a, b) => b.newest.createdAt.localeCompare(a.newest.createdAt));
   });
