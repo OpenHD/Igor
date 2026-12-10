@@ -63,7 +63,9 @@ class ModuleTests : ApiTest() {
         assertEquals(200, switch(false))
         val seen = send("GET", "/api/modules", null).second[0]
         assertFalse(seen["enabled"].asBoolean())
-        assertEquals("o", seen["changedBy"].asText())
+        // Who switched it is not for everyone
+        assertTrue(seen["changedBy"].isNull)
+        assertEquals("o", send("GET", "/api/modules", admin).second[0]["changedBy"].asText())
     }
 
     @Test
@@ -77,6 +79,9 @@ class ModuleTests : ApiTest() {
         assertEquals(404, send("GET", "/api/tester/versions", null).first)
         assertEquals(404, send("GET", "/api/tester-team/invites", admin).first)
         assertEquals(404, send("POST", "/api/tester/join", null, """{"code":"x","name":"y"}""").first)
+        // Spelled differently, as Spring would still find it
+        for (path in listOf("/api/%74ester/entries", "/api//tester/entries", "/api/tester;x=1/entries"))
+            assertEquals(404, send("GET", path, null, headers = t).first.let { if (it == 400) 404 else it }, path)
         assertEquals(1, testerRepo.count())
         assertEquals(200, switch(true))
         assertEquals(200, send("GET", "/api/tester/entries", null, headers = t).first)

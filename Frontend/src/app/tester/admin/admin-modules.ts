@@ -1,7 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { MODULES, ModuleId, ModuleStore } from '../modules';
-import { LIVE, TesterLive } from '../tester-live';
+import { LIVE } from '../tester-live';
 import { TesterStore } from '../tester-store';
 import { AdminStore } from './admin-store';
 
@@ -40,7 +40,6 @@ import { AdminStore } from './admin-store';
 })
 export class AdminModules {
   readonly t = inject(TesterStore); readonly a = inject(AdminStore); readonly m = inject(ModuleStore);
-  private readonly testers = inject(TesterLive);
   readonly live = LIVE;
   readonly modules = MODULES;
   readonly sure = signal<ModuleId | ''>('');
@@ -53,7 +52,6 @@ export class AdminModules {
     this.busy.set(false);
     if (!ok) return;
     this.sure.set('');
-    // Switched on: the tester pages connect again, without reloading
-    if (id === 'tester' && this.m.tester()) void this.testers.start().then(() => this.testers.refresh());
+    // Switched on: TesterLive connects again by itself and takes versions and lines as they are now
   }
 }

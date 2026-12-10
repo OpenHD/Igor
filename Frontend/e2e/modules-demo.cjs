@@ -11,11 +11,15 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   const btn=n=>p.getByRole('button',{name:n,exact:true});
   const shot=async n=>{if(S)await p.screenshot({path:`${S}/${kind}-${n}.png`,fullPage:true})};
   const nav=n=>p.locator('.t-navitem',{hasText:n}), world=n=>p.locator('.t-worlds a',{hasText:n});
+  /** How many search results are problems or problem pages */
+  const searchProblems=async()=>{ const box=p.getByRole('combobox',{name:'Search Igor'}); await box.fill('problem'); await p.locator('#w-hits, .w-nohit').first().waitFor();
+   const n=await p.locator('#w-hits li[role="option"]',{hasText:/Problem/}).count(); await box.fill(''); await box.press('Escape'); return n; };
 
   await p.goto(U+'/test/team',{waitUntil:'networkidle'});
   ok(await vis(world('Tester')),kind+' on: the tester area is there');
   ok(await vis(nav('Problems')),kind+' on: problems in the team pages');
   ok(await vis(p.locator('.w-panel',{hasText:'Blocks a release'})),kind+' on: the overview shows what blocks');
+  if(kind==='desktop') ok(await searchProblems()>0,kind+' on: search finds problems (control)');
 
   // Switch off
   await p.goto(U+'/test/admin/modules',{waitUntil:'networkidle'});
@@ -48,9 +52,8 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   await p.goto(U+'/test/team/releases/r1',{waitUntil:'networkidle'});
   ok(await vis(p.locator('.a-steps .now',{hasText:'Testing'})),kind+' off: the stage says testing, not testers');
 
-  // Search: no problems
-  if(kind==='desktop'){ await p.keyboard.press('Control+k'); await p.keyboard.type('problem');
-   ok(!await p.locator('.w-hits a',{hasText:'Problem'}).count() || !(await p.locator('.w-hits').innerText()).includes('Problems'),kind+' off: search offers no problem pages'); await p.keyboard.press('Escape'); }
+  // Search: no problem pages and no problems
+  if(kind==='desktop'){ ok(!await searchProblems(),kind+' off: search finds no problems'); }
 
   // On again: all back
   await p.goto(U+'/test/admin/modules',{waitUntil:'networkidle'});

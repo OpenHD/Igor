@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.filter.OncePerRequestFilter
 import org.springframework.web.server.ResponseStatusException
+import org.springframework.web.util.UrlPathHelper
+import org.springframework.security.core.Authentication
 import java.security.Principal
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -63,10 +65,12 @@ class Modules(
         ModuleView(m.id, on(m), s?.changedBy, s?.changedAt)
     }
 
+    /** One switch at a time: what is saved, what is enforced and what is read back agree on the last change */
+    @Synchronized
     fun set(m: Module, enabled: Boolean, by: String): ModuleView {
         val s = settings.findById(m.id).orElse(ModuleSetting(m.id))
         s.enabled = enabled; s.changedBy = by; s.changedAt = Instant.now()
-        settings.save(s)
+        settings.save(s) // throws if it cannot be saved: then nothing changes
         known[m] = enabled
         return ModuleView(m.id, enabled, by, s.changedAt)
     }
@@ -75,12 +79,15 @@ class Modules(
     fun forget() = known.clear()
 }
 
-/** Everyone may know what is on (the pages need it before signing in); only owners switch, see SecurityConfig */
+/** Everyone may know what is on (the pages need it before signing in); who switched it, only admins. Only owners switch, see SecurityConfig */
 @RestController
 @RequestMapping("/api/modules")
 class ModuleController(private val modules: Modules) {
     @GetMapping
-    fun all() = modules.all()
+    fun all(auth: Authentication?): List<ModuleView> {
+        val admin = auth?.authorities?.any { it.authority == "ADMIN" || it.authority == "OWNER" } == true
+        return modules.all().map { if (admin) it else ModuleView(it.id, it.enabled, null, null) }
+    }
 
     @PutMapping("/{id}")
     fun set(@PathVariable id: String, @RequestBody input: ModuleInput, user: Principal): ModuleView =
@@ -90,19 +97,24 @@ class ModuleController(private val modules: Modules) {
 /** The API of a module that is off does not exist */
 @Component
 class ModuleFilter(private val modules: Modules) : OncePerRequestFilter() {
+    /** The path as Spring matches it: decoded, without ;parameters, without doubled slashes. /api/%74ester/entries is the tester API */
+    private fun path(request: HttpServletRequest): String = PATHS.getPathWithinApplication(request).replace(Regex("/{2,}"), "/")
+
     override fun shouldNotFilter(request: HttpServletRequest): Boolean {
-        val path = request.requestURI.removePrefix(request.contextPath)
+        val path = path(request)
         return Module.entries.none { m -> m.paths.any { path.startsWith(it) } }
     }
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
-        val path = request.requestURI.removePrefix(request.contextPath)
+        val path = path(request)
         val off = Module.entries.firstOrNull { m -> m.paths.any { path.startsWith(it) } && !modules.on(m) }
         if (off == null) return chain.doFilter(request, response)
         response.status = HttpStatus.NOT_FOUND.value()
         response.contentType = "application/json"
         response.writer.write("""{"error":"module_off","module":"${off.id}"}""")
     }
+
+    private companion object { val PATHS = UrlPathHelper().apply { setUrlDecode(true); setRemoveSemicolonContent(true) } }
 }
 
 /**
@@ -118,5 +130,10 @@ interface PrereleaseAccess {
 
 @Component
 class Prereleases(private val providers: List<PrereleaseAccess>) {
-    fun who(token: String?): String? = token?.takeIf { it.isNotBlank() }?.let { t -> providers.firstNotNullOfOrNull { it.who(t) } }
+    private val log = org.slf4j.LoggerFactory.getLogger(javaClass)
+
+    /** A failing lookup only means "no prerelease channels": the released versions are still answered */
+    fun who(token: String?): String? = token?.takeIf { it.isNotBlank() }?.let { t ->
+        providers.firstNotNullOfOrNull { p -> try { p.who(t) } catch (e: Exception) { log.warn("Prerelease access could not be checked: {}", e.message); null } }
+    }
 }

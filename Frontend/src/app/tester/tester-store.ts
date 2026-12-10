@@ -424,8 +424,8 @@ export class TesterStore {
 
 /** Before the first page: the real versions and what others said. */
 export const startGuard: CanActivateFn = async () => {
-  inject(TesterStore); const live = inject(TesterLive);
-  await inject(ModuleStore).load();
+  inject(TesterStore); const live = inject(TesterLive), modules = inject(ModuleStore);
+  await modules.load();
   await live.start();
   return true;
 };

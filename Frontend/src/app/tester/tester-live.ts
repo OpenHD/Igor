@@ -1,4 +1,4 @@
-import { Injectable, inject, isDevMode, signal } from '@angular/core';
+import { Injectable, effect, inject, isDevMode, signal, untracked } from '@angular/core';
 import { ConfigService } from '../services/config.service';
 import { ModuleStore } from './modules';
 import { Attachment, Line, Version, goLive, setLines } from './tester-data';
@@ -49,6 +49,16 @@ export class TesterLive {
   private started?: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
+
+  constructor() {
+    // Switched on again (here or by another owner): connect, and take the versions and lines as they are now
+    let was = this.modules.tester();
+    effect(() => {
+      const on = this.modules.tester();
+      if (on && !was && LIVE) untracked(() => void this.start().then(() => Promise.all([this.refreshVersions(), this.refresh()])));
+      was = on;
+    });
+  }
 
   connect(store: Connected): void { this.store = store; }
   /** Once, before the first page is shown; with the tester module off only once it is switched on */
@@ -133,6 +143,8 @@ export class TesterLive {
         r = body === null ? await this.call('DELETE', `${base}?${new URLSearchParams({ kind, ref })}`) : await this.call('PUT', base, { kind, ref, body: JSON.parse(body) });
       } catch { this.problem.set('offline'); return false; }
       if (r.status === 401 || r.status === 403 && this.byTeam(key)) { this.denied(this.byTeam(key)); return false; }
+      // Switched off meanwhile: Igor did not take it, so it waits here until the module is on again
+      if (r.status === 404 && await this.moduleOff(r)) return false;
       if (r.status === 429 || r.status >= 500) { this.problem.set('offline'); return false; }
       // Anything else will not get better by trying again.
       if (!r.ok) { console.warn('Igor refused', key, r.status); this.problem.set('refused'); }
@@ -142,17 +154,25 @@ export class TesterLive {
     }
     return true;
   }
+  private async moduleOff(r: Response): Promise<boolean> {
+    try { if ((await r.clone().json())?.error !== 'module_off') return false; } catch { return false; }
+    this.modules.switchedOff('tester');
+    return true;
+  }
   private denied(team: boolean): void {
     if (team) { this.team.set(false); return; }
     // Removed by the team
     this.forget(); this.others.set([]); this.store!.removed();
   }
   private async fetchAll(): Promise<void> {
+    // Off: nothing is sent or read; what was written waits here
+    if (LIVE && !this.modules.tester()) return;
     if (!await this.flush()) return;
     let all: Entry[] | undefined;
     try {
       if (read('auth_token')) {
         const r = await this.call('GET', '/tester-team/entries');
+        if (r.status === 404 && await this.moduleOff(r)) return;
         // Only a refusal says "not team"; a failure (e.g. 503) leaves it open until Igor answers again
         if (r.ok || r.status === 401 || r.status === 403) { this.team.set(r.ok); this.teamUnknown.set(false); }
         else { this.teamUnknown.set(true); this.problem.set('offline'); }
@@ -160,6 +180,7 @@ export class TesterLive {
       } else { this.team.set(false); this.teamUnknown.set(false); }
       if (!all && this.token) {
         const r = await this.call('GET', '/tester/entries');
+        if (r.status === 404 && await this.moduleOff(r)) return;
         if (r.status === 401) { this.denied(false); return; }
         if (r.ok) all = await r.json();
       }

@@ -39,15 +39,31 @@ export class ModuleStore {
   on(id: ModuleId): boolean { return this.list().find(m => m.id === id)?.enabled ?? true; }
 
   private loading?: Promise<void>;
-  /** Once, before the first page */
-  load(): Promise<void> { return this.loading ??= this.fetch(); }
+  private watching = false;
+  /** Before the first page; asked again until Igor answers */
+  load(): Promise<void> {
+    if (this.loaded()) return Promise.resolve();
+    return this.loading ??= this.fetch().finally(() => { this.loading = undefined; this.watch(); });
+  }
+  /** Asks Igor again: another owner may have switched meanwhile */
+  refresh(): Promise<void> { return this.loading ??= this.fetch().finally(() => { this.loading = undefined; }); }
   private async fetch(): Promise<void> {
     if (!LIVE) { const d = read(); this.list.set(MODULES.map(m => ({ id: m.id, enabled: d[m.id] ?? true }))); this.loaded.set(true); return; }
+    let token = ''; try { token = localStorage.getItem('auth_token') ?? ''; } catch { /* private mode */ }
     try {
-      const r = await fetch(`${this.config.apiBaseUrl}/modules`);
+      const r = await fetch(`${this.config.apiBaseUrl}/modules`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       if (r.ok) { this.list.set(await r.json()); this.loaded.set(true); }
-    } catch { /* Igor not reachable: as before */ }
+    } catch { /* Igor not reachable: the last known state */ }
   }
+  /** Every minute and when the tab comes back, so that pages follow a switch made elsewhere */
+  private watch(): void {
+    if (!LIVE || this.watching || typeof document === 'undefined') return;
+    this.watching = true;
+    setInterval(() => document.visibilityState === 'visible' && void this.refresh(), 60_000);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void this.refresh());
+  }
+  /** Igor answered "module off" to a request: believe it at once */
+  switchedOff(id: ModuleId): void { this.list.update(l => l.map(m => m.id === id ? { ...m, enabled: false } : m)); }
 
   /** Owners only; in the demo in this browser */
   async set(id: ModuleId, enabled: boolean): Promise<boolean> {
@@ -70,10 +86,11 @@ export class ModuleStore {
 
 /** A page of a module that is off: the team lands on its overview, others on a short note */
 export const moduleGuard = (id: ModuleId): CanActivateFn => async () => {
-  const m = inject(ModuleStore), router = inject(Router);
+  // inject() only before the first await
+  const m = inject(ModuleStore), router = inject(Router), admin = inject(AdminStore);
   await m.load();
   if (m.on(id)) return true;
-  return router.createUrlTree(LIVE && !inject(AdminStore).signedIn() ? ['/test/off'] : ['/test/team'], { queryParams: { module: id } });
+  return router.createUrlTree(LIVE && !admin.signedIn() ? ['/test/off'] : ['/test/team'], { queryParams: { module: id } });
 };
 
 /** Someone opened a page (e.g. an invitation) of a module that is off */

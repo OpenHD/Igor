@@ -369,6 +369,10 @@ export class AdminRelease {
   async publish(x: Release): Promise<void> {
     if (!this.sure()) { this.sure.set(true); return; }
     this.sure.set(false);
+    // The tester module may have been switched on elsewhere: then confirmations count again
+    const off = !this.m.tester();
+    await this.m.refresh();
+    if (off && this.m.tester() && !this.app()) return;
     await this.r.promote(x.id, 'RELEASE', !this.app() && this.m.tester() && this.ready() < this.rows().length ? this.reason().trim() : undefined);
   }
   async move(x: Release, channel: 'TESTING'): Promise<void> { await this.r.promote(x.id, channel); }
