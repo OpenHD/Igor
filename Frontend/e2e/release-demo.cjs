@@ -48,6 +48,9 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   await out.click(); ok(await vis(p.getByRole('button',{name:/Really release/})),kind+' asks before releasing'); await p.getByRole('button',{name:/Really release/}).click();
   ok(await vis(p.locator('.a-steps .now',{hasText:'Released'})),kind+' released'); await noScroll('released'); await shot('released');
 
+  // A fix of 2.6 is built by the workflow that builds from master
+  await p.goto(U+'/test/admin/releases/r2',{waitUntil:'networkidle'});
+  ok(await until(()=>p.locator('.a-build select').first().evaluate(e=>e.selectedOptions[0]?.textContent.includes('Images 2.6')).catch(()=>false)),kind+' builds of 2.6 use the workflow on master');
   // Release lines
   await p.goto(U+'/test/admin/lines',{waitUntil:'networkidle'});
   await until(async()=>await p.locator('.a-lines > li strong').count()===3);

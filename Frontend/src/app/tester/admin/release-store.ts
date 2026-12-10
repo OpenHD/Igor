@@ -101,6 +101,7 @@ function example() {
   const workflows: Workflow[] = [
     { id: 'w1', name: 'Images', repo: 'OpenHD/OpenHD-ImageBuilder', file: 'update-image.yml', defaultRef: 'dev-release', dispatchable: true, buildsImages: true, position: 10, url: 'https://github.com/OpenHD/OpenHD-ImageBuilder/actions/workflows/update-image.yml' },
     { id: 'w2', name: 'OpenHD checks', repo: 'OpenHD/OpenHD', file: 'checks.yml', defaultRef: 'dev-release', dispatchable: false, buildsImages: false, position: 20, url: 'https://github.com/OpenHD/OpenHD/actions/workflows/checks.yml' },
+    { id: 'w3', name: 'Images 2.6', repo: 'OpenHD/OpenHD-ImageBuilder', file: 'eventbuild.yml', defaultRef: 'master', dispatchable: true, buildsImages: true, position: 15, url: 'https://github.com/OpenHD/OpenHD-ImageBuilder/actions/workflows/eventbuild.yml' },
   ];
   const run = (id: string, runId: number, w: Workflow, title: string, branch: string, status: string, conclusion: string | null, at: string, releaseId?: string): Run =>
     ({ id, runId, workflowId: w.id, workflow: w.name, repo: w.repo, title, branch, sha: 'a1b2c3d4e5f6', event: releaseId ? 'workflow_dispatch' : 'push', actor: 'green',

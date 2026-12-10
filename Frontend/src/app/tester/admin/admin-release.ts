@@ -155,7 +155,12 @@ export class AdminRelease {
         shownId = x.id; this.saved.set(x.notes);
       });
     });
-    effect(() => { const w = this.builders()[0]; if (w && !this.workflow()) { this.workflow.set(w.id); void this.loadForm(); } });
+    // The workflow that builds from the branch of the release or its line, e.g. the old build on master for 2.6
+    effect(() => {
+      const branch = this.release()?.branch || this.lineInfo()?.branch, all = this.builders();
+      const w = all.find(x => !!branch && x.defaultRef === branch) ?? all[0];
+      if (w && !this.workflow()) { this.workflow.set(w.id); void this.loadForm(); }
+    });
   }
 
   readonly info = computed(() => this.r.product(productOf(this.release() ?? {})));
