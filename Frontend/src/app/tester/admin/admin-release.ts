@@ -18,14 +18,18 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
       @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
       @if (release(); as x) {
         <section class="t-card a-relhead">
-          <h1>@if (app()) { <small>{{ info().name }}</small> }<span class="a-mono">{{ x.version }}</span>@if (x.title) { <small> – {{ x.title }}</small> }</h1>
+          <h1>@if (lineInfo(); as l) { <a class="a-linelink" [routerLink]="['/test/admin/lines', l.id]">{{ l.name }}</a> }@if (app()) { <small>{{ info().name }}</small> }<span class="a-mono">{{ x.version }}</span>@if (x.title) { <small> – {{ x.title }}</small> }</h1>
           <p class="a-steps" [attr.aria-label]="t.l('Stage', 'Stand')">@for (s of steps(); track s.id) { <span [class.on]="s.on" [class.now]="s.now">{{ s.label }}</span> }</p>
           <p class="t-quiet">@if (x.branch) { Branch <span class="a-mono">{{ x.branch }}</span> · }@if (x.commit) { Commit <span class="a-mono">{{ x.commit.slice(0, 8) }}</span> · }{{ t.l('created by', 'angelegt von') }} {{ x.createdBy }}, {{ x.createdAt | date: 'yyyy-MM-dd HH:mm' }}@if (x.publishedAt) { · {{ t.l('published', 'veröffentlicht') }} {{ x.publishedAt | date: 'yyyy-MM-dd' }} }
             @if (x.overrideReason) { <br />{{ t.l('Released without every confirmation:', 'Ohne alle Bestätigungen freigegeben:') }} „{{ x.overrideReason }}“ }</p>
-          <form class="a-relform" (submit)="saveHead($event, x, version.value, title.value, branch.value)">
+          <form class="a-relform" (submit)="saveHead($event, x, version.value, title.value, branch.value, line.value)">
             <label>{{ t.l('Version', 'Version') }}<input #version class="a-mono" [value]="x.version" [disabled]="x.status !== 'DRAFT'" /></label>
             <label>{{ t.l('Title', 'Titel') }}<input #title [value]="x.title" maxlength="255" /></label>
-            <label>Branch<input #branch class="a-mono" [value]="x.branch ?? ''" placeholder="dev-release" /></label>
+            <label>Branch<input #branch class="a-mono" [value]="x.branch ?? ''" [placeholder]="lineInfo()?.branch ?? 'dev-release'" /></label>
+            <label>{{ t.l('Release line', 'Release-Linie') }}<select #line>
+              <option value="" [selected]="!x.line">{{ t.l('none', 'keine') }}</option>
+              @for (l of lines(); track l.id) { <option [value]="l.slug" [selected]="l.slug === x.line">{{ l.name }}</option> }
+            </select></label>
             <button type="submit" class="t-btn t-second">{{ t.l('Save', 'Speichern') }}</button>
           </form>
           @if (x.status !== 'DRAFT') { <p class="t-quiet">{{ t.l('A published version keeps its name: testers refer to it.', 'Eine veröffentlichte Version behält ihren Namen: Tester beziehen sich darauf.') }}</p> }
@@ -49,7 +53,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
               <div class="a-relform">
                 <label>Workflow<select (change)="pick($any($event.target).value)">@for (w of builders(); track w.id) { <option [value]="w.id" [selected]="w.id === workflow()">{{ w.name }} · {{ w.repo }}</option> }</select></label>
                 @if (form(); as f) {
-                  <label>Branch<select (change)="ref.set($any($event.target).value); loadForm()">@for (b of branches(); track b) { <option [value]="b" [selected]="b === ref()">{{ b }}</option> }</select></label>
+                  <label>Branch<select (change)="chosen.set(true); ref.set($any($event.target).value); loadForm()">@for (b of branches(); track b) { <option [value]="b" [selected]="b === ref()">{{ b }}</option> }</select></label>
                   @for (i of f.inputs; track i.name) {
                     @if (i.filledByIgor) { <label>{{ i.name }}<input class="a-mono" disabled [value]="igorValue(i.name, x)" /><small class="t-quiet">{{ t.l('filled in by Igor', 'füllt Igor aus') }}</small></label> }
                     @else if (i.options.length) { <label [title]="i.description">{{ i.description || i.name }}<select (change)="set(i.name, $any($event.target).value)">@for (o of i.options; track o) { <option [value]="o" [selected]="o === shown(i)">{{ o }}</option> }</select></label> }
@@ -151,11 +155,18 @@ export class AdminRelease {
         shownId = x.id; this.saved.set(x.notes);
       });
     });
-    effect(() => { const w = this.builders()[0]; if (w && !this.workflow()) { this.workflow.set(w.id); void this.loadForm(); } });
+    // The workflow that builds from the branch of the release or its line, e.g. the old build on master for 2.6
+    effect(() => {
+      const branch = this.release()?.branch || this.lineInfo()?.branch, all = this.builders();
+      const w = all.find(x => !!branch && x.defaultRef === branch) ?? all[0];
+      if (w && !this.workflow()) { this.workflow.set(w.id); void this.loadForm(); }
+    });
   }
 
   readonly info = computed(() => this.r.product(productOf(this.release() ?? {})));
   readonly app = computed(() => this.info().slug !== IMAGES);
+  readonly lines = computed(() => this.r.linesOf(this.info().slug));
+  readonly lineInfo = computed(() => this.r.line(this.info().slug, this.release()?.line));
   /** Images: workflows that build images; apps: those of the app's own repository */
   readonly builders = computed(() => this.r.workflows().filter(w => w.dispatchable && (this.app() ? w.repo === this.info().repo : w.buildsImages)));
   platform(f: ReleaseFile) { const p = this.r.platform(f.device); return p && { label: p.label, icon: osIcon(p.os) }; }
@@ -191,10 +202,12 @@ export class AdminRelease {
   /** GitHub lists the first 100 branches; the chosen one stays even if it is not among them */
   readonly branches = computed(() => { const f = this.form(), b = this.ref(); return !f ? [] : b && !f.branches.includes(b) ? [b, ...f.branches] : f.branches; });
 
-  pick(id: string): void { this.workflow.set(id); this.ref.set(''); this.inputs.set({}); this.form.set(null); void this.loadForm(); }
+  /** Workflow or branch picked by hand: kept when the line changes */
+  readonly chosen = signal(false);
+  pick(id: string): void { this.chosen.set(true); this.workflow.set(id); this.ref.set(''); this.inputs.set({}); this.form.set(null); void this.loadForm(); }
   async loadForm(): Promise<void> {
     const id = this.workflow(); if (!id) return;
-    const ref = this.ref() || this.release()?.branch || this.builders().find(w => w.id === id)?.defaultRef || '';
+    const ref = this.ref() || this.release()?.branch || this.lineInfo()?.branch || this.builders().find(w => w.id === id)?.defaultRef || '';
     const request = ++this.formRequest;
     this.formFor.set('');
     const f = await this.r.form(id, ref);
@@ -217,9 +230,12 @@ export class AdminRelease {
   async refresh(): Promise<void> { await this.r.refresh(); setTimeout(() => void this.r.load(), 3000); }
   async why(run: Run): Promise<void> { const js = await this.r.jobs(run); this.jobs.update(j => ({ ...j, [run.id]: js })); }
 
-  async saveHead(event: Event, x: Release, version: string, title: string, branch: string): Promise<void> {
+  async saveHead(event: Event, x: Release, version: string, title: string, branch: string, line: string): Promise<void> {
     event.preventDefault();
-    await this.r.edit(x.id, { ...(x.status === 'DRAFT' ? { version: version.trim() } : {}), title: title.trim(), branch: branch.trim() });
+    const moved = line !== (x.line ?? '') || branch.trim() !== (x.branch ?? '');
+    const ok = await this.r.edit(x.id, { ...(x.status === 'DRAFT' ? { version: version.trim() } : {}), title: title.trim(), branch: branch.trim(), ...(line !== (x.line ?? '') ? { line } : {}) });
+    // Another line or branch: build with its workflow and branch, unless they were picked by hand
+    if (ok && moved && !this.chosen()) { this.form.set(null); this.formFor.set(''); this.inputs.set({}); this.ref.set(''); this.workflow.set(''); }
   }
   async saveNotes(x: Release): Promise<void> { await this.r.edit(x.id, { notes: this.notes() }); }
 

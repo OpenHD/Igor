@@ -23,7 +23,7 @@ import { Queue, TesterStore } from '../tester-store';
         <ul class="t-rows">
           @for (p of list(); track p.id) {
             <li class="g-{{ store.isDone(p) ? 'done' : states[p.status].group }}"><a [class.on]="p.id === problem()?.id" [routerLink]="['/test/team/problems', p.id]">
-              <span>{{ store.t(p.text) }}<small>{{ deviceText(p) }} · {{ store.t(states[p.status].team) }}@if (p.owner) { · {{ p.owner }} }</small></span>
+              <span>{{ store.t(p.text) }}<small>{{ deviceText(p) }} · {{ store.t(states[p.status].team) }}@if (p.owner) { · {{ p.owner }} }@if (store.needsBackport(p)) { · {{ store.l('backport open', 'Backport offen') }} }</small></span>
               @if (p.block) { <em class="t-flag"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ p.flight ? store.l('Flight', 'Flug') : store.l('Blocks', 'Blockiert') }}</em> }
               @if (store.allFiles(p.id).length; as n) { <small class="t-clip" [title]="store.l('files', 'Dateien')"><i class="bi bi-paperclip" aria-hidden="true"></i>{{ n }}</small> }
               @if (store.affected(p.id); as n) { <b [title]="store.l('affected', 'betroffen')"><i class="bi bi-person" aria-hidden="true"></i>{{ n }}</b> }
@@ -55,6 +55,21 @@ import { Queue, TesterStore } from '../tester-store';
             @if (states[p.status].group === 'test') {
               <label>{{ store.l('Fix is in', 'Fix steckt in') }}<select (change)="store.team(p.id, { fixIn: $any($event.target).value })">@for (v of versions; track v.id) { <option [value]="v.id" [selected]="v.id === store.fixIn(p)">{{ store.t(v.label) }}</option> }</select></label>
             }
+            @if (store.otherLines(p); as others) { @if (others.length) {
+              <div class="t-lines">
+                <small>{{ store.l('Other release lines', 'Andere Release-Linien') }}@if (store.lineOf(store.fixIn(p)); as own) { · {{ store.l('the fix is in', 'der Fix ist in') }} {{ own }} }</small>
+                @for (o of others; track o.line.id) {
+                  <div class="t-line"><b>{{ o.line.name }} <span class="t-tag">{{ lineStatus(o.line.status) }}</span></b>
+                    <div class="t-chips">
+                      @for (c of fixChoices(); track c.id) { <button type="button" class="t-pick" [attr.aria-pressed]="(o.fix?.state ?? '') === c.id" (click)="store.lineFix(p.id, o.line.id, c.id ? { state: c.id, fixIn: c.id === 'fixed' ? (o.fix?.fixIn ?? versionsOf(o.line.id)[0]?.id) : undefined } : null)">{{ c.label }}</button> }
+                    </div>
+                    @if (o.fix?.state === 'fixed' && versionsOf(o.line.id).length) {
+                      <label>{{ store.l('In version', 'In Version') }}<select (change)="store.lineFix(p.id, o.line.id, { state: 'fixed', fixIn: $any($event.target).value })">@for (v of versionsOf(o.line.id); track v.id) { <option [value]="v.id" [selected]="v.id === o.fix?.fixIn">{{ store.t(v.label) }}</option> }</select></label>
+                    }
+                  </div>
+                }
+              </div>
+            } }
             <details><summary>{{ store.l('Merge with another problem', 'Mit anderem Problem zusammenlegen') }}</summary>
               <select [attr.aria-label]="store.l('Merge into', 'Zusammenlegen mit')" #into><option value="">{{ store.l('Choose', 'Wählen') }}</option>@for (o of others(); track o.id) { <option [value]="o.id">{{ store.t(o.text) }}</option> }</select>
               <a class="t-btn t-second" [routerLink]="['/test/team/problems', into.value || p.id]" (click)="into.value && store.merge(p.id, into.value)">{{ store.l('Merge', 'Zusammenlegen') }}</a>
@@ -103,7 +118,7 @@ export class TeamProblems {
     return [{ label: l('The team works on it', 'Das Team arbeitet daran'), list: list('open', 'failed') }, { label: l('Ask testers', 'Tester fragen'), list: list('reproduce', 'info') },
       { label: l('Let testers check', 'Tester prüfen lassen'), list: list('attempt', 'fixed', 'retest') }, { label: l('Put aside', 'Ablegen'), list: list('later', 'confirmed') }];
   });
-  readonly queue = signal<Queue | 'all'>('todo');
+  readonly queue = signal<Queue | 'all' | 'backport'>('todo');
   readonly search = signal(''); readonly device = signal(''); readonly text = signal(''); readonly copied = signal(false);
   readonly problem = computed(() => { const id = this.store.resolve(this.params().get('id') ?? ''); return this.store.all().find(p => p.id === id); });
   readonly me = computed(() => this.store.s().name || 'Team');
@@ -117,12 +132,24 @@ export class TeamProblems {
     return [
       { id: 'todo' as const, label: l('To do', 'Zu tun'), count: n('todo') }, { id: 'waiting' as const, label: l('With testers', 'Bei Testern'), count: n('waiting') },
       { id: 'later' as const, label: l('Later', 'Später'), count: n('later') }, { id: 'done' as const, label: l('Fixed', 'Behoben'), count: n('done') },
-      { id: 'all' as const, label: l('All', 'Alle'), count: all.length }];
+      { id: 'backport' as const, label: l('Backports', 'Backports'), count: all.filter(p => this.store.needsBackport(p)).length },
+      { id: 'all' as const, label: l('All', 'Alle'), count: all.length }].filter(q => q.id !== 'backport' || q.count);
   });
+  readonly fixChoices = computed(() => {
+    const l = this.store.l.bind(this.store);
+    return [{ id: '' as const, label: l('Undecided', 'Ungeklärt') }, { id: 'needed' as const, label: l('Affected, fix needed', 'Betroffen, Fix nötig') },
+      { id: 'fixed' as const, label: l('Fixed', 'Behoben') }, { id: 'not' as const, label: l('Not affected', 'Nicht betroffen') }, { id: 'skip' as const, label: l('No fix there', 'Dort kein Fix') }];
+  });
+  versionsOf(line: string) { return VERSIONS.filter(v => v.line === line); }
+  lineStatus(s: string): string {
+    const l = this.store.l.bind(this.store);
+    return ({ development: l('in development', 'in Entwicklung'), stable: l('stable', 'stabil'), maintenance: l('fixes only', 'nur Fixes'), ended: l('ended', 'beendet') } as Record<string, string>)[s] ?? s;
+  }
   /** Dangerous first, then what blocks a release, then what hits most people. */
   readonly list = computed(() => {
     const weight = (p: Problem) => (p.flight ? 2000 : 0) + (p.block ? 1000 : 0) + this.store.affected(p.id);
-    return this.found().filter(p => this.queue() === 'all' || this.store.queue(p) === this.queue()).sort((a, b) => weight(b) - weight(a));
+    const q = this.queue();
+    return this.found().filter(p => q === 'all' || (q === 'backport' ? this.store.needsBackport(p) : this.store.queue(p) === q)).sort((a, b) => weight(b) - weight(a));
   });
   readonly others = computed(() => this.store.all().filter(p => p.id !== this.problem()?.id));
   readonly evidence = computed(() => { const p = this.problem(); return p ? this.store.evidence(p.id) : []; });
@@ -145,7 +172,7 @@ export class TeamProblems {
     effect(() => { this.params().get('id'); untracked(() => {
       this.text.set(''); this.copied.set(false);
       const p = this.problem();
-      if (p && !this.list().includes(p)) this.queue.set(this.store.queue(p));
+      if (p && !this.list().includes(p)) this.queue.set(this.queue() === 'backport' && this.store.needsBackport(p) ? 'backport' : this.store.queue(p));
     }); });
   }
   deviceText(p: Problem): string { return p.devices.length > 3 ? `${p.devices.length} ${this.store.l('devices', 'Geräte')}` : [...new Set(p.devices)].join(', '); }

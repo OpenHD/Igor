@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '../../services/config.service';
-import { LIVE } from '../tester-live';
+import { LIVE, TesterLive } from '../tester-live';
 import { TesterStore } from '../tester-store';
 import { Channel, FileState } from './catalog-store';
 
@@ -26,8 +26,52 @@ export interface Release {
   product?: Product;
   id: string; version: string; channel: Channel; status: 'DRAFT' | 'PUBLISHED'; commit?: string | null; buildUrl?: string | null; createdBy: string;
   createdAt: string; publishedAt?: string | null; files: ReleaseFile[]; title: string; notes: string; branch?: string | null; planned: boolean; overrideReason?: string | null;
+  /** Slug of its release line */
+  line?: string | null;
 }
-export interface ReleaseEdit { version?: string; channel?: Channel; title?: string; notes?: string; branch?: string; product?: Product; }
+/** line: slug, '' for none; left out, Igor finds it from the version */
+export interface ReleaseEdit { version?: string; channel?: Channel; title?: string; notes?: string; branch?: string; product?: Product; line?: string; }
+// The same fields as /api/release-lines
+export type LineStatus = 'DEVELOPMENT' | 'STABLE' | 'MAINTENANCE' | 'ENDED';
+export interface ReleaseLine {
+  id: string; product: Product; slug: string; name: string; prefix: string; branch?: string | null; status: LineStatus; supported: boolean;
+  targetDate?: string | null; supportUntil?: string | null; description: string; latest: Partial<Record<Channel, string>>; releases: number;
+}
+export type LineInput = Pick<ReleaseLine, 'product' | 'slug' | 'name' | 'prefix' | 'status' | 'description'> & { branch?: string | null; targetDate?: string | null; supportUntil?: string | null };
+export interface StableSwitch { previous: 'MAINTENANCE' | 'ENDED'; previousBranch?: string; branch?: string; next?: LineInput; }
+/** Stable first, then the next one, then older ones still kept up, then the ended ones */
+export const LINE_ORDER: LineStatus[] = ['STABLE', 'DEVELOPMENT', 'MAINTENANCE', 'ENDED'];
+export function sortLines(list: ReleaseLine[]): ReleaseLine[] {
+  return [...list].sort((a, b) => LINE_ORDER.indexOf(a.status) - LINE_ORDER.indexOf(b.status) || compareVersions(b.prefix, a.prefix));
+}
+/** Like Igor: by their numbers, 3.0.10 after 3.0.9, beta10 after beta9, 3.0.0-beta4 and 3.0.0-dev.5 before 3.0.0 */
+export function compareVersions(a: string, b: string): number {
+  const parts = (v: string) => [...v.matchAll(/([.\-_+]?)([^.\-_+]+)/g)].map(m => ({ sep: m[1], text: m[2] }));
+  const pre = (p: { sep: string; text: string }) => p.sep === '-' && /^[A-Za-z]/.test(p.text);
+  const words = (p: string, q: string): number => {
+    if (p === q) return 0;
+    const m = /^(\D*)(\d{1,15})?(.*)$/.exec(p)!, n = /^(\D*)(\d{1,15})?(.*)$/.exec(q)!;
+    if (m[1] !== n[1]) return m[1] < n[1] ? -1 : 1;
+    if (!m[2] !== !n[2]) return m[2] ? 1 : -1;
+    if (m[2] && Number(m[2]) !== Number(n[2])) return Number(m[2]) - Number(n[2]);
+    if (m[3] !== n[3]) return !m[3] || !n[3] || m[3] === p || n[3] === q ? (m[3] < n[3] ? -1 : 1) : words(m[3], n[3]);
+    return p < q ? -1 : 1;
+  };
+  const part = (p: string, q: string): number => {
+    const m = /^(\d{1,15})(.*)$/.exec(p), n = /^(\d{1,15})(.*)$/.exec(q);
+    if (!m || !n) return !m && !n ? words(p, q) : !m ? -1 : 1;
+    return Number(m[1]) - Number(n[1]) || (m[2] === n[2] ? 0 : m[2] < n[2] ? -1 : 1);
+  };
+  const x = parts(a), y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if (!x[i]) return pre(y[i]) ? 1 : -1;
+    if (!y[i]) return pre(x[i]) ? -1 : 1;
+    if (pre(x[i]) !== pre(y[i])) return pre(x[i]) ? -1 : 1;
+    const c = part(x[i].text, y[i].text);
+    if (c) return c;
+  }
+  return a === b ? 0 : a < b ? -1 : 1;
+}
 export interface Workflow { id: string; name: string; repo: string; file: string; defaultRef: string; dispatchable: boolean; buildsImages: boolean; position: number; url: string; }
 export type WorkflowInput = Omit<Workflow, 'id' | 'url'>;
 export interface FormInput { name: string; description: string; type: string; required: boolean; default?: string | null; options: string[]; filledByIgor: boolean; }
@@ -53,16 +97,16 @@ function example() {
   const f = (id: string, filename: string, device: string, build: string, trashed = false): ReleaseFile =>
     ({ id, filename, name: filename, size: 1_400_000_000, sha256: 'a'.repeat(64), device, build, state: 'READY', trashed });
   const releases: Release[] = [
-    { id: 'r1', version: '3.0.0', channel: 'TESTING', status: 'PUBLISHED', commit: '1f3d41c0a1b2', buildUrl: 'https://github.com/OpenHD/OpenHD-ImageBuilder/actions/runs/2',
+    { id: 'r1', line: '3.0', version: '3.0.0', channel: 'TESTING', status: 'PUBLISHED', commit: '1f3d41c0a1b2', buildUrl: 'https://github.com/OpenHD/OpenHD-ImageBuilder/actions/runs/2',
       createdBy: 'green', createdAt: '2026-12-01T10:00:00Z', publishedAt: '2026-12-05T18:40:00Z', planned: true, branch: 'dev-release', title: 'Albatros',
       notes: '## What is new\n\n- Faster start on the X20\n- Recording on the Pi 5\n',
       files: [f('f1', 'openhd-x20-3.0.0-b2.img.xz', 'x20', '2-1'), f('f2', 'openhd-pi5-3.0.0-b2.img.xz', 'raspberry-pi-5', '2-1'), f('f0', 'openhd-x20-3.0.0-b1.img.xz', 'x20', '1-1', true)] },
-    { id: 'r2', version: '3.1.0', channel: 'TESTING', status: 'DRAFT', createdBy: 'green', createdAt: '2026-12-09T09:00:00Z', planned: true, branch: null, title: '', notes: '', files: [] },
-    { id: 'r3', version: '3.0.0-dev.20261209', channel: 'NIGHTLY', status: 'PUBLISHED', commit: 'a1b2c3d4e5f6', createdBy: 'ImageBuilder', createdAt: '2026-12-09T03:12:00Z',
+    { id: 'r2', line: '2.6', version: '2.6.5', channel: 'TESTING', status: 'DRAFT', createdBy: 'green', createdAt: '2026-12-09T09:00:00Z', planned: true, branch: 'master', title: 'Fixes for 2.6', notes: '- Scan locks on to the air unit (from 3.0)\n', files: [] },
+    { id: 'r3', line: '3.0', version: '3.0.0-dev.20261209', channel: 'NIGHTLY', status: 'PUBLISHED', commit: 'a1b2c3d4e5f6', createdBy: 'ImageBuilder', createdAt: '2026-12-09T03:12:00Z',
       publishedAt: '2026-12-09T03:40:00Z', planned: false, branch: 'dev-release', title: '', notes: '', files: [f('f4', 'openhd-zero3w-20261209.img.xz', 'zero3w', '7-1')] },
-    { id: 'r4', version: '3.0.0-dev.20261208.mesh', channel: 'NIGHTLY', status: 'PUBLISHED', createdBy: 'ImageBuilder', createdAt: '2026-12-08T15:12:00Z',
+    { id: 'r4', line: '3.0', version: '3.0.0-dev.20261208.mesh', channel: 'NIGHTLY', status: 'PUBLISHED', createdBy: 'ImageBuilder', createdAt: '2026-12-08T15:12:00Z',
       publishedAt: '2026-12-08T15:50:00Z', planned: false, branch: 'feature/mesh', title: '', notes: '', files: [f('f5', 'openhd-x20-mesh.img.xz', 'x20', '6-1')] },
-    { id: 'r5', version: '2.6.4', channel: 'RELEASE', status: 'PUBLISHED', createdBy: 'import', createdAt: '2024-12-01T10:00:00Z', publishedAt: '2024-12-01T10:00:00Z',
+    { id: 'r5', line: '2.6', version: '2.6.4', channel: 'RELEASE', status: 'PUBLISHED', createdBy: 'import', createdAt: '2024-12-01T10:00:00Z', publishedAt: '2024-12-01T10:00:00Z',
       planned: false, branch: null, title: '', notes: '', files: [f('f6', 'OpenHD-image-x20-2.6.4.img.xz', 'x20', '')] },
     { id: 'r6', product: 'imagewriter', version: '4.2.118', channel: 'NIGHTLY', status: 'PUBLISHED', commit: 'c0ffee123456', createdBy: 'ImageWriter CI', createdAt: '2026-12-09T12:00:00Z',
       publishedAt: '2026-12-09T12:30:00Z', planned: false, branch: 'dev-release', title: '', notes: '',
@@ -74,6 +118,7 @@ function example() {
   const workflows: Workflow[] = [
     { id: 'w1', name: 'Images', repo: 'OpenHD/OpenHD-ImageBuilder', file: 'update-image.yml', defaultRef: 'dev-release', dispatchable: true, buildsImages: true, position: 10, url: 'https://github.com/OpenHD/OpenHD-ImageBuilder/actions/workflows/update-image.yml' },
     { id: 'w2', name: 'OpenHD checks', repo: 'OpenHD/OpenHD', file: 'checks.yml', defaultRef: 'dev-release', dispatchable: false, buildsImages: false, position: 20, url: 'https://github.com/OpenHD/OpenHD/actions/workflows/checks.yml' },
+    { id: 'w3', name: 'Images 2.6', repo: 'OpenHD/OpenHD-ImageBuilder', file: 'eventbuild.yml', defaultRef: 'master', dispatchable: true, buildsImages: true, position: 15, url: 'https://github.com/OpenHD/OpenHD-ImageBuilder/actions/workflows/eventbuild.yml' },
   ];
   const run = (id: string, runId: number, w: Workflow, title: string, branch: string, status: string, conclusion: string | null, at: string, releaseId?: string): Run =>
     ({ id, runId, workflowId: w.id, workflow: w.name, repo: w.repo, title, branch, sha: 'a1b2c3d4e5f6', event: releaseId ? 'workflow_dispatch' : 'push', actor: 'green',
@@ -97,7 +142,14 @@ function example() {
     { slug: 'imagewriter-windows', label: 'Windows', os: 'windows', arch: 'x86', position: 10 }, { slug: 'imagewriter-macos-arm64', label: 'macOS (Apple silicon)', os: 'macos', arch: 'arm64', position: 20 },
     { slug: 'imagewriter-macos-x64', label: 'macOS (Intel)', os: 'macos', arch: 'x86_64', position: 30 }, { slug: 'imagewriter-ubuntu-noble', label: 'Ubuntu 24.04 (.deb)', os: 'linux', arch: 'amd64', position: 40 },
     { slug: 'imagewriter-ubuntu-jammy', label: 'Ubuntu 22.04 (.deb)', os: 'linux', arch: 'amd64', position: 50 }] }];
-  return { apps, releases, workflows, runs, form, tokens, noteRepos: 'OpenHD/OpenHD\nOpenHD/QOpenHD\nOpenHD/OpenHD-ImageBuilder' };
+  const line = (id: string, slug: string, name: string, status: LineStatus, branch: string | null, extra: Partial<ReleaseLine> = {}): ReleaseLine =>
+    ({ id, product: 'openhd', slug, name, prefix: slug, branch, status, supported: status !== 'ENDED', description: '', latest: {}, releases: 0, ...extra });
+  const lines: ReleaseLine[] = [
+    line('l1', '2.6', '2.6', 'STABLE', 'master', { description: 'What everybody flies today' }),
+    line('l2', '3.0', '3.0 Albatros', 'DEVELOPMENT', 'dev-release', { targetDate: '2027-03-01', description: 'New radio stack, X21 and Pi 5' }),
+    line('l3', '2.5', '2.5', 'ENDED', null),
+  ];
+  return { apps, releases, lines, workflows, runs, form, tokens, noteRepos: 'OpenHD/OpenHD\nOpenHD/QOpenHD\nOpenHD/OpenHD-ImageBuilder' };
 }
 
 /** Releases, builds and CI: live from Igor, in the demo in this page only. */
@@ -106,6 +158,7 @@ export class ReleaseStore {
   private readonly http = inject(HttpClient);
   private readonly api = inject(ConfigService).apiBaseUrl;
   private readonly t = inject(TesterStore);
+  private readonly testerLive = inject(TesterLive);
   readonly live = LIVE;
   private demo = example();
   readonly releases = signal<Release[]>([]);
@@ -113,6 +166,7 @@ export class ReleaseStore {
   readonly runs = signal<Run[]>([]);
   readonly tokens = signal<CiToken[]>([]);
   readonly apps = signal<AppInfo[]>([]);
+  readonly lines = signal<ReleaseLine[]>([]);
   readonly error = signal('');
   readonly products = computed<ProductInfo[]>(() => [{ slug: IMAGES, name: 'OpenHD', icon: 'bi-airplane', repo: '', app: false },
     ...this.apps().map(a => ({ slug: a.slug, name: a.name, icon: a.icon || 'bi-app', repo: a.repo, app: true }))]);
@@ -136,17 +190,18 @@ export class ReleaseStore {
   /** After signing out */
   reset(): void {
     this.loads++;
-    this.releases.set([]); this.workflows.set([]); this.runs.set([]); this.tokens.set([]); this.apps.set([]); this.error.set('');
+    this.releases.set([]); this.workflows.set([]); this.runs.set([]); this.tokens.set([]); this.apps.set([]); this.lines.set([]); this.error.set('');
   }
 
   /** Each load gets a number; an older one that finishes late does not overwrite a newer one */
   private loads = 0;
 
   async load(): Promise<void> {
-    if (!this.live) { this.apps.set(this.demo.apps); this.releases.set(this.demo.releases); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
+    if (!this.live) { this.apps.set(this.demo.apps); this.releases.set(this.demo.releases); this.lines.set(this.demoLines()); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
     // Each on its own: when GitHub's runs cannot be read, the releases are still shown
     const parts: [string, (v: never) => void][] = [['/releases', v => this.releases.set(v)], ['/ci-workflows', v => this.workflows.set(v)],
-      ['/ci-runs', v => this.runs.set(v)], ['/ci-tokens', v => this.tokens.set(v)], ['/apps', v => this.apps.set(v)]];
+      ['/ci-runs', v => this.runs.set(v)], ['/ci-tokens', v => this.tokens.set(v)], ['/apps', v => this.apps.set(v)],
+      ['/release-lines', v => this.lines.set(v)]];
     const load = ++this.loads;
     const answers = await Promise.allSettled(parts.map(([path]) => this.call<never>('GET', path)));
     if (load !== this.loads) return;
@@ -169,13 +224,57 @@ export class ReleaseStore {
   }
 
   release(id: string): Release | undefined { return this.releases().find(r => r.id === id); }
+
+  // Release lines
+  linesOf(product: Product): ReleaseLine[] { return sortLines(this.lines().filter(l => l.product === product)); }
+  line(product: Product, slug?: string | null): ReleaseLine | undefined { return slug ? this.lines().find(l => l.product === product && l.slug === slug) : undefined; }
+  lineById(id: string): ReleaseLine | undefined { return this.lines().find(l => l.id === id); }
+  /** The demo counts like Igor does */
+  private demoLines(): ReleaseLine[] {
+    return this.demo.lines.map(l => {
+      const own = this.demo.releases.filter(r => productOf(r) === l.product && r.line === l.slug), latest: Partial<Record<Channel, string>> = {};
+      for (const r of own.filter(x => x.status === 'PUBLISHED')) if (!latest[r.channel] || compareVersions(r.version, latest[r.channel]!) > 0) latest[r.channel] = r.version;
+      return { ...l, latest, releases: own.length, supported: l.status !== 'ENDED' };
+    });
+  }
+  /** What the version's prefix says, as Igor decides it */
+  private demoLineFor(product: Product, version: string): string | null {
+    const fits = this.demo.lines.filter(l => l.product === product && version.startsWith(l.prefix) && (version.length === l.prefix.length || !/\d/.test(l.prefix.at(-1)!) || !/\d/.test(version[l.prefix.length])));
+    return fits.sort((a, b) => b.prefix.length - a.prefix.length)[0]?.slug ?? null;
+  }
+  /** The team's choice of lines for backports follows at once */
+  private async linesChangedTo(done: Promise<boolean>): Promise<boolean> {
+    const ok = await done;
+    if (ok) void this.testerLive.refreshVersions();
+    return ok;
+  }
+  saveLine(id: string | null, input: LineInput) {
+    return this.linesChangedTo(this.act(() => {
+      const old = id ? this.demo.lines.find(l => l.id === id) : undefined;
+      if (id) this.demo.lines = this.demo.lines.map(l => l.id === id ? { ...l, ...input, prefix: input.prefix || input.slug } : l);
+      else this.demo.lines = [...this.demo.lines, { ...input, prefix: input.prefix || input.slug, id: 'l' + Date.now(), supported: input.status !== 'ENDED', latest: {}, releases: 0 }];
+      this.demo.releases = this.demo.releases.map(r => old && r.line === old.slug ? { ...r, line: input.slug } : r.line ? r : { ...r, line: this.demoLineFor(productOf(r), r.version) });
+    }, () => id ? this.call('PUT', `/release-lines/${id}`, input) : this.call('POST', '/release-lines', input)));
+  }
+  removeLine(id: string) {
+    return this.linesChangedTo(this.act(() => { this.demo.lines = this.demo.lines.filter(l => l.id !== id); }, () => this.call('DELETE', `/release-lines/${id}`)));
+  }
+  makeStable(id: string, change: StableSwitch) {
+    return this.linesChangedTo(this.act(() => {
+      const line = this.demo.lines.find(l => l.id === id)!;
+      this.demo.lines = this.demo.lines.map(l => l.id === id ? { ...l, status: 'STABLE' as LineStatus, targetDate: null, branch: change.branch ?? l.branch }
+        : l.product === line.product && l.status === 'STABLE' ? { ...l, status: change.previous, branch: change.previous === 'ENDED' ? null : change.previousBranch || null } : l);
+      if (change.next) this.demo.lines = [...this.demo.lines, { ...change.next, prefix: change.next.prefix || change.next.slug, id: 'l' + Date.now(), supported: true, latest: {}, releases: 0 }];
+    }, () => this.call('POST', `/release-lines/${id}/stable`, change)));
+  }
   runsOf(id: string): Run[] { return this.runs().filter(r => r.releaseId === id); }
 
   async plan(edit: ReleaseEdit): Promise<Release | null> {
     let made: Release | null = null;
     const demo = (): void => {
       made = { id: 'r' + Date.now(), product: edit.product ?? IMAGES, version: edit.version ?? '', channel: edit.channel ?? 'TESTING', status: 'DRAFT', createdBy: 'you', createdAt: new Date().toISOString(),
-        planned: true, branch: edit.branch || null, title: edit.title ?? '', notes: edit.notes ?? '', files: [] };
+        planned: true, branch: edit.branch || null, title: edit.title ?? '', notes: edit.notes ?? '', files: [],
+        line: edit.line !== undefined ? edit.line || null : this.demoLineFor(edit.product ?? IMAGES, edit.version ?? '') };
       this.demo.releases = [made, ...this.demo.releases];
     };
     await this.act(demo, async () => { made = await this.call<Release>('POST', '/releases', edit); });
@@ -185,7 +284,8 @@ export class ReleaseStore {
     return made;
   }
   edit(id: string, edit: ReleaseEdit) {
-    return this.act(() => { this.demo.releases = this.demo.releases.map(r => r.id === id ? { ...r, ...edit, branch: edit.branch === undefined ? r.branch : edit.branch || null } : r); },
+    return this.act(() => { this.demo.releases = this.demo.releases.map(r => r.id === id ? { ...r, ...edit, branch: edit.branch === undefined ? r.branch : edit.branch || null,
+      line: edit.line !== undefined ? edit.line || null : edit.version && edit.version !== r.version ? this.demoLineFor(productOf(r), edit.version) : r.line } : r); },
       () => this.call('PUT', `/releases/${id}`, edit));
   }
   promote(id: string, channel: Channel, reason?: string) {

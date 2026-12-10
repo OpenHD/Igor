@@ -20,13 +20,15 @@ class Wipe(
     private val locations: StorageLocationRepository,
     private val images: BuildImagesRepository,
     private val lists: ImagesListRepository,
-    private val buckets: Buckets
+    private val buckets: Buckets,
+    private val lines: org.openhdfpv.angularbackend.release.ReleaseLineRepository
 ) {
     @Transactional
     fun all() {
         copies.deleteAll()
         parts.deleteAll()
         releases.deleteAll()
+        lines.deleteAll()
         lists.findAll().forEach { it.imageEntities.clear(); lists.save(it) }
         images.findAll().forEach { it.isDeleted = true; images.save(it) }
         rules.deleteAll()

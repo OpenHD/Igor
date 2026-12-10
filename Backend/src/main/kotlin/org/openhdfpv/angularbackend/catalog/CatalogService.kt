@@ -31,7 +31,7 @@ data class RuleView(val id: UUID, val channel: Channel, val device: String?, val
 /** A file a rule would put into the trash */
 data class PlannedRemoval(val fileId: UUID, val version: String, val channel: Channel, val device: String?, val filename: String, val ruleId: UUID)
 
-private data class Group(val channel: Channel, val device: String?, val category: String, val branch: String)
+private data class Group(val channel: Channel, val device: String?, val category: String, val branch: String, val line: String)
 
 @Service
 @Transactional
@@ -180,8 +180,9 @@ class CatalogService(
     fun plan(now: Instant): List<PlannedRemoval> {
         val active = rules.findAll().filter { it.enabled }
         val candidates = present().filter { it.offered && !it.pinned }
-            // Files from before devices existed: by their category. Each branch keeps its own builds.
-            .groupBy { Group(it.release.channel, it.device, if (it.device == null) it.category else "", it.release.branch ?: "") }
+            // Files from before devices existed: by their category. Each branch and each release line keeps its own builds,
+            // so that a run of 3.0 nightlies does not push out the last fix of 2.6.
+            .groupBy { Group(it.release.channel, it.device, if (it.device == null) it.category else "", it.release.branch ?: "", it.release.line ?: "") }
         val result = mutableListOf<PlannedRemoval>()
         for ((group, list) in candidates) {
             val (channel, device) = group

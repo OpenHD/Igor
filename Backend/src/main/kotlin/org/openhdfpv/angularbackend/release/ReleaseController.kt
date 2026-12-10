@@ -12,10 +12,10 @@ data class FileView(val id: UUID, val filename: String, val name: String, val si
 data class ReleaseView(val id: UUID, val version: String, val channel: Channel, val status: ReleaseStatus, val commit: String?,
                        val buildUrl: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val files: List<FileView>,
                        val title: String = "", val notes: String = "", val branch: String? = null, val planned: Boolean = false, val overrideReason: String? = null,
-                       val product: String = IMAGES) {
+                       val product: String = IMAGES, val line: String? = null) {
     constructor(r: Release) : this(r.id!!, r.version, r.channel, r.status, r.commitId, r.buildUrl, r.createdBy, r.createdAt, r.publishedAt,
         r.files.filter { it.purgedAt == null }.map { FileView(it.id!!, it.filename, it.name, it.size, it.sha256, it.imageId, it.device, it.build, it.state, it.trashedAt != null) },
-        r.title, r.notes, r.branch, r.planned, r.overrideReason, r.product)
+        r.title, r.notes, r.branch, r.planned, r.overrideReason, r.product, r.line)
 }
 data class FileUpload(val file: FileView, val upload: Upload)
 data class Promotion(val channel: Channel, val reason: String? = null)
@@ -24,7 +24,7 @@ data class PublishRequest(val files: Set<UUID>? = null)
 /** For build pipelines, see ci/igor-publish.sh */
 @RestController
 @RequestMapping("/api/ci/releases")
-class CiReleaseController(private val service: ReleaseService) {
+class CiReleaseController(private val service: ReleaseService, private val lines: ReleaseLines) {
     private fun CiToken.mayUse(channel: Channel?) {
         if (channel !in channels) throw ResponseStatusException(HttpStatus.FORBIDDEN, "This token may not publish to $channel")
     }
@@ -45,14 +45,17 @@ class CiReleaseController(private val service: ReleaseService) {
 
     @PostMapping("/{id}/files")
     fun addFile(@PathVariable id: UUID, @RequestBody new: NewFile, @AuthenticationPrincipal token: CiToken): FileUpload {
-        token.mayUse(service.get(id).channel)
+        // A build that began before its line ended does not get in later
+        val release = service.get(id).also { lines.requireOpen(it) }
+        token.mayUse(release.channel)
         val (file, upload) = service.addFile(id, new)
         return FileUpload(FileView(file.id!!, file.filename, file.name, file.size, file.sha256, null), upload)
     }
 
     @PostMapping("/{id}/publish")
     fun publish(@PathVariable id: UUID, @RequestBody(required = false) request: PublishRequest?, @AuthenticationPrincipal token: CiToken): ReleaseView {
-        token.mayUse(service.get(id).channel)
+        val release = service.get(id).also { lines.requireOpen(it) }
+        token.mayUse(release.channel)
         return ReleaseView(service.publish(id, request?.files?.takeIf { it.isNotEmpty() }))
     }
 }

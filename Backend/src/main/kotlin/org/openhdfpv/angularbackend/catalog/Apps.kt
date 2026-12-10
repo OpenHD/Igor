@@ -31,10 +31,12 @@ class FileLinks(private val catalog: CatalogService, private val storage: Storag
     }
 }
 
-data class AppReleaseView(val version: String, val channel: String, val title: String, val notes: String, val releaseDate: String?)
+data class AppReleaseView(val version: String, val channel: String, val title: String, val notes: String, val releaseDate: String?,
+                          val line: String? = null)
 data class AppPlatformView(val slug: String, val label: String, val os: String, val arch: String,
                            val version: String, val channel: String, val releaseDate: String?,
-                           val filename: String, val size: Long, val sha256: String, val url: String)
+                           val filename: String, val size: Long, val sha256: String, val url: String, val line: String? = null)
+data class AppLineView(val slug: String, val name: String, val status: String, val supported: Boolean, val supportUntil: String?)
 data class AppFeedView(val product: String, val name: String, val page: String,
                        /** The update channel this answer is for, and the ones the asker may choose */
                        val channel: String, val channels: List<String>,
@@ -42,28 +44,54 @@ data class AppFeedView(val product: String, val name: String, val page: String,
                        /** Newest first; an app shows the text of every version newer than itself */
                        val releases: List<AppReleaseView>,
                        /** The newest installer for each platform */
-                       val platforms: List<AppPlatformView>)
+                       val platforms: List<AppPlatformView>,
+                       /** The line this answer is limited to (?line=), and the lines with something in the channel */
+                       val line: String? = null, val lines: List<AppLineView> = emptyList())
 
 /**
  * Compares versions like 4.2.117 by their numbers. A part is its leading number and the rest (1a = 1 and "a");
- * parts without a number come before those with one. One order for all, so sorting never goes round in circles.
+ * parts without a number come before those with one, and compare by their letters and then their number (beta9 < beta10).
+ * A version followed by "-" and a word is a pre-release of it: 3.0.0-beta4 and 3.0.0-dev.5 come before 3.0.0.
+ * One order for all, so sorting never goes round in circles.
  */
 object Versions : Comparator<String> {
     private val PART = Regex("^(\\d{1,18})(.*)$")
-    private fun parts(v: String) = v.split('.', '-', '_', '+')
+    private val WORD = Regex("^(\\D*)(\\d{1,18})?(.*)$")
+    private val TOKEN = Regex("([.\\-_+]?)([^.\\-_+]+)")
+    private data class Part(val separator: String, val text: String)
+    private fun parts(v: String) = TOKEN.findAll(v).map { Part(it.groupValues[1], it.groupValues[2]) }.toList()
+    /** Letters, then the number after them, then the rest */
+    private fun words(p: String, q: String): Int {
+        if (p == q) return 0
+        val m = WORD.find(p)!!; val n = WORD.find(q)!!
+        val c = m.groupValues[1].compareTo(n.groupValues[1])
+        if (c != 0) return c
+        val i = m.groupValues[2]; val j = n.groupValues[2]
+        if (i.isEmpty() != j.isEmpty()) return if (i.isEmpty()) -1 else 1
+        if (i.isNotEmpty() && i.toLong() != j.toLong()) return i.toLong().compareTo(j.toLong())
+        val r = m.groupValues[3]; val t = n.groupValues[3]
+        if (r != t) return if (r.isEmpty() || t.isEmpty() || r == p || t == q) r.compareTo(t) else words(r, t)
+        // Only the way the number is written differs, e.g. 01 and 1
+        return p.compareTo(q)
+    }
     private fun part(p: String, q: String): Int {
         val m = PART.find(p); val n = PART.find(q)
-        if (m == null || n == null) return if (m == null && n == null) p.compareTo(q) else if (m == null) -1 else 1
+        if (m == null || n == null) return if (m == null && n == null) words(p, q) else if (m == null) -1 else 1
         return compareValuesBy(m, n, { it.groupValues[1].toLong() }, { it.groupValues[2] })
     }
+    /** What follows the shorter version makes the longer one a pre-release of it */
+    private fun preRelease(next: Part) = next.separator == "-" && next.text.first().isLetter()
     override fun compare(a: String, b: String): Int {
         val x = parts(a); val y = parts(b)
         for (i in 0 until maxOf(x.size, y.size)) {
-            val p = x.getOrNull(i) ?: return -1; val q = y.getOrNull(i) ?: return 1
-            val c = part(p, q)
+            val p = x.getOrNull(i) ?: return if (preRelease(y[i])) 1 else -1
+            val q = y.getOrNull(i) ?: return if (preRelease(x[i])) -1 else 1
+            // A pre-release comes before anything else at the same place: 3.0-beta < 3.0 < 3.0.alpha
+            if (preRelease(p) != preRelease(q)) return if (preRelease(p)) -1 else 1
+            val c = part(p.text, q.text)
             if (c != 0) return c
         }
-        return 0
+        return a.compareTo(b)
     }
 }
 
@@ -73,20 +101,26 @@ object Versions : Comparator<String> {
  * A channel includes the more stable ones, so a newer stable version also reaches people on testing.
  */
 @Component
-class AppFeed(private val catalog: CatalogService, private val links: FileLinks, private val apps: AppRepository) {
+class AppFeed(private val catalog: CatalogService, private val links: FileLinks, private val apps: AppRepository, private val lines: ReleaseLines) {
     fun allowed(tester: Boolean) = if (tester) listOf(Channel.RELEASE, Channel.TESTING, Channel.NIGHTLY) else listOf(Channel.RELEASE)
 
-    /** [present]: the catalog read once by a caller that needs it several times */
+    /**
+     * [present]: the catalog read once by a caller that needs it several times.
+     * [line]: only versions of this release line, so that an app on 2.6 is not offered 3.0.
+     */
     fun feed(slug: String, tester: Boolean, base: String, wanted: Channel = Channel.RELEASE,
-             present: List<ReleaseFile> = catalog.present()): AppFeedView? {
+             present: List<ReleaseFile> = catalog.present(), line: String? = null): AppFeedView? {
         val app = apps.findBySlug(slug) ?: return null
         val allowed = allowed(tester)
         val chosen = wanted.takeIf { it in allowed } ?: Channel.RELEASE
         val channels = allowed.take(allowed.indexOf(chosen) + 1).toSet()
-        val files = present
+        val inChannels = present
             .filter { it.offered && it.release.product == app.slug && it.release.channel in channels && it.kind == FileKind.APP }
             .mapNotNull { f -> links.where(f)?.let { f } }
+        val files = if (line == null) inChannels else inChannels.filter { it.release.line == line }
         if (files.isEmpty()) return null
+        val known = lines.all(app.slug).filter { l -> inChannels.any { it.release.line == l.slug } }
+            .map { AppLineView(it.slug, it.name, it.status.name.lowercase(), it.status.supported, it.supportUntil?.toString()) }
         // Two installers for one platform in one release: the later one
         val newest = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }.thenBy { it.createdAt }.reversed()
         val releases = files.map { it.release }.distinctBy { it.id }
@@ -96,13 +130,13 @@ class AppFeed(private val catalog: CatalogService, private val links: FileLinks,
         val platforms = app.platforms.mapNotNull { platform ->
             val f = byslug[platform.slug]?.sortedWith(newest)?.first() ?: return@mapNotNull null
             AppPlatformView(platform.slug, platform.label, platform.os, platform.arch, f.release.version, channel(f.release.channel),
-                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}")
+                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}", f.release.lineSlug)
         }
         return AppFeedView(app.slug, app.name, "$base/apps/${app.slug}", channel(chosen), allowed.map { channel(it) },
-            releases.first(), releases.take(10), platforms)
+            releases.first(), releases.take(10), platforms, line, known)
     }
 
-    private fun view(r: Release) = AppReleaseView(r.version, channel(r.channel), r.title, r.notes, day(r))
+    private fun view(r: Release) = AppReleaseView(r.version, channel(r.channel), r.title, r.notes, day(r), r.lineSlug)
     private fun day(r: Release) = r.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString()
 
     companion object {
@@ -203,15 +237,15 @@ class AppController(private val feed: AppFeed, private val service: AppService, 
 
     @LogRequest(type = "LIST", origin = "AppFeed", description = "App updates")
     @GetMapping("/api/apps/{product}")
-    fun feed(@PathVariable product: String, @RequestParam(required = false) channel: String?,
+    fun feed(@PathVariable product: String, @RequestParam(required = false) channel: String?, @RequestParam(required = false) line: String?,
              @RequestHeader(TesterController.HEADER, required = false) token: String?): AppFeedView {
         val app = service.all().firstOrNull { it.slug == product } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No such app")
         val wanted = if (channel == null) Channel.RELEASE else AppFeed.channelOf(channel)
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "channel is stable, testing or development")
         val tester = token?.let { try { testers.tester(it) } catch (e: Exception) { null } } != null
         // Without an invitation the answer is for stable; its channel field says so
-        return feed.feed(app.slug, tester, ServletUriComponentsBuilder.fromCurrentContextPath().toUriString(), wanted)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "${app.name} has no released version yet")
+        return feed.feed(app.slug, tester, ServletUriComponentsBuilder.fromCurrentContextPath().toUriString(), wanted, line = line?.takeIf { it.isNotBlank() })
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, if (line.isNullOrBlank()) "${app.name} has no released version yet" else "${app.name} has no version in the line $line")
     }
 
     @PostMapping("/api/catalog/apps")

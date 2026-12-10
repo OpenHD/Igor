@@ -1,4 +1,6 @@
 // Devices, words and, for the demo, example data. With a real Igor, goLive removes the examples.
+import { signal } from '@angular/core';
+
 export type Lang = 'en' | 'de';
 export type Text = Record<Lang, string>;
 export type Area = 'picture' | 'radio' | 'telemetry' | 'recording' | 'start' | 'ui' | 'other';
@@ -43,18 +45,38 @@ export interface Draft { text: string; areas: Area[]; harm: Harm | ''; details: 
 export type AttachmentType = 'IMAGE' | 'VIDEO' | 'LOG' | 'OTHER';
 export interface Attachment { id: string; name: string; type: AttachmentType; size: number; }
 
-export interface Version { id: string; label: Text; date: Text; news: Text[]; stable?: boolean; files?: { name: string; url: string }[]; build?: string; }
+export interface Version { id: string; label: Text; date: Text; news: Text[]; stable?: boolean; files?: { name: string; url: string }[]; build?: string;
+  /** Release line, e.g. 3.0; its name and development, stable, maintenance or ended */
+  line?: string; lineName?: string; lineStatus?: LineStatus; }
+export type LineStatus = 'development' | 'stable' | 'maintenance' | 'ended';
+export interface Line { id: string; name: string; status: LineStatus; /** Versions starting with it belong to the line */ prefix?: string; }
+/** The lines Igor keeps up, also those without a published version yet; empty in the demo */
+export const LINES: Line[] = [];
+/** Counts changes of VERSIONS and LINES, so that what shows lines is drawn again */
+export const linesChanged = signal(0);
+export function setLines(list: Line[]): void { LINES.splice(0, LINES.length, ...list); linesChanged.update(n => n + 1); }
+/** The release lines: those Igor keeps up and those the versions belong to; stable first, then the next one, then older ones */
+export function lines(versions: Version[] = VERSIONS): Line[] {
+  linesChanged();
+  const order: LineStatus[] = ['stable', 'development', 'maintenance', 'ended'], seen = new Map<string, Line>();
+  for (const l of LINES) seen.set(l.id, l);
+  for (const v of versions) if (v.line && !seen.has(v.line)) seen.set(v.line, { id: v.line, name: v.lineName || v.line, status: v.lineStatus ?? 'development' });
+  return [...seen.values()].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.id.localeCompare(a.id, undefined, { numeric: true }));
+}
+/** What a problem means for one release line: the fix still has to go there, it is in a version of it, it was never there, or it will not be fixed there. */
+export type LineFixState = 'needed' | 'fixed' | 'not' | 'skip';
+export interface LineFix { state: LineFixState; fixIn?: string; }
 export const VERSIONS: Version[] = [
   {
-    id: '12', label: x('Test version 12', 'Testversion 12'), date: x('5 December', '5. Dezember'),
+    id: '12', label: x('Test version 12', 'Testversion 12'), date: x('5 December', '5. Dezember'), line: '3.0', lineName: '3.0 Albatros', lineStatus: 'development',
     news: [x('Telemetry works without extra settings', 'Telemetrie läuft ohne Zusatzeinstellung'),
            x('Channel scan locks on to the air unit', 'Kanalsuche bleibt bei der Air-Unit stehen')],
   },
   {
-    id: '11', label: x('Test version 11', 'Testversion 11'), date: x('23 November', '23. November'),
+    id: '11', label: x('Test version 11', 'Testversion 11'), date: x('23 November', '23. November'), line: '3.0', lineName: '3.0 Albatros', lineStatus: 'development',
     news: [x('New status sidebar', 'Neue Statusleiste')],
   },
-  { id: '2.6.4', label: x('Stable 2.6.4', 'Stabil 2.6.4'), date: x('May 2025', 'Mai 2025'), news: [], stable: true },
+  { id: '2.6.4', label: x('Stable 2.6.4', 'Stabil 2.6.4'), date: x('May 2025', 'Mai 2025'), news: [], stable: true, line: '2.6', lineName: '2.6', lineStatus: 'stable' },
 ];
 
 /** What the team sets. Testers see the group and the sentence, never a colour code. */
@@ -76,12 +98,13 @@ export const CONFIRMATIONS = 3;
 
 export interface Problem { id: string; devices: string[]; area: Area; status: Status; text: Text; ask?: Text; mine?: boolean;
   /** The version the fix is in. */ fixIn?: string;
+  /** For other release lines than the one of fixIn: does the fix have to go there too? */ lines?: Record<string, LineFix>;
   /** No release for these devices while it is open. */ block?: boolean;
   /** Happened in flight and was dangerous. */ flight?: boolean;
   owner?: string;
   /** When there is more than one. */ areas?: Area[]; harm?: Harm | ''; details?: Detail[]; }
 /** What the team changed about a problem. */
-export interface TeamState { status?: Status; ask?: string; asked?: number; fixIn?: string; block?: boolean; owner?: string;
+export interface TeamState { status?: Status; ask?: string; asked?: number; fixIn?: string; lines?: Record<string, LineFix>; block?: boolean; owner?: string;
   title?: string; devices?: string[]; areas?: Area[]; harm?: Harm | ''; details?: Detail[]; flight?: boolean; }
 const ALL = DEVICES;
 export const PROBLEMS: Problem[] = [
@@ -89,7 +112,7 @@ export const PROBLEMS: Problem[] = [
     text: x('Camera picture is blurry, very low resolution', 'Kamerabild ist unscharf, sehr niedrige Auflösung') },
   { id: 'p2', devices: ['X20'], area: 'telemetry', status: 'attempt',
     text: x('No telemetry with the default serial setting', 'Keine Telemetrie mit der Standard-Einstellung') },
-  { id: 'p3', devices: ['Raspberry Pi'], area: 'radio', status: 'fixed',
+  { id: 'p3', devices: ['Raspberry Pi'], area: 'radio', status: 'fixed', lines: { '2.6': { state: 'needed' } },
     text: x('Scan finds the air unit but keeps on searching', 'Suche findet die Air-Unit, sucht aber weiter') },
   { id: 'p4', devices: ALL.filter(d => d !== 'QOpenHD App'), area: 'radio', status: 'info',
     text: x('Heavy picture loss at 10 MHz', 'Starke Bildverluste bei 10 MHz'),
@@ -272,6 +295,7 @@ export const stableVersion = (): string => VERSIONS.find(v => v.stable)?.id ?? '
 /** No more examples, but the real versions. */
 export function goLive(versions: Version[]): void {
   VERSIONS.splice(0, VERSIONS.length, ...versions);
+  linesChanged.update(n => n + 1);
   if (!VERSIONS.length) VERSIONS.push({ id: 'dev', label: x('Development version', 'Entwicklungsversion'), date: x('No test version yet', 'Noch keine Testversion'), news: [] });
   for (const list of [PROBLEMS, POSTS, TASKS, TASK_ANSWERS]) list.length = 0;
   for (const v of Object.keys(EXAMPLE_USE)) delete EXAMPLE_USE[v];

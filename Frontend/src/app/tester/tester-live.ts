@@ -1,6 +1,6 @@
 import { Injectable, inject, isDevMode, signal } from '@angular/core';
 import { ConfigService } from '../services/config.service';
-import { Attachment, Version, goLive } from './tester-data';
+import { Attachment, Line, Version, goLive, setLines } from './tester-data';
 import type { State } from './tester-store';
 import { Entry, Kind, TEAM_KINDS, entriesOf, splitKey, teamState, without } from './tester-sync';
 
@@ -17,10 +17,10 @@ export const LIVE: boolean = (() => {
   } catch { return (wish || (isDevMode() ? 'demo' : 'live')) === 'live'; }
 })();
 
-const TOKEN = 'igor-tester-token', SENT = 'igor-tester-sent', VERSIONS = 'igor-tester-versions';
+const TOKEN = 'igor-tester-token', SENT = 'igor-tester-sent', VERSIONS = 'igor-tester-versions', LINES = 'igor-tester-lines';
 export interface Invite { id: string; code: string; label: string; expiresAt: string; joined: number; }
 export interface Member { id: string; name: string; invitedBy: string; createdAt: string; entries: number; }
-interface ServerVersion { id: string; stable: boolean; date: string; files: { name: string; imageId: string }[]; build?: string | null; }
+interface ServerVersion { id: string; stable: boolean; date: string; files: { name: string; imageId: string }[]; build?: string | null; line?: string | null; lineName?: string | null; lineStatus?: string | null; }
 interface Connected { get(): State; set(patch: Partial<State>): void; removed(): void; }
 const read = (key: string): string => { try { return localStorage.getItem(key) ?? ''; } catch { return ''; } };
 const write = (key: string, value: string): void => { try { value ? localStorage.setItem(key, value) : localStorage.removeItem(key); } catch { /* private mode */ } };
@@ -49,9 +49,15 @@ export class TesterLive {
   start(): Promise<void> { return this.started ??= LIVE ? this.begin() : Promise.resolve(); }
   private async begin(): Promise<void> {
     this.loadSent();
-    await Promise.all([this.versions(), this.refresh()]);
+    await Promise.all([this.versions(), this.lineList(), this.refresh()]);
     setInterval(() => document.visibilityState === 'visible' && this.refresh(), 30_000);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
+  }
+  /** After a change of the lines in the admin pages: versions and lines again, without reloading the page */
+  refreshVersions(): Promise<void> { return LIVE ? Promise.all([this.versions(), this.lineList()]).then(() => undefined) : Promise.resolve(); }
+  private async lineList(): Promise<void> {
+    try { const r = await this.call('GET', '/tester/lines'); if (r.ok) write(LINES, JSON.stringify(await r.json())); } catch { /* the last known ones */ }
+    try { setLines(JSON.parse(read(LINES) || '[]') as Line[]); } catch { /* none yet */ }
   }
   private async versions(): Promise<void> {
     try { const r = await this.call('GET', '/tester/versions'); if (r.ok) write(VERSIONS, JSON.stringify(await r.json())); } catch { /* the last known ones */ }
@@ -59,7 +65,8 @@ export class TesterLive {
     try { list = JSON.parse(read(VERSIONS) || '[]'); } catch { /* none yet */ }
     const day = (d: string, lang: string) => new Date(d).toLocaleDateString(lang, { day: 'numeric', month: 'long', year: 'numeric' });
     goLive(list.map((v): Version => ({ id: v.id, stable: v.stable, news: [], label: { en: `${v.stable ? 'Stable' : 'Test version'} ${v.id}`, de: `${v.stable ? 'Stabil' : 'Testversion'} ${v.id}` },
-      date: { en: day(v.date, 'en-GB'), de: day(v.date, 'de') }, files: v.files.map(f => ({ name: f.name, url: `${this.config.baseUrl}/download/image/id/${f.imageId}` })), build: v.build ?? undefined })));
+      date: { en: day(v.date, 'en-GB'), de: day(v.date, 'de') }, files: v.files.map(f => ({ name: f.name, url: `${this.config.baseUrl}/download/image/id/${f.imageId}` })), build: v.build ?? undefined,
+      line: v.line ?? undefined, lineName: v.lineName ?? undefined, lineStatus: (v.lineStatus ?? undefined) as Version['lineStatus'] })));
   }
 
   /** Not HttpClient: its interceptor would send a tester without access to the login of Igor. */

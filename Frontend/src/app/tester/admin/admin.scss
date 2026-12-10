@@ -70,6 +70,11 @@
 /* Release pages and CI */
 .tester {
   .a-relhead { display: grid; gap: .6rem; h1 { margin: 0; font-size: 1.6rem; small { color: var(--soft); font-size: 1.1rem; } } p { margin: 0; } }
+  .a-linelink { display: block; font-size: .95rem; color: var(--cy); text-decoration: none; margin-bottom: .1rem; }
+  .t-tag.a-line-stable { border-color: var(--cy); color: var(--cy); }
+  .t-tag.a-line-development { border-color: var(--amber); color: var(--amber); }
+  .t-tag.a-line-ended { opacity: .6; }
+  .a-group h2 { a { color: inherit; } .t-tag { margin-inline: .4rem; font-size: .75rem; vertical-align: middle; } small { color: var(--soft); font-size: .8rem; } }
   .a-steps { display: flex; flex-wrap: wrap; gap: .3rem; span { padding: .2rem .7rem; border: 1px solid var(--line); color: var(--soft); font-size: .85rem;
     &.on { border-color: var(--cy); color: var(--ink); } &.now { background: var(--cy); color: #04121b; font-weight: 600; } } }
   .a-relform { display: grid; gap: .6rem 1rem; align-items: end; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
