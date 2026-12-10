@@ -36,6 +36,7 @@ import { TeamTasks } from './team/team-tasks';
 import { TeamValues } from './team/team-values';
 import { joinedGuard, namedGuard, newGuestGuard, startGuard, teamGuard } from './tester-store';
 import { TeamTesters } from './team/team-testers';
+import { TeamReports } from './team/team-reports';
 
 export const testerRoutes: Routes = [{
   path: '', title: 'OpenHD Test', component: TesterShell, canActivate: [startGuard], children: [
@@ -60,6 +61,8 @@ export const testerRoutes: Routes = [{
     { path: 'team/problems/new', component: TeamProblemEdit, canActivate: [teamGuard] },
     { path: 'team/problems/:id/edit', component: TeamProblemEdit, canActivate: [teamGuard] },
     { path: 'team/problems/:id', component: TeamProblems, canActivate: [teamGuard] },
+    { path: 'team/reports', component: TeamReports, canActivate: [adminGuard] },
+    { path: 'team/reports/:id', component: TeamReports, canActivate: [adminGuard] },
     { path: 'team/tests', component: TeamTests, canActivate: [teamGuard], children: [
       { path: '', component: TeamTasks },
       { path: 'results', component: TeamValues },

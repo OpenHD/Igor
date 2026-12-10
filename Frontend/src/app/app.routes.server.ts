@@ -5,6 +5,8 @@ export const serverRoutes: ServerRoute[] = [
   { path: 'test', renderMode: RenderMode.Client },
   { path: 'test/**', renderMode: RenderMode.Client },
   { path: 'apps/**', renderMode: RenderMode.Client },
+  { path: 'report', renderMode: RenderMode.Client },
+  { path: 'report/**', renderMode: RenderMode.Client },
   {
     path: '**',
     renderMode: RenderMode.Server
