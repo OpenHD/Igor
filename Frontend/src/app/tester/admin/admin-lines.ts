@@ -27,7 +27,7 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
       @if (edit(); as e) {
         <form class="t-card a-edit" (submit)="save($event)">
           <label>{{ t.l('Name', 'Name') }}<input [value]="e.name" (input)="patch({ name: $any($event.target).value })" placeholder="3.0 Albatros" required /></label>
-          <label>{{ t.l('Short name', 'Kurzname') }}<input class="a-mono" [value]="e.slug" (input)="patch({ slug: $any($event.target).value.trim() })" placeholder="3.0" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" required /></label>
+          <label>{{ t.l('Short name', 'Kurzname') }}<input class="a-mono" [value]="e.slug" (input)="patch({ slug: $any($event.target).value.trim() })" [readOnly]="!!e.id" [title]="e.id ? t.l('Stays as it is: backports and links use it', 'Bleibt fest: Backports und Links nutzen ihn') : ''" placeholder="3.0" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" required /></label>
           <label>{{ t.l('Versions starting with', 'Versionen, die beginnen mit') }}<input class="a-mono" [value]="e.prefix" (input)="patch({ prefix: $any($event.target).value.trim() })" [placeholder]="e.slug || '3.0'" /></label>
           <label>{{ t.l('Builds come from branch', 'Builds kommen von Branch') }}<input class="a-mono" [value]="e.branch ?? ''" (input)="patch({ branch: $any($event.target).value.trim() })" placeholder="dev-release" /></label>
           <label>{{ t.l('Status', 'Status') }}<select (change)="patch({ status: $any($event.target).value })">@for (s of statuses; track s) { <option [value]="s" [selected]="s === e.status">{{ statusName(s) }}</option> }</select></label>
@@ -160,7 +160,7 @@ export class AdminLines {
   readonly loose = computed(() => this.mine().filter(x => !x.line));
   readonly looseText = computed(() => this.loose().slice(0, 6).map(x => x.version).join(', ') + (this.loose().length > 6 ? ' …' : ''));
   /** Problems of testers: open ones in this line's devices, and fixes made elsewhere that still have to come here */
-  readonly open = computed(() => this.t.all().filter(p => this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && this.belongs(p)));
+  readonly open = computed(() => this.t.all().filter(p => this.needsHere(p) || this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && this.belongs(p)));
   readonly blocking = computed(() => this.open().filter(p => p.block).length);
   readonly backports = computed(() => { const l = this.line(); return l ? this.t.all().filter(p => p.lines?.[l.slug]?.state === 'needed') : []; });
   /** A problem is about the line its fix is in; one without a fix about the line in development */
@@ -168,8 +168,12 @@ export class AdminLines {
     const l = this.line();
     if (!l) return false;
     const own = p.fixIn ? this.t.lineOf(p.fixIn) : undefined;
-    // A fix that still has to come here counts, wherever the first fix went
-    return (own ? own === l.slug : l.status === 'DEVELOPMENT') || p.lines?.[l.slug]?.state === 'needed';
+    return own ? own === l.slug : l.status === 'DEVELOPMENT';
+  }
+  /** A fix that still has to come here counts, even when the first fix is done elsewhere */
+  private needsHere(p: { lines?: Record<string, { state: string }> }): boolean {
+    const l = this.line();
+    return !!l && p.lines?.[l.slug]?.state === 'needed';
   }
 
   statusName(s: LineStatus): string {

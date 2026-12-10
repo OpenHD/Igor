@@ -78,10 +78,11 @@ class LineTests : ApiTest() {
         val made = line("4.0", "4.0", "DEVELOPMENT")
         assertEquals(1, made.second["releases"].asInt())
         assertEquals("4.0", lineOf(id))
-        // Renaming the slug takes the versions along
+        // The slug stays (backport records use it), the name can change
         val lineId = made.second["id"].asText()
-        assertEquals(200, send("PUT", "/api/release-lines/$lineId", admin, jsonOf("slug" to "4", "name" to "Four", "prefix" to "4.0", "status" to "DEVELOPMENT")).first)
-        assertEquals("4", lineOf(id))
+        assertEquals(400, send("PUT", "/api/release-lines/$lineId", admin, jsonOf("slug" to "4", "name" to "Four", "prefix" to "4.0", "status" to "DEVELOPMENT")).first)
+        assertEquals(200, send("PUT", "/api/release-lines/$lineId", admin, jsonOf("slug" to "4.0", "name" to "Four", "prefix" to "4.0", "status" to "DEVELOPMENT")).first)
+        assertEquals("4.0", lineOf(id))
         assertEquals(409, send("DELETE", "/api/release-lines/$lineId", admin).first)
     }
 
@@ -217,6 +218,10 @@ class LineTests : ApiTest() {
         assertTrue(v.compare("2.6.5-dev.7", "2.6.4") > 0)
         val sorted = listOf("3.0.0", "3.0.0-beta10", "3.0.0-rc1", "3.0.0-beta9", "3.0.1", "2.6.4").sortedWith(v)
         assertEquals(listOf("2.6.4", "3.0.0-beta9", "3.0.0-beta10", "3.0.0-rc1", "3.0.0", "3.0.1"), sorted)
+        // No cycle when a pre-release meets another suffix
+        assertTrue(v.compare("3.0-beta", "3.0") < 0)
+        assertTrue(v.compare("3.0", "3.0.alpha") < 0)
+        assertTrue(v.compare("3.0-beta", "3.0.alpha") < 0)
     }
 
     @Test
@@ -255,8 +260,10 @@ class LineTests : ApiTest() {
         assertEquals(200, send("PUT", "/api/releases/$id", admin, """{"line":""}""").first)
         // Another line changes, CI builds the same version again: it stays out
         val other = line("2.6", "2.6", "STABLE", "master").second["id"].asText()
-        send("PUT", "/api/release-lines/$other", admin, jsonOf("slug" to "2.6", "name" to "2.6 stable", "prefix" to "2.6", "status" to "STABLE", "branch" to "master"))
-        create("3.0-dev.1", branch = "dev-release")
+        assertEquals(200, send("PUT", "/api/release-lines/$other", admin, jsonOf("slug" to "2.6", "name" to "2.6 stable", "prefix" to "2.6", "status" to "STABLE", "branch" to "master")).first)
+        val again = create("3.0-dev.1", branch = "dev-release")
+        assertEquals(200, again.first, again.second.toString())
+        assertEquals(id, again.second["id"].asText())
         assertEquals("", lineOf(id))
         assertTrue(send("GET", "/api/releases/$id", admin).second["line"].asText().isEmpty())
     }
@@ -266,7 +273,9 @@ class LineTests : ApiTest() {
         line("2.6", "2.6", "STABLE", "master")
         line("3.0", "3.0 Albatros", "DEVELOPMENT", "dev-release")
         line("2.5", "2.5", "ENDED")
-        assertEquals(listOf("2.6", "3.0"), send("GET", "/api/tester/lines", null).second.map { it["id"].asText() })
+        val seen = send("GET", "/api/tester/lines", null).second
+        assertEquals(listOf("2.6", "3.0"), seen.map { it["id"].asText() })
+        assertEquals("2.6", seen[0]["prefix"].asText())
     }
 
     @Test

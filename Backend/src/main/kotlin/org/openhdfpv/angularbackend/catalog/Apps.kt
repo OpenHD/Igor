@@ -86,6 +86,8 @@ object Versions : Comparator<String> {
         for (i in 0 until maxOf(x.size, y.size)) {
             val p = x.getOrNull(i) ?: return if (preRelease(y[i])) 1 else -1
             val q = y.getOrNull(i) ?: return if (preRelease(x[i])) -1 else 1
+            // A pre-release comes before anything else at the same place: 3.0-beta < 3.0 < 3.0.alpha
+            if (preRelease(p) != preRelease(q)) return if (preRelease(p)) -1 else 1
             val c = part(p.text, q.text)
             if (c != 0) return c
         }

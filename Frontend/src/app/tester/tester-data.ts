@@ -49,7 +49,7 @@ export interface Version { id: string; label: Text; date: Text; news: Text[]; st
   /** Release line, e.g. 3.0; its name and development, stable, maintenance or ended */
   line?: string; lineName?: string; lineStatus?: LineStatus; }
 export type LineStatus = 'development' | 'stable' | 'maintenance' | 'ended';
-export interface Line { id: string; name: string; status: LineStatus; }
+export interface Line { id: string; name: string; status: LineStatus; /** Versions starting with it belong to the line */ prefix?: string; }
 /** The lines Igor keeps up, also those without a published version yet; empty in the demo */
 export const LINES: Line[] = [];
 /** Counts changes of VERSIONS and LINES, so that what shows lines is drawn again */

@@ -66,6 +66,7 @@ export function compareVersions(a: string, b: string): number {
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
     if (!x[i]) return pre(y[i]) ? 1 : -1;
     if (!y[i]) return pre(x[i]) ? -1 : 1;
+    if (pre(x[i]) !== pre(y[i])) return pre(x[i]) ? -1 : 1;
     const c = part(x[i].text, y[i].text);
     if (c) return c;
   }

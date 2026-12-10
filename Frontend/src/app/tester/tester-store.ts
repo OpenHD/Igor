@@ -1,6 +1,6 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { Line, LineFix, lines, linesChanged, Attachment, Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
+import { Line, LineFix, LINES, lines, linesChanged, Attachment, Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
 import { LIVE, TesterLive } from './tester-live';
 import { Entry, Kind, keyOf, newId, timeOf } from './tester-sync';
 
@@ -98,7 +98,14 @@ export class TesterStore {
   say(p: Problem): string { return p.ask ? this.t(p.ask) : this.t(STATUSES[p.status].say).replace('{v}', this.inline(this.fixIn(p))); }
   fixIn(p: Problem): string { return p.fixIn ?? VERSIONS[0].id; }
   /** The release line of a version, if Igor knows it */
-  lineOf(version: string): string | undefined { linesChanged(); return VERSIONS.find(v => v.id === version)?.line; }
+  lineOf(version: string): string | undefined {
+    linesChanged();
+    const known = VERSIONS.find(v => v.id === version)?.line;
+    if (known) return known;
+    // Older fixes are no longer in the version list: by the line's prefix, the longest first, as Igor does
+    const takes = (p: string) => version.startsWith(p) && (version.length === p.length || !/\d$/.test(p) || !/^\d/.test(version.slice(p.length)));
+    return LINES.filter(l => l.prefix && takes(l.prefix)).sort((a, b) => b.prefix!.length - a.prefix!.length)[0]?.id;
+  }
   /** Lines other than the one the fix is in, with what the team said about each */
   otherLines(p: Problem): { line: Line; fix?: LineFix }[] {
     const own = this.lineOf(this.fixIn(p));

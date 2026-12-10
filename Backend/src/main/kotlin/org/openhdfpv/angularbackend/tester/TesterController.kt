@@ -30,7 +30,8 @@ data class EntryView(val kind: EntryKind, val ref: String, val body: JsonNode, v
 data class VersionFile(val name: String, val imageId: UUID)
 /** [build]: which builds the version's files come from now; a new build changes it, and testers confirm the build they chose */
 /** A release line that is still kept up, for the team's choice where a fix has to go */
-data class LineInfo(val id: String, val name: String, val status: String)
+/** prefix: versions starting with it belong to the line, also those no longer in the version list */
+data class LineInfo(val id: String, val name: String, val status: String, val prefix: String = id)
 data class VersionView(val id: String, val stable: Boolean, val date: Instant, val files: List<VersionFile>, val build: String? = null,
                        /** Release line, e.g. 3.0, its name and status (development, stable, maintenance, ended) */
                        val line: String? = null, val lineName: String? = null, val lineStatus: String? = null)
@@ -120,7 +121,7 @@ class TesterService(
     fun lines(): List<LineInfo> = lines.findByProduct(IMAGES)
         .filter { it.status != org.openhdfpv.angularbackend.release.LineStatus.ENDED }
         .sortedWith(org.openhdfpv.angularbackend.release.ReleaseLines.ORDER)
-        .map { LineInfo(it.slug, it.name, it.status.name.lowercase()) }
+        .map { LineInfo(it.slug, it.name, it.status.name.lowercase(), it.prefix) }
 
     fun versions(): List<VersionView> {
         val lineOf = lines.findByProduct(IMAGES).associateBy { it.slug }

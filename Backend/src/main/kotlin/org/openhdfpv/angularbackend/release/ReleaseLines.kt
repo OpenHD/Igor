@@ -139,6 +139,8 @@ class ReleaseLines(private val lines: ReleaseLineRepository, private val release
         check(branch == null || ReleaseService.BRANCH.matches(branch), "branch is not a branch name")
         val line = if (id == null) ReleaseLine(product, slug, "", prefix) else get(id)
         check(id == null || line.product == product, "A line stays with its product")
+        // Testers' backport records and links name the line by its slug, so it stays; the name can change
+        check(id == null || line.slug == slug, "A line keeps its short name; change its name instead")
         lines.findByProductAndSlug(product, slug)?.let { if (it.id != line.id) fail(HttpStatus.CONFLICT, "There already is a line $slug") }
         lines.findByProduct(product).firstOrNull { it.id != line.id && it.prefix == prefix }
             ?.let { fail(HttpStatus.CONFLICT, "The line ${it.name} already has the prefix $prefix") }
@@ -147,7 +149,6 @@ class ReleaseLines(private val lines: ReleaseLineRepository, private val release
             ?.let { fail(HttpStatus.CONFLICT, "${it.name} builds from $branch; give it another branch first") }
         if (input.status == LineStatus.STABLE) lines.findByProduct(product).firstOrNull { it.id != line.id && it.status == LineStatus.STABLE }
             ?.let { fail(HttpStatus.CONFLICT, "${it.name} is the stable line; use “becomes stable” to switch") }
-        val old = line.slug
         line.apply {
             this.slug = slug; name = input.name.trim(); this.prefix = prefix; this.branch = branch; status = input.status
             targetDate = input.targetDate; supportUntil = input.supportUntil; description = input.description.trim()
@@ -156,7 +157,6 @@ class ReleaseLines(private val lines: ReleaseLineRepository, private val release
         val known = lines.findByProduct(product)
         for (r in releases.findAll().filter { it.product == product && it.status != ReleaseStatus.DELETED }) {
             when {
-                id != null && r.line == old -> r.line = saved.slug
                 // Versions that had no line yet
                 r.line == null -> r.line = lineFor(product, r.version, r.branch, known)?.slug
                 else -> continue
