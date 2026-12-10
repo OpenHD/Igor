@@ -31,7 +31,8 @@ import kotlin.test.assertTrue
 class FlakyFiles : TesterFileStore {
     val stored = mutableMapOf<String, ByteArray>()
     var failDelete = false
-    override val enabled = true
+    var off = false
+    override val enabled get() = !off
     override fun put(key: String, file: java.nio.file.Path) { stored[key] = java.nio.file.Files.readAllBytes(file) }
     override fun get(key: String) = stored.getValue(key).inputStream()
     override fun delete(key: String) { if (failDelete) error("S3 is away"); stored.remove(key) }
@@ -61,7 +62,7 @@ class ReportTests {
 
     @BeforeEach
     fun start() {
-        reports.deleteAll(); store.stored.clear(); store.failDelete = false; users.deleteAll(); testers.deleteAll(); invites.deleteAll()
+        reports.deleteAll(); store.stored.clear(); store.failDelete = false; store.off = false; users.deleteAll(); testers.deleteAll(); invites.deleteAll()
         admin = jwt.generateToken(UserPrincipal(users.save(User("admin", "x", mutableSetOf(Role.ADMIN)))))
         user = jwt.generateToken(UserPrincipal(users.save(User("user", "x", mutableSetOf(Role.USER)))))
     }
@@ -149,6 +150,19 @@ class ReportTests {
         store.failDelete = false
         assertEquals(204, send("DELETE", "/api/tester-team/reports/$id", jwt = admin).statusCode())
         assertTrue(store.stored.isEmpty())
+    }
+
+    @Test
+    fun `old reports with archives stay while files are switched off`() {
+        val r = read(send("POST", "/api/reports", manifest()))
+        send("PUT", "/api/reports/${r["code"].asString()}/bundle", bytes = byteArrayOf(1), headers = mapOf(ReportController.KEY to r["key"].asString()))
+        reports.findByCode(r["code"].asString())!!.also { it.createdAt = Instant.now() - Duration.ofDays(400); reports.save(it) }
+        store.off = true
+        service.cleanup(Instant.now())
+        assertEquals(1, reports.count())
+        store.off = false
+        service.cleanup(Instant.now())
+        assertEquals(0, reports.count())
     }
 
     @Test

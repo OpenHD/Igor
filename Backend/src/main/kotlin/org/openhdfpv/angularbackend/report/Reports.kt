@@ -279,6 +279,8 @@ class ReportService(
      */
     private fun remove(r: DiagnosticReport) {
         if (store.enabled) store.delete(storeKey(r))
+        // Files switched off: an archive may still be in S3, and only this row leads to it
+        else if (r.bundleAt != null) error("files are switched off, the archive of ${r.code} cannot be deleted")
         reports.delete(r)
     }
 

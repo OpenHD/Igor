@@ -52,11 +52,15 @@ const EXAMPLE: ReportState = { code: 'K7M3QX9PRT', state: 'LINKED', createdAt: '
           <p class="rp-quiet">{{ de ? 'Am einfachsten geht es direkt in QOpenHD oder im ImageWriter: „Problem melden“. Hier kannst du einen Bericht schicken, den dein Gerät auf einem USB-Stick gespeichert hat, oder einfach beschreiben, was passiert ist.'
             : 'The easiest way is right in QOpenHD or the ImageWriter: “Report a problem”. Here you can send a report your device saved to a USB stick, or just describe what happened.' }}</p>
           <form (submit)="send($event)">
-            <label>{{ de ? 'Was ist passiert?' : 'What happened?' }}<textarea rows="5" maxlength="4000" [value]="text()" (input)="text.set($any($event.target).value)"></textarea></label>
-            <label>{{ de ? 'Version (wenn bekannt)' : 'Version (if known)' }}<input maxlength="60" placeholder="2.6.4" [value]="version()" (input)="version.set($any($event.target).value)" /></label>
+            <label>{{ de ? 'Was ist passiert?' : 'What happened?' }}<textarea [disabled]="locked()" rows="5" maxlength="4000" [value]="text()" (input)="text.set($any($event.target).value)"></textarea></label>
+            <label>{{ de ? 'Version (wenn bekannt)' : 'Version (if known)' }}<input [disabled]="locked()" maxlength="60" placeholder="2.6.4" [value]="version()" (input)="version.set($any($event.target).value)" /></label>
             <label>{{ de ? 'Protokoll-Datei (freiwillig, z. B. openhd-report-….tar.gz)' : 'Log file (optional, e.g. openhd-report-….tar.gz)' }}<input type="file" (change)="file.set($any($event.target).files?.[0] ?? null)" /></label>
-            <label>{{ de ? 'Kontakt für Rückfragen (freiwillig, z. B. Discord-Name)' : 'Contact for questions (optional, e.g. Discord name)' }}<input maxlength="200" [value]="contact()" (input)="contact.set($any($event.target).value)" /></label>
+            <label>{{ de ? 'Kontakt für Rückfragen (freiwillig, z. B. Discord-Name)' : 'Contact for questions (optional, e.g. Discord name)' }}<input [disabled]="locked()" maxlength="200" [value]="contact()" (input)="contact.set($any($event.target).value)" /></label>
             <p class="rp-quiet">{{ de ? 'Protokolle sieht nur das OpenHD-Team. Sie werden nach etwa 90 Tagen gelöscht; gehören sie zu einem offenen Problem, bleiben sie, bis es erledigt ist.' : 'Only the OpenHD team sees logs. They are deleted after about 90 days; if they belong to an open problem, they stay until it is solved.' }}</p>
+            @if (held()) {
+              <p class="rp-quiet">{{ de ? 'Der Bericht ' + held() + ' ist angekommen, nur die Datei fehlt noch. Text und Angaben sind schon gesendet.' : 'Report ' + held() + ' arrived, only the file is missing. Text and details are already sent.' }}
+                <button type="button" class="rp-link" (click)="startOver()">{{ de ? 'Neu beginnen' : 'Start over' }}</button></p>
+            }
             <button type="submit" [disabled]="!canSend()">{{ busy() ? (de ? 'Wird gesendet …' : 'Sending …') : (de ? 'Senden' : 'Send') }}</button>
             <p class="rp-error" role="alert">{{ error() }}</p>
           </form>
@@ -76,7 +80,7 @@ const EXAMPLE: ReportState = { code: 'K7M3QX9PRT', state: 'LINKED', createdAt: '
     label { display: flex; flex-direction: column; gap: .3rem; margin: 0 0 .8rem; color: #8fa6b4; }
     input, textarea { font: inherit; color: inherit; background: #050d14; border: 1px solid #315f77; border-radius: 6px; padding: .55rem .6rem; min-height: 2.6rem; }
     button { font: inherit; font-weight: 600; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 6px; background: #5fd4ff; color: #04121b; cursor: pointer; &:disabled { opacity: .5; cursor: default; } }
-    a { color: #7fd8ff; }
+    a, .rp-link { color: #7fd8ff; } .rp-link { background: none; min-height: 0; padding: 0; font-weight: 400; text-decoration: underline; }
   `],
 })
 export class ReportPage {
@@ -91,6 +95,10 @@ export class ReportPage {
   private lookup = 0;
   /** Igor has the report but not yet the file: the next try only sends the file */
   private receipt: (Received & { file: File }) | null = null;
+  /** The code Igor already has: then the text cannot change any more */
+  readonly held = signal('');
+  readonly locked = computed(() => this.busy() || !!this.held());
+  startOver(): void { this.receipt = null; this.held.set(''); this.error.set(''); }
   readonly typed = signal(''); readonly text = signal(''); readonly version = signal(''); readonly contact = signal('');
   readonly file = signal<File | null>(null);
   readonly busy = signal(false); readonly error = signal('');
@@ -159,7 +167,7 @@ export class ReportPage {
         const r = await fetch(`${this.api}/reports`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(manifest) });
         if (!r.ok) throw new Error(r.status === 429 ? 'later' : 'failed');
         got = await r.json() as Received;
-        if (file) this.receipt = { ...got, file };
+        if (file) { this.receipt = { ...got, file }; this.held.set(got.code); }
       }
       if (file) {
         if (file.size > got.maxSize) throw new Error('size');
@@ -167,7 +175,7 @@ export class ReportPage {
           { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'X-Igor-Report-Key': got.key }, body: file });
         // 409: it arrived on an earlier try whose answer was lost
         if (!u.ok && u.status !== 409) throw new Error(u.status === 413 ? 'size' : 'file');
-        this.receipt = null;
+        this.receipt = null; this.held.set('');
       }
       await this.router.navigate(['/report', got.code]);
     } catch (e) {
