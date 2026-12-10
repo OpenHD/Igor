@@ -12,6 +12,9 @@ export const routes: Routes = [
   { path: '', redirectTo: '/test/team', pathMatch: 'full' },
   // Download page of an app; older ImageWriters open it when there is a new version
   { path: 'apps/:product', loadComponent: () => import('./apps/app-download').then(m => m.AppDownload) },
+  // Diagnostic reports: their state for whoever sent one, and sending one by hand
+  { path: 'report', loadComponent: () => import('./apps/report-page').then(m => m.ReportPage) },
+  { path: 'report/:code', loadComponent: () => import('./apps/report-page').then(m => m.ReportPage) },
   ...moved,
   // 404 Snake Game - muss am Ende stehen
   { path: '**', component: SnakeGameComponent }
