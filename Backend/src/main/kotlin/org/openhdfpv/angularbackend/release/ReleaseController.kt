@@ -24,7 +24,7 @@ data class PublishRequest(val files: Set<UUID>? = null)
 /** For build pipelines, see ci/igor-publish.sh */
 @RestController
 @RequestMapping("/api/ci/releases")
-class CiReleaseController(private val service: ReleaseService) {
+class CiReleaseController(private val service: ReleaseService, private val lines: ReleaseLines) {
     private fun CiToken.mayUse(channel: Channel?) {
         if (channel !in channels) throw ResponseStatusException(HttpStatus.FORBIDDEN, "This token may not publish to $channel")
     }
@@ -45,14 +45,17 @@ class CiReleaseController(private val service: ReleaseService) {
 
     @PostMapping("/{id}/files")
     fun addFile(@PathVariable id: UUID, @RequestBody new: NewFile, @AuthenticationPrincipal token: CiToken): FileUpload {
-        token.mayUse(service.get(id).channel)
+        // A build that began before its line ended does not get in later
+        val release = service.get(id).also { lines.requireOpen(it) }
+        token.mayUse(release.channel)
         val (file, upload) = service.addFile(id, new)
         return FileUpload(FileView(file.id!!, file.filename, file.name, file.size, file.sha256, null), upload)
     }
 
     @PostMapping("/{id}/publish")
     fun publish(@PathVariable id: UUID, @RequestBody(required = false) request: PublishRequest?, @AuthenticationPrincipal token: CiToken): ReleaseView {
-        token.mayUse(service.get(id).channel)
+        val release = service.get(id).also { lines.requireOpen(it) }
+        token.mayUse(release.channel)
         return ReleaseView(service.publish(id, request?.files?.takeIf { it.isNotEmpty() }))
     }
 }

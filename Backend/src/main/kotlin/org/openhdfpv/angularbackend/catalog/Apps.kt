@@ -50,24 +50,46 @@ data class AppFeedView(val product: String, val name: String, val page: String,
 
 /**
  * Compares versions like 4.2.117 by their numbers. A part is its leading number and the rest (1a = 1 and "a");
- * parts without a number come before those with one. One order for all, so sorting never goes round in circles.
+ * parts without a number come before those with one, and compare by their letters and then their number (beta9 < beta10).
+ * A version followed by "-" and a word is a pre-release of it: 3.0.0-beta4 and 3.0.0-dev.5 come before 3.0.0.
+ * One order for all, so sorting never goes round in circles.
  */
 object Versions : Comparator<String> {
     private val PART = Regex("^(\\d{1,18})(.*)$")
-    private fun parts(v: String) = v.split('.', '-', '_', '+')
+    private val WORD = Regex("^(\\D*)(\\d{1,18})?(.*)$")
+    private val TOKEN = Regex("([.\\-_+]?)([^.\\-_+]+)")
+    private data class Part(val separator: String, val text: String)
+    private fun parts(v: String) = TOKEN.findAll(v).map { Part(it.groupValues[1], it.groupValues[2]) }.toList()
+    /** Letters, then the number after them, then the rest */
+    private fun words(p: String, q: String): Int {
+        if (p == q) return 0
+        val m = WORD.find(p)!!; val n = WORD.find(q)!!
+        val c = m.groupValues[1].compareTo(n.groupValues[1])
+        if (c != 0) return c
+        val i = m.groupValues[2]; val j = n.groupValues[2]
+        if (i.isEmpty() != j.isEmpty()) return if (i.isEmpty()) -1 else 1
+        if (i.isNotEmpty() && i.toLong() != j.toLong()) return i.toLong().compareTo(j.toLong())
+        val r = m.groupValues[3]; val t = n.groupValues[3]
+        if (r != t) return if (r.isEmpty() || t.isEmpty() || r == p || t == q) r.compareTo(t) else words(r, t)
+        // Only the way the number is written differs, e.g. 01 and 1
+        return p.compareTo(q)
+    }
     private fun part(p: String, q: String): Int {
         val m = PART.find(p); val n = PART.find(q)
-        if (m == null || n == null) return if (m == null && n == null) p.compareTo(q) else if (m == null) -1 else 1
+        if (m == null || n == null) return if (m == null && n == null) words(p, q) else if (m == null) -1 else 1
         return compareValuesBy(m, n, { it.groupValues[1].toLong() }, { it.groupValues[2] })
     }
+    /** What follows the shorter version makes the longer one a pre-release of it */
+    private fun preRelease(next: Part) = next.separator == "-" && next.text.first().isLetter()
     override fun compare(a: String, b: String): Int {
         val x = parts(a); val y = parts(b)
         for (i in 0 until maxOf(x.size, y.size)) {
-            val p = x.getOrNull(i) ?: return -1; val q = y.getOrNull(i) ?: return 1
-            val c = part(p, q)
+            val p = x.getOrNull(i) ?: return if (preRelease(y[i])) 1 else -1
+            val q = y.getOrNull(i) ?: return if (preRelease(x[i])) -1 else 1
+            val c = part(p.text, q.text)
             if (c != 0) return c
         }
-        return 0
+        return a.compareTo(b)
     }
 }
 
@@ -106,13 +128,13 @@ class AppFeed(private val catalog: CatalogService, private val links: FileLinks,
         val platforms = app.platforms.mapNotNull { platform ->
             val f = byslug[platform.slug]?.sortedWith(newest)?.first() ?: return@mapNotNull null
             AppPlatformView(platform.slug, platform.label, platform.os, platform.arch, f.release.version, channel(f.release.channel),
-                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}", f.release.line)
+                day(f.release), f.filename, f.size, f.sha256, "$base/download/file/${f.id}/${f.filename}", f.release.lineSlug)
         }
         return AppFeedView(app.slug, app.name, "$base/apps/${app.slug}", channel(chosen), allowed.map { channel(it) },
             releases.first(), releases.take(10), platforms, line, known)
     }
 
-    private fun view(r: Release) = AppReleaseView(r.version, channel(r.channel), r.title, r.notes, day(r), r.line)
+    private fun view(r: Release) = AppReleaseView(r.version, channel(r.channel), r.title, r.notes, day(r), r.lineSlug)
     private fun day(r: Release) = r.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString()
 
     companion object {

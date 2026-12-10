@@ -53,7 +53,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
               <div class="a-relform">
                 <label>Workflow<select (change)="pick($any($event.target).value)">@for (w of builders(); track w.id) { <option [value]="w.id" [selected]="w.id === workflow()">{{ w.name }} · {{ w.repo }}</option> }</select></label>
                 @if (form(); as f) {
-                  <label>Branch<select (change)="ref.set($any($event.target).value); loadForm()">@for (b of branches(); track b) { <option [value]="b" [selected]="b === ref()">{{ b }}</option> }</select></label>
+                  <label>Branch<select (change)="chosen.set(true); ref.set($any($event.target).value); loadForm()">@for (b of branches(); track b) { <option [value]="b" [selected]="b === ref()">{{ b }}</option> }</select></label>
                   @for (i of f.inputs; track i.name) {
                     @if (i.filledByIgor) { <label>{{ i.name }}<input class="a-mono" disabled [value]="igorValue(i.name, x)" /><small class="t-quiet">{{ t.l('filled in by Igor', 'füllt Igor aus') }}</small></label> }
                     @else if (i.options.length) { <label [title]="i.description">{{ i.description || i.name }}<select (change)="set(i.name, $any($event.target).value)">@for (o of i.options; track o) { <option [value]="o" [selected]="o === shown(i)">{{ o }}</option> }</select></label> }
@@ -202,7 +202,9 @@ export class AdminRelease {
   /** GitHub lists the first 100 branches; the chosen one stays even if it is not among them */
   readonly branches = computed(() => { const f = this.form(), b = this.ref(); return !f ? [] : b && !f.branches.includes(b) ? [b, ...f.branches] : f.branches; });
 
-  pick(id: string): void { this.workflow.set(id); this.ref.set(''); this.inputs.set({}); this.form.set(null); void this.loadForm(); }
+  /** Workflow or branch picked by hand: kept when the line changes */
+  readonly chosen = signal(false);
+  pick(id: string): void { this.chosen.set(true); this.workflow.set(id); this.ref.set(''); this.inputs.set({}); this.form.set(null); void this.loadForm(); }
   async loadForm(): Promise<void> {
     const id = this.workflow(); if (!id) return;
     const ref = this.ref() || this.release()?.branch || this.lineInfo()?.branch || this.builders().find(w => w.id === id)?.defaultRef || '';
@@ -230,7 +232,10 @@ export class AdminRelease {
 
   async saveHead(event: Event, x: Release, version: string, title: string, branch: string, line: string): Promise<void> {
     event.preventDefault();
-    await this.r.edit(x.id, { ...(x.status === 'DRAFT' ? { version: version.trim() } : {}), title: title.trim(), branch: branch.trim(), ...(line !== (x.line ?? '') ? { line } : {}) });
+    const moved = line !== (x.line ?? '') || branch.trim() !== (x.branch ?? '');
+    const ok = await this.r.edit(x.id, { ...(x.status === 'DRAFT' ? { version: version.trim() } : {}), title: title.trim(), branch: branch.trim(), ...(line !== (x.line ?? '') ? { line } : {}) });
+    // Another line or branch: build with its workflow and branch, unless they were picked by hand
+    if (ok && moved && !this.chosen()) { this.form.set(null); this.formFor.set(''); this.inputs.set({}); this.ref.set(''); this.workflow.set(''); }
   }
   async saveNotes(x: Release): Promise<void> { await this.r.edit(x.id, { notes: this.notes() }); }
 

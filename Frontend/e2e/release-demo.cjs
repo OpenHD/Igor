@@ -51,6 +51,10 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   // A fix of 2.6 is built by the workflow that builds from master
   await p.goto(U+'/test/admin/releases/r2',{waitUntil:'networkidle'});
   ok(await until(()=>p.locator('.a-build select').first().evaluate(e=>e.selectedOptions[0]?.textContent.includes('Images 2.6')).catch(()=>false)),kind+' builds of 2.6 use the workflow on master');
+  // Moved to 3.0: the build follows the line, as nobody picked a workflow by hand
+  await p.locator('.a-relform').getByLabel('Branch').first().fill(''); await p.getByLabel('Release line').selectOption('3.0');
+  await p.locator('.a-relhead').getByRole('button',{name:'Save'}).click();
+  ok(await until(()=>p.locator('.a-build select').first().evaluate(e=>e.selectedOptions[0]?.textContent.startsWith('Images ·')).catch(()=>false)),kind+' another line picks its workflow again');
   // Release lines
   await p.goto(U+'/test/admin/lines',{waitUntil:'networkidle'});
   await until(async()=>await p.locator('.a-lines > li strong').count()===3);

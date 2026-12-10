@@ -207,6 +207,69 @@ class LineTests : ApiTest() {
     }
 
     @Test
+    fun `pre-releases come before their release, beta10 after beta9`() {
+        val v = org.openhdfpv.angularbackend.catalog.Versions
+        assertTrue(v.compare("3.0-albatros-beta10", "3.0-albatros-beta9") > 0)
+        assertTrue(v.compare("3.0.0", "3.0.0-beta4") > 0)
+        assertTrue(v.compare("3.0.0-dev.5", "3.0.0") < 0)
+        assertTrue(v.compare("3.0.1", "3.0.0") > 0)
+        assertTrue(v.compare("2.6.5-dev.12", "2.6.5-dev.7") > 0)
+        assertTrue(v.compare("2.6.5-dev.7", "2.6.4") > 0)
+        val sorted = listOf("3.0.0", "3.0.0-beta10", "3.0.0-rc1", "3.0.0-beta9", "3.0.1", "2.6.4").sortedWith(v)
+        assertEquals(listOf("2.6.4", "3.0.0-beta9", "3.0.0-beta10", "3.0.0-rc1", "3.0.0", "3.0.1"), sorted)
+    }
+
+    @Test
+    fun `the stable line recommends its release, not a beta of it`() {
+        line("3.0", "3.0", "STABLE", "master")
+        published("3.0.0-beta4", "RELEASE")
+        published("3.0.0", "RELEASE")
+        val images = send("GET", "/api/imagewriter/catalog", null).second["images"]
+        assertEquals(listOf("3.0.0"), images.filter { it["recommended"].asBoolean() }.map { it["version"].asText() })
+        assertEquals(listOf("3.0.0", "3.0.0-beta4"), images.map { it["version"].asText() })
+    }
+
+    @Test
+    fun `an ended line that kept its branch still refuses builds by branch`() {
+        line("2.4", "2.4", "ENDED", "release/2.4")
+        assertEquals(409, create("nightly-413", branch = "release/2.4").first)
+        // Once an active line builds from the branch, it takes them
+        line("2.5", "2.5", "MAINTENANCE", "release/2.4")
+        assertEquals("2.5", lineOf(create("nightly-414", branch = "release/2.4").second["id"].asText()))
+    }
+
+    @Test
+    fun `a build that began before its line ended cannot finish`() {
+        val lineId = line("2.6", "2.6", "MAINTENANCE", "release/2.6").second["id"].asText()
+        val id = create("2.6.5-dev.1").second["id"].asText()
+        assertEquals(200, send("PUT", "/api/release-lines/$lineId", admin, jsonOf("slug" to "2.6", "name" to "2.6", "prefix" to "2.6", "status" to "ENDED")).first)
+        assertEquals(409, send("POST", "/api/ci/releases/$id/files", ci, jsonOf("filename" to "late.img.xz", "size" to 10, "sha256" to sha,
+            "extractSize" to 20, "extractSha256" to sha, "name" to "Image", "device" to "x20")).first)
+        assertEquals(409, send("POST", "/api/ci/releases/$id/publish", ci).first)
+    }
+
+    @Test
+    fun `no line stays no line`() {
+        line("3.0", "3.0", "DEVELOPMENT", "dev-release")
+        val id = create("3.0-dev.1").second["id"].asText()
+        assertEquals(200, send("PUT", "/api/releases/$id", admin, """{"line":""}""").first)
+        // Another line changes, CI builds the same version again: it stays out
+        val other = line("2.6", "2.6", "STABLE", "master").second["id"].asText()
+        send("PUT", "/api/release-lines/$other", admin, jsonOf("slug" to "2.6", "name" to "2.6 stable", "prefix" to "2.6", "status" to "STABLE", "branch" to "master"))
+        create("3.0-dev.1", branch = "dev-release")
+        assertEquals("", lineOf(id))
+        assertTrue(send("GET", "/api/releases/$id", admin).second["line"].asText().isEmpty())
+    }
+
+    @Test
+    fun `testers see the lines that are kept up`() {
+        line("2.6", "2.6", "STABLE", "master")
+        line("3.0", "3.0 Albatros", "DEVELOPMENT", "dev-release")
+        line("2.5", "2.5", "ENDED")
+        assertEquals(listOf("2.6", "3.0"), send("GET", "/api/tester/lines", null).second.map { it["id"].asText() })
+    }
+
+    @Test
     fun `only admins see and change lines`() {
         assertEquals(401, send("GET", "/api/release-lines", null).first)
         assertEquals(401, send("POST", "/api/release-lines", null, "{}").first)

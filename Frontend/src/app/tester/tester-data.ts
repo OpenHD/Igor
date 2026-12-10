@@ -1,4 +1,6 @@
 // Devices, words and, for the demo, example data. With a real Igor, goLive removes the examples.
+import { signal } from '@angular/core';
+
 export type Lang = 'en' | 'de';
 export type Text = Record<Lang, string>;
 export type Area = 'picture' | 'radio' | 'telemetry' | 'recording' | 'start' | 'ui' | 'other';
@@ -48,9 +50,16 @@ export interface Version { id: string; label: Text; date: Text; news: Text[]; st
   line?: string; lineName?: string; lineStatus?: LineStatus; }
 export type LineStatus = 'development' | 'stable' | 'maintenance' | 'ended';
 export interface Line { id: string; name: string; status: LineStatus; }
-/** The release lines the versions belong to: stable first, then the next one, then older ones */
+/** The lines Igor keeps up, also those without a published version yet; empty in the demo */
+export const LINES: Line[] = [];
+/** Counts changes of VERSIONS and LINES, so that what shows lines is drawn again */
+export const linesChanged = signal(0);
+export function setLines(list: Line[]): void { LINES.splice(0, LINES.length, ...list); linesChanged.update(n => n + 1); }
+/** The release lines: those Igor keeps up and those the versions belong to; stable first, then the next one, then older ones */
 export function lines(versions: Version[] = VERSIONS): Line[] {
+  linesChanged();
   const order: LineStatus[] = ['stable', 'development', 'maintenance', 'ended'], seen = new Map<string, Line>();
+  for (const l of LINES) seen.set(l.id, l);
   for (const v of versions) if (v.line && !seen.has(v.line)) seen.set(v.line, { id: v.line, name: v.lineName || v.line, status: v.lineStatus ?? 'development' });
   return [...seen.values()].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || b.id.localeCompare(a.id, undefined, { numeric: true }));
 }
@@ -286,6 +295,7 @@ export const stableVersion = (): string => VERSIONS.find(v => v.stable)?.id ?? '
 /** No more examples, but the real versions. */
 export function goLive(versions: Version[]): void {
   VERSIONS.splice(0, VERSIONS.length, ...versions);
+  linesChanged.update(n => n + 1);
   if (!VERSIONS.length) VERSIONS.push({ id: 'dev', label: x('Development version', 'Entwicklungsversion'), date: x('No test version yet', 'Noch keine Testversion'), news: [] });
   for (const list of [PROBLEMS, POSTS, TASKS, TASK_ANSWERS]) list.length = 0;
   for (const v of Object.keys(EXAMPLE_USE)) delete EXAMPLE_USE[v];

@@ -1,6 +1,6 @@
 import { Injectable, inject, isDevMode, signal } from '@angular/core';
 import { ConfigService } from '../services/config.service';
-import { Attachment, Version, goLive } from './tester-data';
+import { Attachment, Line, Version, goLive, setLines } from './tester-data';
 import type { State } from './tester-store';
 import { Entry, Kind, TEAM_KINDS, entriesOf, splitKey, teamState, without } from './tester-sync';
 
@@ -17,7 +17,7 @@ export const LIVE: boolean = (() => {
   } catch { return (wish || (isDevMode() ? 'demo' : 'live')) === 'live'; }
 })();
 
-const TOKEN = 'igor-tester-token', SENT = 'igor-tester-sent', VERSIONS = 'igor-tester-versions';
+const TOKEN = 'igor-tester-token', SENT = 'igor-tester-sent', VERSIONS = 'igor-tester-versions', LINES = 'igor-tester-lines';
 export interface Invite { id: string; code: string; label: string; expiresAt: string; joined: number; }
 export interface Member { id: string; name: string; invitedBy: string; createdAt: string; entries: number; }
 interface ServerVersion { id: string; stable: boolean; date: string; files: { name: string; imageId: string }[]; build?: string | null; line?: string | null; lineName?: string | null; lineStatus?: string | null; }
@@ -49,9 +49,15 @@ export class TesterLive {
   start(): Promise<void> { return this.started ??= LIVE ? this.begin() : Promise.resolve(); }
   private async begin(): Promise<void> {
     this.loadSent();
-    await Promise.all([this.versions(), this.refresh()]);
+    await Promise.all([this.versions(), this.lineList(), this.refresh()]);
     setInterval(() => document.visibilityState === 'visible' && this.refresh(), 30_000);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
+  }
+  /** After a change of the lines in the admin pages: versions and lines again, without reloading the page */
+  refreshVersions(): Promise<void> { return LIVE ? Promise.all([this.versions(), this.lineList()]).then(() => undefined) : Promise.resolve(); }
+  private async lineList(): Promise<void> {
+    try { const r = await this.call('GET', '/tester/lines'); if (r.ok) write(LINES, JSON.stringify(await r.json())); } catch { /* the last known ones */ }
+    try { setLines(JSON.parse(read(LINES) || '[]') as Line[]); } catch { /* none yet */ }
   }
   private async versions(): Promise<void> {
     try { const r = await this.call('GET', '/tester/versions'); if (r.ok) write(VERSIONS, JSON.stringify(await r.json())); } catch { /* the last known ones */ }

@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ConfigService } from '../../services/config.service';
-import { LIVE } from '../tester-live';
+import { LIVE, TesterLive } from '../tester-live';
 import { TesterStore } from '../tester-store';
 import { Channel, FileState } from './catalog-store';
 
@@ -44,16 +44,32 @@ export const LINE_ORDER: LineStatus[] = ['STABLE', 'DEVELOPMENT', 'MAINTENANCE',
 export function sortLines(list: ReleaseLine[]): ReleaseLine[] {
   return [...list].sort((a, b) => LINE_ORDER.indexOf(a.status) - LINE_ORDER.indexOf(b.status) || compareVersions(b.prefix, a.prefix));
 }
-/** Like Igor: by their numbers, 3.0.10 after 3.0.9 */
+/** Like Igor: by their numbers, 3.0.10 after 3.0.9, beta10 after beta9, 3.0.0-beta4 and 3.0.0-dev.5 before 3.0.0 */
 export function compareVersions(a: string, b: string): number {
-  const x = a.split(/[.\-_+]/), y = b.split(/[.\-_+]/);
+  const parts = (v: string) => [...v.matchAll(/([.\-_+]?)([^.\-_+]+)/g)].map(m => ({ sep: m[1], text: m[2] }));
+  const pre = (p: { sep: string; text: string }) => p.sep === '-' && /^[A-Za-z]/.test(p.text);
+  const words = (p: string, q: string): number => {
+    if (p === q) return 0;
+    const m = /^(\D*)(\d{1,15})?(.*)$/.exec(p)!, n = /^(\D*)(\d{1,15})?(.*)$/.exec(q)!;
+    if (m[1] !== n[1]) return m[1] < n[1] ? -1 : 1;
+    if (!m[2] !== !n[2]) return m[2] ? 1 : -1;
+    if (m[2] && Number(m[2]) !== Number(n[2])) return Number(m[2]) - Number(n[2]);
+    if (m[3] !== n[3]) return !m[3] || !n[3] || m[3] === p || n[3] === q ? (m[3] < n[3] ? -1 : 1) : words(m[3], n[3]);
+    return p < q ? -1 : 1;
+  };
+  const part = (p: string, q: string): number => {
+    const m = /^(\d{1,15})(.*)$/.exec(p), n = /^(\d{1,15})(.*)$/.exec(q);
+    if (!m || !n) return !m && !n ? words(p, q) : !m ? -1 : 1;
+    return Number(m[1]) - Number(n[1]) || (m[2] === n[2] ? 0 : m[2] < n[2] ? -1 : 1);
+  };
+  const x = parts(a), y = parts(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    if (x[i] === undefined) return -1; if (y[i] === undefined) return 1;
-    const m = /^(\d{1,15})(.*)$/.exec(x[i]), n = /^(\d{1,15})(.*)$/.exec(y[i]);
-    const c = !m || !n ? (!m && !n ? x[i].localeCompare(y[i]) : !m ? -1 : 1) : Number(m[1]) - Number(n[1]) || m[2].localeCompare(n[2]);
+    if (!x[i]) return pre(y[i]) ? 1 : -1;
+    if (!y[i]) return pre(x[i]) ? -1 : 1;
+    const c = part(x[i].text, y[i].text);
     if (c) return c;
   }
-  return 0;
+  return a === b ? 0 : a < b ? -1 : 1;
 }
 export interface Workflow { id: string; name: string; repo: string; file: string; defaultRef: string; dispatchable: boolean; buildsImages: boolean; position: number; url: string; }
 export type WorkflowInput = Omit<Workflow, 'id' | 'url'>;
@@ -141,6 +157,7 @@ export class ReleaseStore {
   private readonly http = inject(HttpClient);
   private readonly api = inject(ConfigService).apiBaseUrl;
   private readonly t = inject(TesterStore);
+  private readonly testerLive = inject(TesterLive);
   readonly live = LIVE;
   private demo = example();
   readonly releases = signal<Release[]>([]);
@@ -224,24 +241,30 @@ export class ReleaseStore {
     const fits = this.demo.lines.filter(l => l.product === product && version.startsWith(l.prefix) && (version.length === l.prefix.length || !/\d/.test(l.prefix.at(-1)!) || !/\d/.test(version[l.prefix.length])));
     return fits.sort((a, b) => b.prefix.length - a.prefix.length)[0]?.slug ?? null;
   }
+  /** The team's choice of lines for backports follows at once */
+  private async linesChangedTo(done: Promise<boolean>): Promise<boolean> {
+    const ok = await done;
+    if (ok) void this.testerLive.refreshVersions();
+    return ok;
+  }
   saveLine(id: string | null, input: LineInput) {
-    return this.act(() => {
+    return this.linesChangedTo(this.act(() => {
       const old = id ? this.demo.lines.find(l => l.id === id) : undefined;
       if (id) this.demo.lines = this.demo.lines.map(l => l.id === id ? { ...l, ...input, prefix: input.prefix || input.slug } : l);
       else this.demo.lines = [...this.demo.lines, { ...input, prefix: input.prefix || input.slug, id: 'l' + Date.now(), supported: input.status !== 'ENDED', latest: {}, releases: 0 }];
       this.demo.releases = this.demo.releases.map(r => old && r.line === old.slug ? { ...r, line: input.slug } : r.line ? r : { ...r, line: this.demoLineFor(productOf(r), r.version) });
-    }, () => id ? this.call('PUT', `/release-lines/${id}`, input) : this.call('POST', '/release-lines', input));
+    }, () => id ? this.call('PUT', `/release-lines/${id}`, input) : this.call('POST', '/release-lines', input)));
   }
   removeLine(id: string) {
-    return this.act(() => { this.demo.lines = this.demo.lines.filter(l => l.id !== id); }, () => this.call('DELETE', `/release-lines/${id}`));
+    return this.linesChangedTo(this.act(() => { this.demo.lines = this.demo.lines.filter(l => l.id !== id); }, () => this.call('DELETE', `/release-lines/${id}`)));
   }
   makeStable(id: string, change: StableSwitch) {
-    return this.act(() => {
+    return this.linesChangedTo(this.act(() => {
       const line = this.demo.lines.find(l => l.id === id)!;
       this.demo.lines = this.demo.lines.map(l => l.id === id ? { ...l, status: 'STABLE' as LineStatus, targetDate: null, branch: change.branch ?? l.branch }
         : l.product === line.product && l.status === 'STABLE' ? { ...l, status: change.previous, branch: change.previous === 'ENDED' ? null : change.previousBranch || null } : l);
       if (change.next) this.demo.lines = [...this.demo.lines, { ...change.next, prefix: change.next.prefix || change.next.slug, id: 'l' + Date.now(), supported: true, latest: {}, releases: 0 }];
-    }, () => this.call('POST', `/release-lines/${id}/stable`, change));
+    }, () => this.call('POST', `/release-lines/${id}/stable`, change)));
   }
   runsOf(id: string): Run[] { return this.runs().filter(r => r.releaseId === id); }
 

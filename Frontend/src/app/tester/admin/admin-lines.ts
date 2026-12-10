@@ -168,7 +168,8 @@ export class AdminLines {
     const l = this.line();
     if (!l) return false;
     const own = p.fixIn ? this.t.lineOf(p.fixIn) : undefined;
-    return own ? own === l.slug : l.status === 'DEVELOPMENT' || p.lines?.[l.slug]?.state === 'needed';
+    // A fix that still has to come here counts, wherever the first fix went
+    return (own ? own === l.slug : l.status === 'DEVELOPMENT') || p.lines?.[l.slug]?.state === 'needed';
   }
 
   statusName(s: LineStatus): string {

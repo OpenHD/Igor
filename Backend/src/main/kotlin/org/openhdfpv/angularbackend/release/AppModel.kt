@@ -58,3 +58,6 @@ interface AppRepository : JpaRepository<App, UUID> {
 interface AppPlatformRepository : JpaRepository<AppPlatform, UUID> {
     fun findBySlug(slug: String): AppPlatform?
 }
+
+/** The release line to show; null for none, also when an admin took it out of every line */
+val Release.lineSlug get() = line?.takeIf { it.isNotEmpty() }

@@ -3,6 +3,7 @@ package org.openhdfpv.angularbackend.tester
 import org.openhdfpv.angularbackend.release.Channel
 import org.openhdfpv.angularbackend.release.IMAGES
 import org.openhdfpv.angularbackend.release.buildStamp
+import org.openhdfpv.angularbackend.release.lineSlug
 import org.openhdfpv.angularbackend.release.ReleaseRepository
 import org.openhdfpv.angularbackend.release.ReleaseStatus
 import org.springframework.http.HttpStatus
@@ -28,6 +29,8 @@ data class EntryRequest(val kind: EntryKind, val ref: String, val body: JsonNode
 data class EntryView(val kind: EntryKind, val ref: String, val body: JsonNode, val who: String, val name: String, val mine: Boolean)
 data class VersionFile(val name: String, val imageId: UUID)
 /** [build]: which builds the version's files come from now; a new build changes it, and testers confirm the build they chose */
+/** A release line that is still kept up, for the team's choice where a fix has to go */
+data class LineInfo(val id: String, val name: String, val status: String)
 data class VersionView(val id: String, val stable: Boolean, val date: Instant, val files: List<VersionFile>, val build: String? = null,
                        /** Release line, e.g. 3.0, its name and status (development, stable, maintenance, ended) */
                        val line: String? = null, val lineName: String? = null, val lineStatus: String? = null)
@@ -114,6 +117,11 @@ class TesterService(
         testers.deleteById(id)
     }
 
+    fun lines(): List<LineInfo> = lines.findByProduct(IMAGES)
+        .filter { it.status != org.openhdfpv.angularbackend.release.LineStatus.ENDED }
+        .sortedWith(org.openhdfpv.angularbackend.release.ReleaseLines.ORDER)
+        .map { LineInfo(it.slug, it.name, it.status.name.lowercase()) }
+
     fun versions(): List<VersionView> {
         val lineOf = lines.findByProduct(IMAGES).associateBy { it.slug }
         return versionsOf { r -> r.line?.let { lineOf[it] } }
@@ -125,7 +133,7 @@ class TesterService(
         // A test version that became a release appears once, as the release
         .groupBy { it.version }.values.map { same -> same.firstOrNull { it.channel == Channel.RELEASE } ?: same.first() }
         .map { r -> VersionView(r.version, r.channel == Channel.RELEASE, r.publishedAt!!, r.files.filter { it.offered }.mapNotNull { f -> f.imageId?.let { VersionFile(f.name, it) } }, buildStamp(r),
-            r.line, line(r)?.name, line(r)?.status?.name?.lowercase()) }
+            r.lineSlug, line(r)?.name, line(r)?.status?.name?.lowercase()) }
         .sortedByDescending { it.date }
         // The newest of each line, so that many 3.0 builds do not hide the last versions of 2.6
         .groupBy { it.line }.values.flatMap { it.take(12) }
@@ -157,6 +165,9 @@ class TesterService(
 class TesterController(private val service: TesterService) {
     @GetMapping("/versions")
     fun versions() = service.versions()
+
+    @GetMapping("/lines")
+    fun lines() = service.lines()
 
     @PostMapping("/join")
     fun join(@RequestBody request: JoinRequest) = service.join(request)

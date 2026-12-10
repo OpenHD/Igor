@@ -9,6 +9,7 @@ import org.openhdfpv.angularbackend.release.ReleaseLine
 import org.openhdfpv.angularbackend.release.ReleaseLines
 import org.openhdfpv.angularbackend.release.isApp
 import org.openhdfpv.angularbackend.release.IMAGES
+import org.openhdfpv.angularbackend.release.lineSlug
 import org.openhdfpv.angularbackend.release.ReleaseFile
 import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
@@ -72,7 +73,7 @@ class ImageWriterFeed(
             // What is new in each offered version; Markdown
             "releases" to offered.sortedWith(newestFirst).map { it.release }.distinctBy { it.id }.map { r ->
                 mapOf("version" to r.version, "channel" to channelName(r.channel), "title" to r.title, "notes" to r.notes, "branch" to r.branch,
-                    "line" to r.line, "line_name" to line(r)?.name, "line_status" to line(r)?.status?.name?.lowercase(),
+                    "line" to r.lineSlug, "line_name" to line(r)?.name, "line_status" to line(r)?.status?.name?.lowercase(),
                     "release_date" to r.publishedAt?.atOffset(ZoneOffset.UTC)?.toLocalDate()?.toString())
             },
             "devices" to known.map {
@@ -84,7 +85,7 @@ class ImageWriterFeed(
                 mapOf(
                     "id" to f.id, "name" to f.name, "description" to f.description, "version" to f.release.version,
                     "channel" to channelName(f.release.channel), "branch" to f.release.branch, "build" to f.build,
-                    "line" to f.release.line, "line_name" to line(f.release)?.name, "line_status" to line(f.release)?.status?.name?.lowercase(),
+                    "line" to f.release.lineSlug, "line_name" to line(f.release)?.name, "line_status" to line(f.release)?.status?.name?.lowercase(),
                     "supported" to (line(f.release)?.status?.supported ?: true),
                     // The one to pick for this device: the newest stable version of the stable line
                     "recommended" to (f.id in recommended),

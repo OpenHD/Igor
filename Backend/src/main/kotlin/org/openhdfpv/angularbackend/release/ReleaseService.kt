@@ -145,7 +145,7 @@ class ReleaseService(
     private fun line(release: Release, slug: String?) {
         when {
             slug == null -> lines.assign(release, again = true)
-            slug.isEmpty() -> release.line = null
+            slug.isEmpty() -> release.line = ReleaseLines.NONE
             else -> release.line = (lines.bySlug(release.product, slug) ?: fail(HttpStatus.BAD_REQUEST, "There is no line $slug")).slug
         }
     }

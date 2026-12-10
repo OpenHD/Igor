@@ -85,20 +85,26 @@ class ReleaseLines(private val lines: ReleaseLineRepository, private val release
     fun get(id: UUID): ReleaseLine = lines.findById(id).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No such line") }
     fun bySlug(product: String, slug: String?): ReleaseLine? = slug?.let { lines.findByProductAndSlug(product, it) }
 
-    /** The line a version belongs to: the longest prefix that fits; else the active line that builds from [branch] */
+    /**
+     * The line a version belongs to: the longest prefix that fits; else the line that builds from [branch], an active one
+     * before one that ended and kept its branch (so that builds of an ended line are still refused).
+     */
     fun lineFor(product: String, version: String, branch: String? = null, known: List<ReleaseLine> = lines.findByProduct(product)): ReleaseLine? =
         known.filter { it.takes(version) }.maxByOrNull { it.prefix.length }
-            ?: branch?.let { b -> known.filter { it.branch == b && it.status.supported }.singleOrNull() }
+            ?: branch?.let { b ->
+                val own = known.filter { it.branch == b }
+                own.filter { it.status.supported }.singleOrNull() ?: own.takeIf { o -> o.none { it.status.supported } }?.singleOrNull()
+            }
 
-    /** Gives a release its line, unless it has one */
+    /** Gives a release its line, unless it has one or an admin chose none ([NONE]) */
     fun assign(release: Release, again: Boolean = false) {
-        if (release.line != null && !again) return
+        if (release.line != null && (!again || release.line == NONE)) return
         release.line = lineFor(release.product, release.version, release.branch)?.slug
     }
 
     /** CI may not build into a line that has ended */
     fun requireOpen(release: Release) {
-        val line = bySlug(release.product, release.line) ?: return
+        val line = bySlug(release.product, release.line?.takeIf { it != NONE }) ?: return
         if (line.status == LineStatus.ENDED) fail(HttpStatus.CONFLICT, "The line ${line.name} has ended; it takes no more builds")
     }
 
@@ -193,6 +199,8 @@ class ReleaseLines(private val lines: ReleaseLineRepository, private val release
     }
 
     companion object {
+        /** Release.line of a release an admin took out of every line; nothing assigns it one again */
+        const val NONE = ""
         /** Stable first, then the next one, then the older ones still kept up, then the ended ones; newer before older */
         val ORDER: Comparator<ReleaseLine> = compareBy<ReleaseLine> { listOf(LineStatus.STABLE, LineStatus.DEVELOPMENT, LineStatus.MAINTENANCE, LineStatus.ENDED).indexOf(it.status) }
             .thenComparator { a, b -> Versions.compare(b.prefix, a.prefix) }
