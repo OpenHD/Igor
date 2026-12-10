@@ -59,7 +59,7 @@ const EXAMPLE: ReportState = { code: 'K7M3QX9PRT', state: 'LINKED', createdAt: '
             <p class="rp-quiet">{{ de ? 'Protokolle sieht nur das OpenHD-Team. Sie werden nach etwa 90 Tagen gelöscht; gehören sie zu einem offenen Problem, bleiben sie, bis es erledigt ist.' : 'Only the OpenHD team sees logs. They are deleted after about 90 days; if they belong to an open problem, they stay until it is solved.' }}</p>
             @if (held()) {
               <p class="rp-quiet">{{ de ? 'Der Bericht ' + held() + ' ist angekommen, nur die Datei fehlt noch. Text und Angaben sind schon gesendet.' : 'Report ' + held() + ' arrived, only the file is missing. Text and details are already sent.' }}
-                <button type="button" class="rp-link" (click)="startOver()">{{ de ? 'Neu beginnen' : 'Start over' }}</button></p>
+                <button type="button" class="rp-link" [disabled]="busy()" (click)="startOver()">{{ de ? 'Neu beginnen' : 'Start over' }}</button></p>
             }
             <button type="submit" [disabled]="!canSend()">{{ busy() ? (de ? 'Wird gesendet …' : 'Sending …') : (de ? 'Senden' : 'Send') }}</button>
             <p class="rp-error" role="alert">{{ error() }}</p>
@@ -98,7 +98,7 @@ export class ReportPage {
   /** The code Igor already has: then the text cannot change any more */
   readonly held = signal('');
   readonly locked = computed(() => this.busy() || !!this.held());
-  startOver(): void { this.receipt = null; this.held.set(''); this.error.set(''); }
+  startOver(): void { if (this.busy()) return; this.receipt = null; this.held.set(''); this.error.set(''); }
   readonly typed = signal(''); readonly text = signal(''); readonly version = signal(''); readonly contact = signal('');
   readonly file = signal<File | null>(null);
   readonly busy = signal(false); readonly error = signal('');
