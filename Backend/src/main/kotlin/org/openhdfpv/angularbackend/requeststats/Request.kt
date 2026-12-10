@@ -3,9 +3,10 @@ package org.openhdfpv.angularbackend.requeststats
 import jakarta.persistence.*
 import org.hibernate.annotations.CreationTimestamp
 import java.time.LocalDateTime
+import java.util.UUID
 
 @Entity
-@Table(name = "request")
+@Table(name = "request", indexes = [Index(name = "request_type_time", columnList = "type, timestamp")])
 open class Request(
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) open var id: Long? = null,
     @Column(nullable = true) open var method: String? = null,
@@ -21,6 +22,11 @@ open class Request(
     @Column(nullable = true) open var referer: String? = null,
     @Column(nullable = true) open var origin: String? = null,
     @Column(nullable = true) open var relatedEntityId: Long? = null,
+    /** Same person on the same day; cannot be traced back, see Visitors */
+    @Column(nullable = true) open var visitor: String? = null,
+    /** ImageWriter, Firefox, ... */
+    @Column(nullable = true) open var program: String? = null,
+    @Column(nullable = true) open var imageId: UUID? = null, // downloaded image
     @Column(nullable = false, updatable = false) @CreationTimestamp open var timestamp: LocalDateTime = LocalDateTime.MIN,
     @Column(nullable = true) open var description: String? = null,
     @Column(nullable = false) open var clientIp: String,

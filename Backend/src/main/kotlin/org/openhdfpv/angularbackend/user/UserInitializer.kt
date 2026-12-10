@@ -21,7 +21,8 @@ class UserInitializer(
         val name = userProperties.username ?: "admin"
         val existing = userRepository.findByUsername(name)
         if (existing == null) {
-            val pass = userProperties.password ?: "password"
+            // No built-in default password: it would be publicly known
+            val pass = userProperties.password?.takeIf { it.isNotBlank() } ?: return
             val roles = (userProperties.roles ?: emptyList()).map { Role.valueOf(it) }.toMutableSet()
             val newUser = User(name, passwordEncoder.encode(pass)!!, roles)
             userRepository.save(newUser)

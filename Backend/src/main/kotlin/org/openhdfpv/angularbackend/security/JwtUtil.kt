@@ -42,9 +42,18 @@ class JwtUtil(
             .compact()
     }
 
-    fun extractUsername(token: String): String {
-        return getClaims(token).subject
-    }
+    /** A short-lived signed note, e.g. the state of a GitHub sign-in. Never accepted as login token: it has no subject. */
+    fun signNote(purpose: String, values: Map<String, String>, validMs: Long): String =
+        Jwts.builder().claims(values).claim("purpose", purpose).expiration(Date(System.currentTimeMillis() + validMs)).signWith(key).compact()
+
+    /** The values of [signNote], or null if forged, expired or made for something else. */
+    fun readNote(purpose: String, note: String): Map<String, String>? = try {
+        getClaims(note).takeIf { it["purpose"] == purpose && it.subject == null }
+            ?.entries?.filter { it.value is String }?.associate { it.key to it.value as String }
+    } catch (e: Exception) { null }
+
+    fun extractUsername(token: String): String =
+        getClaims(token).subject ?: throw IllegalArgumentException("Token without user")
 
     fun validateToken(token: String, userDetails: UserDetails): Boolean {
         return extractUsername(token) == userDetails.username && !isTokenExpired(token)

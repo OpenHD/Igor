@@ -7,7 +7,7 @@
     "types": [
       // Node Typen nötig für process.* Zugriffe in Tests/Services
       "node",
-      "jasmine",
+      "vitest/globals",
       "@angular/localize"
     ]
   },

@@ -177,6 +177,8 @@ input ImagePartialInput {
     releaseDate: String
     redirectsCount: Long
     categoryId: ID
+    # True: the image no longer belongs to a category
+    removeCategory: Boolean
     imagesLists: [Long]
 }
 

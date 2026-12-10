@@ -5,7 +5,12 @@ import org.openhdfpv.angularbackend.oscategory.OsCategoryService
 import org.openhdfpv.angularbackend.special.EntityNotFoundException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.openhdfpv.angularbackend.requeststats.LogRequest
+import org.openhdfpv.angularbackend.release.ImageStore
 import org.springframework.stereotype.Service
+import org.springframework.web.context.request.RequestAttributes
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.ServletRequestAttributes
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.*
@@ -15,7 +20,8 @@ import org.slf4j.LoggerFactory
 class ImageService(
     private val buildImagesRepository: BuildImagesRepository,
     private val imageListService: ImageListService, // Instead of ImagesListRepository
-    private val osCategoryService: OsCategoryService
+    private val osCategoryService: OsCategoryService,
+    private val imageStore: ImageStore
 ) {
 
     private val logger = LoggerFactory.getLogger(ImageService::class.java)
@@ -23,22 +29,28 @@ class ImageService(
     fun handleRedirect(imageEntity: ImageEntity?): ResponseEntity<Any> {
         if (imageEntity == null) return ResponseEntity.status(HttpStatus.NOT_FOUND).body("ImageEntity not found.")
         
-        // Increment the redirect count directly (instead of using copy())
-        imageEntity.redirectsCount = imageEntity.redirectsCount + 1
-        buildImagesRepository.save(imageEntity)
-        
         val url: String? = imageEntity.getCurrentAvailableUrl()
         if (url.isNullOrBlank()) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body("No available URL found for this image.")
         }
 
+        countDownload(imageEntity)
         return ResponseEntity.status(HttpStatus.FOUND)
             .header("Location", url)
             .build()
     }
 
+    private fun countDownload(image: ImageEntity) {
+        val request = RequestContextHolder.getRequestAttributes()
+        // HEAD only asks whether the file is there
+        if ((request as? ServletRequestAttributes)?.request?.method == "HEAD") return
+        buildImagesRepository.countDownload(image.id!!)
+        // For the request log, see RequestLoggingAspect
+        request?.setAttribute(LogRequest.IMAGE_ID, image.id!!, RequestAttributes.SCOPE_REQUEST)
+    }
+
     fun findBySha256(sha256: String): ImageEntity? =
-        buildImagesRepository.findByExtractSha256(sha256)
+        buildImagesRepository.findFirstByIsDeletedFalseAndExtractSha256(sha256)
 
     fun findById(id: UUID): ImageEntity =
         buildImagesRepository.findById(id)
@@ -88,9 +100,7 @@ class ImageService(
             val imageEntity = findByFilename(filename)
             val redirectUrl = imageEntity.getUrlByFilename(filename)
                 ?: throw NoUrlAvailableException("No available URL for filename '$filename'")
-            // Increment the redirect count directly
-            imageEntity.redirectsCount = imageEntity.redirectsCount + 1
-            buildImagesRepository.save(imageEntity)
+            countDownload(imageEntity)
             ResponseEntity.status(HttpStatus.FOUND)
                 .header("Location", redirectUrl)
                 .build()
@@ -191,6 +201,7 @@ class ImageService(
         input.categoryId?.let {
             existingImage.category = osCategoryService.findCategoryById(it)
         }
+        if (input.removeCategory == true) existingImage.category = null
         val updatedImage = save(existingImage)
 
         // Update imagesLists associations if provided
@@ -239,6 +250,7 @@ class ImageService(
      * Check if a URL is reachable
      */
     private fun isUrlReachable(url: String): Boolean {
+        if (imageStore.owns(url)) return imageStore.exists(url)
         return try {
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 5000

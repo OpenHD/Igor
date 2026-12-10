@@ -13,14 +13,11 @@ interface OsCategoryRepository : JpaRepository<OsCategory, Long> {
     @Query("UPDATE OsCategory c SET c.position = c.position + 1")
     fun incrementAllPositions()
 
-    @Modifying
-    @Query("UPDATE OsCategory c SET c.position = c.position + 1 WHERE c.position >= :start AND c.position < :end")
-    fun incrementPositionsBetween(start: Int, end: Int)
-
-    @Modifying
-    @Query("UPDATE OsCategory c SET c.position = c.position - 1 WHERE c.position > :start AND c.position <= :end")
-    fun decrementPositionsBetween(start: Int, end: Int)
-
     fun findAllByOrderByPositionAsc(): List<OsCategory>
+
+    /** Also deleted images keep their category, which would block deleting it. */
+    @Modifying
+    @Query("UPDATE ImageEntity i SET i.category = null WHERE i.category.id = :id")
+    fun detachImages(id: Long)
 
 }

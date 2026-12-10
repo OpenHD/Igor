@@ -45,10 +45,11 @@ class OsCategoryService(
 
     // Löscht eine Kategorie
     fun deleteOsCategory(categoryId: Long) {
-        if (!osCategoryRepository.existsById(categoryId)) {
-            throw EntityNotFoundException("OS-Kategorie mit ID $categoryId nicht gefunden")
-        }
-        osCategoryRepository.deleteById(categoryId)
+        val category = osCategoryRepository.findById(categoryId)
+            .orElseThrow { EntityNotFoundException("OS-Kategorie mit ID $categoryId nicht gefunden") }
+        // Its images stay, without a category
+        osCategoryRepository.detachImages(categoryId)
+        osCategoryRepository.delete(category)
     }
 
     // Holt alle Kategorien
@@ -87,20 +88,11 @@ class OsCategoryService(
         input.icon?.let { existingCategory.icon = it }
 
         input.position?.let { newPosition ->
-            if (newPosition != existingCategory.position) {
-                if (newPosition == 0) {
-                    // Increment positions of all categories
-                    osCategoryRepository.incrementAllPositions()
-                } else {
-                    // Adjust positions of categories between old and new positions
-                    if (newPosition < existingCategory.position) {
-                        osCategoryRepository.incrementPositionsBetween(newPosition, existingCategory.position)
-                    } else {
-                        osCategoryRepository.decrementPositionsBetween(existingCategory.position, newPosition)
-                    }
-                }
-                existingCategory.position = newPosition
-            }
+            // Numbered again from 0, so that gaps left by deleted categories do not matter
+            val all = osCategoryRepository.findAllByOrderByPositionAsc().filter { it.id != existingCategory.id }.toMutableList()
+            all.add(newPosition.coerceIn(0, all.size), existingCategory)
+            all.forEachIndexed { index, category -> category.position = index }
+            osCategoryRepository.saveAll(all)
         }
 
         return osCategoryRepository.save(existingCategory)

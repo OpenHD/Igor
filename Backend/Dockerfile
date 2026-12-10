@@ -1,30 +1,28 @@
-# ===== Stage 1: Build – Erzeugung des Spring Boot Jars =====
-FROM gradle:jdk21-graal AS builder
+# ===== Build =====
+FROM eclipse-temurin:25-jdk AS builder
 WORKDIR /app
-
-# Kopiere die notwendigen Dateien (Dockerfile liegt bereits im Backend-Ordner)
-COPY gradlew ./
+COPY gradlew build.gradle.kts settings.gradle.kts ./
 COPY gradle ./gradle
-COPY build.gradle.kts ./
-COPY settings.gradle.kts ./
 COPY src ./src
-RUN chmod +x gradlew
+RUN chmod +x gradlew && ./gradlew bootJar --no-daemon
 
-# Führe den Gradle Build (ohne Tests) aus
-RUN ./gradlew clean build -x test
+# ===== Country database for the statistics: IP Geolocation by DB-IP (https://db-ip.com), CC BY 4.0 =====
+FROM alpine AS geoip
+# This month's, or last month's at the very start of a month. Igor also works without.
+RUN mkdir /geoip && now=$(date +%s) && for t in $now $((now - 1209600)); do \
+      wget -qO /tmp/db.gz "https://download.db-ip.com/free/dbip-country-lite-$(date -d @$t +%Y-%m).mmdb.gz" \
+        && gzip -dc /tmp/db.gz > /geoip/country.mmdb && break; \
+    done; [ -s /geoip/country.mmdb ] || { echo "WARNING: no country database"; rm -f /geoip/country.mmdb; }
 
-# Entferne nicht benötigte Jar-Dateien, falls erforderlich
-RUN find . -name "*-plain.jar" -type f -delete
-
-# ===== Stage 2: Runtime – Minimaler JRE Container =====
+# ===== Runtime =====
 FROM eclipse-temurin:25-jre
 WORKDIR /app
-
-# Kopiere das erstellte Jar in den Runtime-Container
-COPY --from=builder /app/build/libs/*.jar app.jar
-
-# Exponiere den Anwendungsport
+COPY --from=builder /app/build/libs/*-SNAPSHOT.jar app.jar
+COPY --from=geoip /geoip ./geoip
+# Never start with the dev profile in a container: it recreates the database
+ENV SPRING_PROFILES_ACTIVE=prod \
+    GEOIP_FILE=/app/geoip/country.mmdb \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
+USER 1000
 EXPOSE 8080
-
-# Starte die Anwendung
 CMD ["java", "-jar", "app.jar"]

@@ -4,11 +4,13 @@ import org.slf4j.LoggerFactory
 import java.net.HttpURLConnection
 import java.net.URL
 import org.springframework.scheduling.annotation.Scheduled
+import org.openhdfpv.angularbackend.release.ImageStore
 import org.springframework.stereotype.Service
 
 @Service
 class UrlAvailabilityService(
-    private val imageService: ImageService // Using service to fetch and save entities
+    private val imageService: ImageService, // Using service to fetch and save entities
+    private val imageStore: ImageStore
 ) {
 
     private val logger = LoggerFactory.getLogger(UrlAvailabilityService::class.java)
@@ -64,6 +66,7 @@ class UrlAvailabilityService(
      * Checks if a URL is reachable.
      */
     fun isUrlReachable(url: String): Boolean {
+        if (imageStore.owns(url)) return imageStore.exists(url)
         return try {
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 5000 // Connection timeout in milliseconds

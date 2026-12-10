@@ -1,0 +1,93 @@
+// The game look shared by all pages, and the cockpit itself.
+@font-face { font-family: "Chakra Petch"; font-weight: 600; font-display: swap; src: url(/tester/font/chakra-petch-600.woff2) format("woff2"); }
+.tester {
+  --c: 10px;
+  --head: "Chakra Petch", Roboto, system-ui, sans-serif;
+  background: radial-gradient(90rem 34rem at 60% -10%, color-mix(in srgb, var(--cy) 26%, transparent) 0, transparent 70%), linear-gradient(#45c8ff09 1px, transparent 1px) 0 0 / 100% 44px, linear-gradient(90deg, #45c8ff09 1px, transparent 1px) 0 0 / 44px 100%, var(--bg);
+  h1, h2, h3, .t-btn, .t-big, .t-navitem, .t-tabs > *, .t-views > :is(a, button), .t-brand span, .t-tile, .t-pick, .t-bay legend, .t-slot, .t-item { font-family: var(--head); font-weight: 600; }
+  h1 { letter-spacing: .02em; }
+  h3 { margin: 0 0 .6rem; font-size: 1rem; }
+  .t-label { font-family: var(--head); color: var(--cy); letter-spacing: .04em; font-size: .85rem; }
+
+  // Panels are flat. Lit corners are only for the units themselves.
+  .t-card { position: relative; background: #0c1d29e6;
+    &.on { border-color: var(--cy); box-shadow: 0 0 22px #45c8ff33; } }
+  .t-btn, .t-big, .t-tabs > button, .t-pick, .t-me, .t-tile { clip-path: var(--cut); border-color: transparent; &:focus-visible { outline: 0; box-shadow: inset 0 0 0 3px #fff; } }
+  .t-btn, .t-pick, .t-me, .t-tabs > button { --c: 7px; --cut: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px); }
+  .t-second, .t-outline, .t-pick, .t-me, .t-tabs > button { background: #173549; &:hover { background: #22506d; } }
+  // Filled means "tap here". Chosen things get a glowing edge instead, everything else that can be tapped a plain one.
+  .t-second, .t-outline, .t-pick, .t-me, .t-tabs > button, .t-tile, .t-mission, .t-slot, .t-item, .t-good, .t-bad { --edge: #5688a4; --w: 1px; box-shadow: inset 0 0 0 var(--w) var(--edge);
+    background-image: linear-gradient(135deg, var(--edge) calc(var(--c) * .7071 + var(--w)), transparent 0), linear-gradient(315deg, var(--edge) calc(var(--c) * .7071 + var(--w)), transparent 0) !important; background-origin: border-box !important; }
+  .t-good { --edge: var(--green); } .t-bad { --edge: var(--amber); } .t-slot.empty { --edge: var(--amber); }
+  .t-pick[aria-pressed=true], .t-tabs > [aria-pressed=true], .t-me.on, .t-tile.on, .t-mission.sel, .t-slot.sel, .t-item[aria-pressed=true] { --edge: var(--cy); --w: 2px; background-color: color-mix(in srgb, var(--cy) 26%, #0a1a26); color: var(--ink); i, small { color: var(--ink); } }
+  .t-tile { background: #10293a; &:hover { background: #22506d; } b { margin-left: auto; white-space: nowrap; } }
+  .t-count { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding: 0 .35rem; margin-left: .4rem; background: #173549; color: var(--ink); box-shadow: inset 0 0 0 1px var(--cy); font-size: .8rem; line-height: 1; transform: skewX(-12deg); }
+  .t-check1 { display: flex; align-items: center; gap: .8rem; min-height: var(--tap); input:not([type=file]) { flex: none; width: 1.3rem; min-height: 1.3rem; height: 1.3rem; accent-color: #f5c07a; } }
+  input[type=search] { appearance: none; }
+
+  // Cockpit: air, console, ground
+  .t-cockpit { display: grid !important; gap: .9rem; grid-template-columns: minmax(0, 1fr); align-content: start; > .t-head { margin: 0; } }
+  .t-tabs > .t-icon { padding: 0; width: var(--tap); justify-content: center; border: 0; }
+  .t-ring { display: none; }
+  .t-stage .t-ring, .t-bridge .t-ring { display: block; }
+  .t-bridge { .t-units { grid-template-columns: 1fr 1fr; gap: .6rem; }
+    .t-unit { position: relative; flex-direction: column; align-items: stretch; gap: .4rem; padding: .8rem; border: 1px solid #1d4058; background: radial-gradient(100% 70% at 50% 25%, #16445f 0, #0d2231 60%, #0b1822 100%); transition: border-color .3s;
+      &::before, &::after { content: ""; position: absolute; width: 16px; height: 16px; border: 2px solid var(--cy); pointer-events: none; }
+      &::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; } &::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+      > img { position: relative; width: 100%; height: 6.5rem; filter: drop-shadow(0 10px 10px #000a) drop-shadow(0 0 8px #45c8ff44); }
+      &.air > img { animation: t-hover 5s ease-in-out infinite; }
+      small { color: var(--cy); font-family: var(--head); } strong { font-family: var(--head); font-size: 1.2em; } dt { color: var(--cy); } }
+    .t-unit + .t-unit { border-left: 1px solid #1d4058; padding-left: .8rem; }
+    .t-ring { top: 4.6rem; bottom: auto; width: 8rem; height: 2.4rem; }
+    &.good { --cy: #5bd69b; .t-unit { border-color: #2d7d63; } } }
+  .t-console { grid-column: 1 / -1; order: 3; display: grid; align-content: center; gap: .6rem; min-width: 0; text-align: center; h2 { margin: 0; font-size: 1.2rem; } .t-note { margin: 0; } }
+  .t-beam { height: 10px; background: repeating-linear-gradient(115deg, var(--cy) 0 10px, transparent 10px 26px); background-size: 200% 100%; opacity: .55; mask: linear-gradient(90deg, transparent, #000 25% 75%, transparent); animation: t-beam 3s linear infinite; }
+  .t-big { border: 0; &.on { background: #12805a; color: #fff; } }
+  @container specs (min-width: 46rem) {
+    .t-bridge .t-units { grid-template-columns: minmax(0, 1fr) minmax(17rem, .8fr) minmax(0, 1fr); gap: 1rem; }
+    .t-bridge .t-unit { min-height: 13rem; &.ground { order: 4; } > img { height: 8.5rem; } }
+    .t-bridge .t-ring { top: 6.4rem; width: 11rem; height: 3rem; }
+    .t-console { grid-column: auto; }
+    .t-bridge .t-unit dl { display: flex; flex-flow: row wrap; gap: .1rem 1.1rem; margin-top: .2rem; }
+  }
+  @container specs (min-width: 72rem) {
+    .t-bridge .t-unit { flex-direction: row; align-items: center; gap: 1.2rem; padding: 1rem 1.4rem; > img { flex: none; width: 46%; height: 11rem; } &.ground { flex-direction: row-reverse; padding-left: 1.4rem; justify-content: space-between; } dl { display: grid; grid-auto-flow: row; gap: .2rem; } }
+    .t-bridge .t-ring { top: auto; bottom: 1.2rem; left: calc(1.4rem + 22%); width: 13rem; height: 3.6rem; }
+    .t-bridge .ground .t-ring { left: auto; right: calc(1.4rem + 22%); transform: translateX(50%); }
+  }
+  .t-alarm { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .9rem 1.1rem; border: 2px solid #ff6b61; background: #4a1613; color: #ffe1de; > i { font-size: 2rem; line-height: 1; } > div { flex: 1 1 14rem; } h2, p { margin: 0; } p { overflow-wrap: anywhere; } margin-bottom: 1rem; .t-btn { background: #fff; color: #7a1812; } }
+
+  // View switch
+  .t-views { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .3rem; border-bottom: 1px solid var(--line);
+    > :is(a, button) { min-height: var(--tap); padding: 0 .9rem; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--soft); &:hover { color: var(--ink); } &[aria-pressed=true], &[aria-current] { color: var(--ink); border-color: var(--cy); } } > a { display: inline-flex; align-items: center; } }
+  @container page (max-width: 30rem) { .t-views > :is(a, button) { padding: 0 .45rem; font-size: .9rem; } .t-views .t-prog { display: none; } }
+
+  // Missions: the open one unfolds below its row, or beside the list when there is room
+  .t-missions { display: grid; gap: .45rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .t-mission { clip-path: var(--cut); display: flex; align-items: center; gap: .9rem; min-height: 3.5rem; padding: .45rem 1rem; border: 0; background: #10293a; text-align: left; font-weight: 500; transition: background .15s;
+    > i { flex: none; width: 1.5rem; font-size: 1.25rem; color: var(--cy); } > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+    &.need > i, &.update > i { color: var(--amber); } &:hover { background: #22506d; }
+    &.done { color: var(--soft); > i { color: var(--green); } } &.locked { color: var(--soft); > i { color: var(--soft); } }
+    &:focus-visible { outline: 0; box-shadow: inset 0 0 0 3px #fff; } }
+  .t-brief { padding: 1.1rem; h2 { margin: .15rem 0 .2rem; font-size: 1.25rem; overflow-wrap: anywhere; } ul { padding-left: 1.1rem; margin: .5rem 0 .8rem; } .t-two, form, textarea, .t-answer, a.t-primary { margin-top: .9rem; } a.t-primary { min-width: 12rem; min-height: 3rem; } }
+  .t-brieffoot { display: flex; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .6rem; }
+  .t-version > .t-loads, .t-brief .t-loads { max-width: 40rem; }
+  @container page (min-width: 46rem) {
+    .t-missions { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 0 1rem; }
+    .t-mission { grid-column: 1; margin-bottom: .45rem; } .t-brief { grid-column: 2; grid-row: 1 / span 40; min-height: 15rem; display: grid; align-content: center; padding: 1.6rem; }
+    .t-briefbody { width: 100%; max-width: 36rem; margin: 0 auto; }
+  }
+  .t-cardfoot { flex-wrap: wrap; .t-btn { padding: .3rem .5rem; } }
+  @container page (max-width: 45.99rem) { .t-briefhead { display: none; } }
+  .t-big:disabled { opacity: .45; cursor: not-allowed; }
+  .t-donebuttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; }
+  .t-sure { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 1rem; color: var(--ink); }
+
+  // Problems
+  input.t-search { margin: .8rem 0 .5rem; max-width: 30rem; }
+  .t-plist { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .45rem; li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; padding: .6rem 1rem; background: #10293a; border: 1px solid var(--line); > a { flex: 1 1 15rem; min-width: 0; min-height: 2.75rem; overflow-wrap: anywhere; &:hover { color: var(--link); } strong { font-weight: 500; } } } }
+  .t-track4 { flex: 0 1 19rem; display: flex; align-items: center; gap: .9rem; b { font-weight: 500; } .t-prog { flex: none; margin: 0; } &.done { --cy: #5bd69b; } &.waiting { --cy: #f5c07a; } }
+  .t-hint { border-top: 1px solid var(--line); padding: .4rem 0; justify-content: space-between; }
+  @media (prefers-reduced-motion: reduce) { .t-beam, .t-bridge img { animation: none !important; } }
+}
+@keyframes t-beam { to { background-position: -56px 0; } }

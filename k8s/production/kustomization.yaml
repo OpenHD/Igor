@@ -1,0 +1,56 @@
+# Real operation. Fill in settings.env and the images below; see DEPLOYMENT.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: igor
+resources:
+  - ../base
+  - namespace.yaml
+components:
+  - ../backup
+configMapGenerator:
+  - name: igor
+    envs: [settings.env]
+images:
+  # A commit instead of "dev", so that it is known what runs and one can go back
+  - {name: igor-backend, newName: docker.io/EXAMPLE/igor-backend, newTag: COMMIT}
+  - {name: igor-frontend, newName: docker.io/EXAMPLE/igor-frontend, newTag: COMMIT}
+replacements:
+  - source: {kind: ConfigMap, name: igor, fieldPath: data.host}
+    targets:
+      - select: {kind: Ingress, name: igor}
+        fieldPaths: [spec.rules.0.host, spec.tls.0.hosts.0]
+patches:
+  - target: {kind: Ingress, name: igor}
+    patch: |
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: igor
+        annotations:
+          # The name of the ClusterIssuer of cert-manager
+          cert-manager.io/cluster-issuer: letsencrypt
+          # For ingress-nginx, which otherwise refuses videos and logs. Traefik has no limit.
+          nginx.ingress.kubernetes.io/proxy-body-size: 110m
+      spec:
+        tls:
+          - hosts: [igor.invalid]
+            secretName: igor-tls
+  - target: {kind: Deployment, name: backend}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: backend}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: backend
+                env:
+                  - {name: S3_ENDPOINT, valueFrom: {configMapKeyRef: {name: igor, key: s3-endpoint}}}
+                  - {name: S3_UPLOAD_ENDPOINT, valueFrom: {configMapKeyRef: {name: igor, key: s3-upload-endpoint}}}
+                  - {name: S3_DOWNLOAD_URL, valueFrom: {configMapKeyRef: {name: igor, key: s3-download-url}}}
+                  - {name: S3_REGION, valueFrom: {configMapKeyRef: {name: igor, key: s3-region}}}
+                  - {name: S3_ACCESS_KEY, valueFrom: {configMapKeyRef: {name: igor, key: s3-access-key}}}
+                  - {name: S3_BUCKET, valueFrom: {configMapKeyRef: {name: igor, key: s3-bucket}}}
+                  - {name: S3_FILES_BUCKET, valueFrom: {configMapKeyRef: {name: igor, key: s3-files-bucket}}}
+                  - {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: igor-s3, key: secret-key}}}

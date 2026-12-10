@@ -39,6 +39,11 @@ jobs:
       actions: read
       contents: read
 
+    # CodeQL cannot extract Kotlin 2.5 yet ("Kotlin version 2.5.0 is too recent").
+    # Until it can, a java-kotlin failure must not turn the run red.
+    # Remove this once CodeQL supports the Kotlin version in Backend/build.gradle.kts.
+    continue-on-error: ${{ matrix.language == 'java-kotlin' }}
+
     strategy:
       fail-fast: false
       matrix:

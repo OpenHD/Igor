@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "20 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels: {app: backup}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext: &user
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            # First next to the old ones under another name, so that half a backup is never taken for a whole one
+            - name: dump
+              image: postgres:19
+              command: [bash, -euc]
+              args:
+                - |
+                  f=/backup/igor-$(date -u +%Y%m%d-%H%M%S).dump
+                  rm -f /backup/*.part
+                  # The network policy takes a moment to let a new pod in
+                  for _ in $(seq 30); do pg_isready -q && break; sleep 2; done
+                  pg_dump -Fc -f "$f.part"
+                  pg_restore --list "$f.part" > /dev/null
+                  mv "$f.part" "$f"
+                  # The newest 14 stay on the volume. S3 is never cleaned up here.
+                  ls -1t /backup/igor-*.dump | tail -n +15 | xargs -r rm --
+                  ls -l "$f"
+              env:
+                - {name: PGHOST, value: postgres}
+                - {name: PGUSER, value: igor}
+                - {name: PGDATABASE, value: igor}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: {name: igor, key: db-password}
+              securityContext: &locked
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources: &small
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              volumeMounts: &mounts
+                - {name: backup, mountPath: /backup}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            - name: copy
+              image: rclone/rclone:1
+              args: [copy, /backup, "s3:$(BUCKET)/database", --include, "igor-*.dump", --immutable, -v]
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: RCLONE_CONFIG_S3_TYPE, value: s3}
+                - {name: RCLONE_CONFIG_S3_PROVIDER, value: Other}
+                - {name: BUCKET, valueFrom: {configMapKeyRef: {name: igor, key: s3-backup-bucket}}}
+                - {name: RCLONE_CONFIG_S3_ENDPOINT, valueFrom: {configMapKeyRef: {name: igor, key: s3-endpoint}}}
+                - {name: RCLONE_CONFIG_S3_REGION, valueFrom: {configMapKeyRef: {name: igor, key: s3-region}}}
+                - {name: RCLONE_CONFIG_S3_ACCESS_KEY_ID, valueFrom: {configMapKeyRef: {name: igor, key: s3-access-key}}}
+                - {name: RCLONE_CONFIG_S3_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: igor-s3, key: secret-key}}}
+              securityContext: *locked
+              resources: *small
+              volumeMounts: *mounts
+          volumes:
+            - name: backup
+              persistentVolumeClaim: {claimName: backup}
+            - name: tmp
+              emptyDir: {}

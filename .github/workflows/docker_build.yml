@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - modernize # only with the commit as tag, "dev" stays with main
 
 jobs:
   build:
@@ -42,4 +43,6 @@ jobs:
           context: ${{ matrix.image.context }}
           file: ${{ matrix.image.dockerfile }}
           push: true
-          tags: ${{ matrix.image.name == 'frontend' && secrets.DOCKER_REPO_FRONT || secrets.DOCKER_REPO_BACK }}:dev
+          tags: |
+            ${{ matrix.image.name == 'frontend' && secrets.DOCKER_REPO_FRONT || secrets.DOCKER_REPO_BACK }}:${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}:dev', matrix.image.name == 'frontend' && secrets.DOCKER_REPO_FRONT || secrets.DOCKER_REPO_BACK) || '' }}

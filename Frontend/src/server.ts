@@ -26,6 +26,20 @@ const angularApp = new AngularNodeAppEngine();
  * ```
  */
 
+/** Liveness/readiness check for Kubernetes */
+app.get('/healthz', (_req, res) => {
+  res.type('text/plain').send('ok');
+});
+
+/** Runtime settings for the browser, so one image fits every installation */
+app.get('/assets/env.js', (_req, res) => {
+  const env = { BACKEND_URL: process.env['BACKEND_URL'] };
+  res
+    .set('Cache-Control', 'no-store')
+    .type('application/javascript')
+    .send(`window.env=Object.assign(window.env||{},${JSON.stringify(env).replace(/</g, '\\u003c')});`);
+});
+
 /**
  * Serve static files from /browser
  */
@@ -41,7 +55,7 @@ app.use(
 /**
  * Handle all other requests by rendering the Angular application.
  */
-app.use('/**', (req, res, next) => {
+app.use((req, res, next) => {
   angularApp
     .handle(req)
     .then((response) =>

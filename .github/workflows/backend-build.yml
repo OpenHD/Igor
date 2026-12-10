@@ -29,11 +29,11 @@ jobs:
 
       # Setup Java (GraalVM as specified in original, potentially for build performance/features)
       # Enables Gradle caching for faster subsequent builds
-      - name: Set up JDK 21 (GraalVM)
+      - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '21'
-          distribution: 'graalvm' # Using GraalVM as specified
+          java-version: '25'
+          distribution: 'temurin'
           cache: 'gradle' # Cache Gradle dependencies and wrappers
 
       # The gradle/actions/setup-gradle step is often not strictly needed
@@ -46,10 +46,10 @@ jobs:
       - name: Build Backend with Gradle
         # Execute gradle commands within the Backend directory
         working-directory: ./Backend
-        # Run clean build, skip tests (-x test), use no daemon, and pass JVM args
+        # Run clean build with tests, use no daemon, and pass JVM args
         # These JVM args seem important based on your CodeQL config
         run: |
-          ./gradlew clean build -x test \
+          ./gradlew clean build \
             --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=2g" \
             -Dkotlin.daemon.jvmargs="-Xmx4g"
@@ -69,16 +69,16 @@ jobs:
 
       # Setup Java (Temurin is sufficient and common for this task)
       # Re-enable Gradle caching for this job as well
-      - name: Set up JDK 21 (Temurin)
+      - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
-          java-version: '21'
+          java-version: '25'
           distribution: 'temurin' # Standard Temurin JDK is fine here
           cache: 'gradle' # Reuse Gradle cache
 
       # Use the dedicated Gradle action to generate and submit the dependency graph
       - name: Generate and Submit Dependency Graph
-        uses: gradle/actions/dependency-submission@v6.3.0 # Use the specific action version
+        uses: gradle/actions/dependency-submission@v6.4.1 # Use the specific action version
         with:
           # Specify the root of the Gradle project to scan
           build-root-directory: ./Backend

@@ -1,0 +1,52 @@
+# Local test cluster, see ../test-cluster.sh
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: igor-test
+resources:
+  - ../base
+  - namespace.yaml
+  - s3.yaml
+components:
+  - ../backup
+configMapGenerator:
+  - name: igor
+    literals:
+      - host=igor.localhost
+      - url=http://igor.localhost:8088
+      - s3-endpoint=http://s3:8333
+      - s3-region=us-east-1
+      - s3-access-key=igor
+      - s3-backup-bucket=igor-backups
+images:
+  - {name: igor-backend, newTag: test}
+  - {name: igor-frontend, newTag: test}
+patches:
+  - target: {kind: Deployment, name: backend}
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_BUCKET, value: igor-images}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_FILES_BUCKET, value: igor-files}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_ENDPOINT, value: "http://s3:8333"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_UPLOAD_ENDPOINT, value: "http://s3.igor.localhost:8088"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_DOWNLOAD_URL, value: "http://s3.igor.localhost:8088/igor-images"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_CREATE_BUCKET, value: "true"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_ACCESS_KEY, value: igor}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: S3_SECRET_KEY, valueFrom: {secretKeyRef: {name: igor-s3, key: secret-key}}}
+  - target: {kind: Ingress, name: igor}
+    patch: |
+      - {op: replace, path: /spec/rules/0/host, value: igor.localhost}

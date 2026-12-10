@@ -36,7 +36,7 @@ jobs:
         with:
           # Specify your desired pnpm version. Using a specific major version like '8'
           # helps ensure consistency between local dev and CI if you use v8 locally.
-          version: 8
+          package_json_file: Frontend/package.json
 
       # Setup Node.js using the actions/setup-node action
       # Documentation: https://github.com/actions/setup-node
@@ -45,7 +45,7 @@ jobs:
         with:
           # Specify the Node.js version your project uses (e.g., '18.x', '20.x')
           # Ensure this matches the version used in your Dockerfile and local dev if possible
-          node-version: '20.x' # ADJUST THIS TO YOUR PROJECT'S NODE VERSION
+          node-version: '26.x'
           # Enable caching for pnpm. This is crucial for performance.
           cache: 'pnpm'
           # Specify the path to the lock file RELATIVE TO THE REPOSITORY ROOT
@@ -67,7 +67,7 @@ jobs:
 
       - name: Run Tests
         # Run unit tests to ensure the Angular 20 upgrade didn't break anything
-        run: pnpm run test --watch=false --browsers=ChromeHeadless
+        run: pnpm run test --watch=false
 
       # Optional: Add a step to upload build artifacts if needed for deployment etc.
       # - name: Upload Build Artifacts
