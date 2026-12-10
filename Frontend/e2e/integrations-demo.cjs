@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
   const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
   await p.goto('http://localhost:4201/test/admin/integrations?demo'); await p.waitForTimeout(2000);
   await p.getByRole('button', { name: /Connect|Verbinden/ }).first().click();
-  await p.getByText(/OpenHD-SysUtils (connected|verbunden)/).waitFor();
+  await p.locator('.i-repos').getByText('OpenHD-SysUtils').waitFor();
   await p.getByRole('link', { name: /OpenHD-ImageBuilder/ }).first().click();
   for (const t of [/Workflows/, /Runs|Läufe/, /Publishing|Veröffentlichen/, /Settings|Einstellungen/]) { await p.locator('nav.w-subtabs a', { hasText: t }).click(); await p.waitForTimeout(300); }
   await p.locator('nav.w-subtabs a', { hasText: /Publishing|Veröffentlichen/ }).click();

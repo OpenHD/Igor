@@ -116,7 +116,7 @@ data class EventView(val id: UUID, val at: Instant, val repo: String, val kind: 
 }
 data class RepoView(val id: UUID, val fullName: String, val owner: String, val name: String, val description: String, val defaultBranch: String,
                     val private: Boolean, val archived: Boolean, val available: Boolean, val connected: Boolean, val product: String?, val notes: Boolean,
-                    val notesBranch: String?, val usesToken: Boolean, val scannedAt: Instant?, val scanProblem: String?, val workflows: Int, val rules: List<RuleView>,
+                    val notesBranch: String?, val usesToken: Boolean, val scannedAt: Instant?, val scanProblem: String?, val workflows: Int, val startable: Int, val rules: List<RuleView>,
                     val hint: String?)
 data class AppStatus(
     val configured: Boolean, val appId: String, val keyStored: Boolean, val secretStored: Boolean, val org: String,
@@ -149,10 +149,10 @@ class IntegrationService(
     fun rulesOf(r: IntegrationRepo) = rules.findByRepoIdOrderByPosition(r.id!!)
 
     // No default value: Spring's proxy would call the default with its own empty fields
-    fun view(r: IntegrationRepo) = view(r, workflows.findByRepoIgnoreCase(r.fullName).count { it.present })
-    fun view(r: IntegrationRepo, count: Int) = RepoView(
+    fun view(r: IntegrationRepo) = view(r, workflows.findByRepoIgnoreCase(r.fullName).filter { it.present })
+    fun view(r: IntegrationRepo, own: List<CiWorkflow>) = RepoView(
         r.id!!, r.fullName, r.fullName.substringBefore('/'), r.fullName.substringAfter('/'), r.description, r.defaultBranch, r.private, r.archived,
-        r.available, r.connected, r.product, r.notes, r.notesBranch, r.usesToken, r.scannedAt, r.scanProblem, count,
+        r.available, r.connected, r.product, r.notes, r.notesBranch, r.usesToken, r.scannedAt, r.scanProblem, own.size, own.count { it.dispatchable },
         rulesOf(r).map { RuleView(it.branch, it.channelSet()) }, hint(r))
 
     /** Something worth telling about a repository that is not connected, or connected but unused */
@@ -163,9 +163,9 @@ class IntegrationService(
     }
 
     fun list(): List<RepoView> {
-        val counts = workflows.findAll().filter { it.present }.groupingBy { it.repo.lowercase() }.eachCount()
+        val byRepo = workflows.findAll().filter { it.present }.groupBy { it.repo.lowercase() }
         return repos.findAll().filter { it.available || it.connected }
-            .sortedWith(compareBy({ !it.connected }, { it.archived }, { it.fullName.lowercase() })).map { view(it, counts[it.fullName.lowercase()] ?: 0) }
+            .sortedWith(compareBy({ !it.connected }, { it.archived }, { it.fullName.lowercase() })).map { view(it, byRepo[it.fullName.lowercase()] ?: emptyList()) }
     }
 
     fun status(): AppStatus {

@@ -61,3 +61,10 @@ li.i-ok { border-left-color: var(--green); } li.i-failed, li.i-no { border-left-
   input[type=checkbox] { width: 1.2rem; height: 1.2rem; min-height: 0; accent-color: var(--cy); } }
 .i-addrule { display: flex; flex-wrap: wrap; gap: .6rem; max-width: 40rem; input { flex: 1 1 12rem; width: auto; } }
 .i-code { margin: 0; padding: .9rem 1rem; overflow-x: auto; background: #050d14; border: 1px solid var(--line); code { padding: 0; background: none; font-size: .85rem; line-height: 1.5; color: #cfe3ef; } }
+.i-setup { display: grid; gap: .7rem; max-width: 46rem; padding-top: .4rem; border-top: 1px solid var(--line);
+  label { display: grid; gap: .2rem; } textarea { min-height: 5rem; } p { margin: 0; } code { overflow-wrap: anywhere; } }
+.i-row { display: flex; gap: .6rem; input { flex: 1; width: auto; } }
+.i-made { padding: .6rem .8rem; border-left: 4px solid var(--green); background: var(--green-bg); }
+.i-link { padding: 0; border: 0; background: none; cursor: pointer; font: inherit; &:disabled { opacity: .5; cursor: default; } }
+.i-filter { max-width: 24rem; margin: .4rem 0; }
+.i-empty { padding: .8rem 0; }
