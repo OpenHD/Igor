@@ -7,7 +7,7 @@ import { TesterStore } from '../tester-store';
   selector: 'app-team-tests',
   imports: [RouterLink, RouterLinkActive, RouterOutlet],
   template: `
-    <nav class="t-views" [attr.aria-label]="t.l('Tests', 'Tests')">
+    <nav class="w-subtabs" [attr.aria-label]="t.l('Tests', 'Tests')">
       <a routerLink="/test/team/tests" routerLinkActive #a="routerLinkActive" [routerLinkActiveOptions]="{ exact: true }" [attr.aria-current]="a.isActive ? 'page' : null"><i class="bi bi-crosshair" aria-hidden="true"></i>&nbsp;{{ t.l('Requests', 'Aufträge') }}</a>
       <a routerLink="/test/team/tests/results" routerLinkActive #b="routerLinkActive" [attr.aria-current]="b.isActive ? 'page' : null"><i class="bi bi-graph-up" aria-hidden="true"></i>&nbsp;{{ t.l('Results', 'Messwerte') }}</a>
     </nav>
