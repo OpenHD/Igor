@@ -12,7 +12,7 @@ import { ReleaseStore } from './release-store';
       <a routerLink="/test/team/releases" [queryParams]="{ product: product() }" [attr.aria-current]="view() === 'versions' ? 'page' : null"><i class="bi bi-box-seam" aria-hidden="true"></i> {{ t.l('Versions', 'Versionen') }}</a>
       <a routerLink="/test/team/lines" [queryParams]="{ product: product() }" [attr.aria-current]="view() === 'lines' ? 'page' : null"><i class="bi bi-signpost-split" aria-hidden="true"></i> {{ t.l('Release lines', 'Release-Linien') }} <b class="t-count">{{ r.linesOf(product()).length }}</b></a>
       <span class="w-products" role="group" [attr.aria-label]="t.l('Product', 'Produkt')">
-        @for (p of r.products(); track p.slug) { <a [routerLink]="[]" [queryParams]="{ product: p.slug }" [attr.aria-current]="product() === p.slug ? 'true' : null"><i class="bi {{ p.icon }}" aria-hidden="true"></i> {{ p.name }}</a> }
+        @for (p of r.products(); track p.slug) { <a [routerLink]="view() === 'lines' ? '/test/team/lines' : '/test/team/releases'" [queryParams]="{ product: p.slug }" [attr.aria-current]="product() === p.slug ? 'true' : null"><i class="bi {{ p.icon }}" aria-hidden="true"></i> {{ p.name }}</a> }
         <a routerLink="/test/admin/apps" [title]="t.l('Add an app', 'App hinzufügen')" [attr.aria-label]="t.l('Add an app', 'App hinzufügen')"><i class="bi bi-plus" aria-hidden="true"></i></a>
       </span>
     </nav>`,

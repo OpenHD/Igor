@@ -190,14 +190,17 @@ export class ReleaseStore {
   /** After signing out */
   reset(): void {
     this.loads++;
-    this.releases.set([]); this.workflows.set([]); this.runs.set([]); this.tokens.set([]); this.apps.set([]); this.lines.set([]); this.error.set('');
+    this.releases.set([]); this.workflows.set([]); this.runs.set([]); this.tokens.set([]); this.apps.set([]); this.lines.set([]); this.error.set(''); this.loaded.set(false);
   }
 
   /** Each load gets a number; an older one that finishes late does not overwrite a newer one */
   private loads = 0;
 
+  /** A first load of the releases has answered (with releases or with an error) */
+  readonly loaded = signal(false);
+
   async load(): Promise<void> {
-    if (!this.live) { this.apps.set(this.demo.apps); this.releases.set(this.demo.releases); this.lines.set(this.demoLines()); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
+    if (!this.live) { this.loaded.set(true); this.apps.set(this.demo.apps); this.releases.set(this.demo.releases); this.lines.set(this.demoLines()); this.workflows.set(this.demo.workflows); this.runs.set(this.demo.runs); this.tokens.set(this.demo.tokens); return; }
     // Each on its own: when GitHub's runs cannot be read, the releases are still shown
     const parts: [string, (v: never) => void][] = [['/releases', v => this.releases.set(v)], ['/ci-workflows', v => this.workflows.set(v)],
       ['/ci-runs', v => this.runs.set(v)], ['/ci-tokens', v => this.tokens.set(v)], ['/apps', v => this.apps.set(v)],
@@ -205,6 +208,7 @@ export class ReleaseStore {
     const load = ++this.loads;
     const answers = await Promise.allSettled(parts.map(([path]) => this.call<never>('GET', path)));
     if (load !== this.loads) return;
+    this.loaded.set(true);
     answers.forEach((a, i) => { if (a.status === 'fulfilled') parts[i][1](a.value); });
     const failed = answers.find(a => a.status === 'rejected');
     if (failed) this.fail((failed as PromiseRejectedResult).reason);
@@ -229,16 +233,21 @@ export class ReleaseStore {
   /** The next version to plan in a line: a fix after the newest release, or the next test version of a line in development */
   nextVersion(l: ReleaseLine): string {
     const own = this.releases().filter(x => productOf(x) === l.product && x.line === l.slug).map(x => x.version);
+    // Igor keeps a version once per product, whichever line it was moved to
+    const taken = new Set(this.releases().filter(x => productOf(x) === l.product).map(x => x.version));
     const released = own.filter(v => /^\d+(\.\d+)*$/.test(v)).sort(compareVersions).at(-1);
     if (l.status !== 'DEVELOPMENT' && released) {
       const parts = released.split('.').map(Number);
       while (parts.length < 3) parts.push(0);
       // The next number nobody has planned yet
-      do parts[parts.length - 1]++; while (own.includes(parts.join('.')));
+      do parts[parts.length - 1]++; while (taken.has(parts.join('.')));
       return parts.join('.');
     }
     const betas = own.map(v => new RegExp(`^${l.prefix.replace(/[.]/g, '\\.')}.*?beta(\\d+)$`).exec(v)).filter(Boolean).map(m => Number(m![1]));
-    return `${l.prefix}${/\d$/.test(l.prefix) && !/\.\d+\.\d+$/.test(l.prefix) ? '.0' : ''}-beta${betas.length ? Math.max(...betas) + 1 : 1}`;
+    const base = `${l.prefix}${/\d$/.test(l.prefix) && !/\.\d+\.\d+$/.test(l.prefix) ? '.0' : ''}-beta`;
+    let n = betas.length ? Math.max(...betas) + 1 : 1;
+    while (taken.has(base + n)) n++;
+    return base + n;
   }
   linesOf(product: Product): ReleaseLine[] { return sortLines(this.lines().filter(l => l.product === product)); }
   line(product: Product, slug?: string | null): ReleaseLine | undefined { return slug ? this.lines().find(l => l.product === product && l.slug === slug) : undefined; }

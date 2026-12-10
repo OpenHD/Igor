@@ -40,14 +40,17 @@ export class TeamJump {
   private readonly router = inject(Router);
   private readonly box = viewChild<ElementRef<HTMLInputElement>>('box');
   readonly q = signal(''); readonly at = signal(0); readonly open = signal(false);
-  private loaded = false;
+  private loading = false;
 
-  /** Igor's lists are loaded when someone starts to search, not with every page */
+  /** Igor's lists are loaded when someone starts to search, not with every page; a list that could not be read is asked for again next time */
   load(): void {
-    if (this.loaded || (LIVE && !this.admin.signedIn())) return;
-    this.loaded = true;
-    if (!this.r.releases().length) void this.r.load();
-    if (!this.c.devices().length) void this.c.load();
+    if (this.loading || (LIVE && !this.admin.signedIn())) return;
+    const todo: Promise<void>[] = [];
+    if (!this.r.releases().length) todo.push(this.r.load());
+    if (!this.c.devices().length) todo.push(this.c.load());
+    if (!todo.length) return;
+    this.loading = true;
+    void Promise.allSettled(todo).then(() => { this.loading = false; });
   }
   show(): void { this.open.set(true); this.load(); setTimeout(() => this.box()?.nativeElement.focus()); }
   later(): void { setTimeout(() => { this.open.set(false); this.q.set(''); }, 150); }
@@ -76,7 +79,10 @@ export class TeamJump {
     const n = this.hits().length;
     if (e.key === 'ArrowDown' && n) { e.preventDefault(); this.at.set((this.at() + 1) % n); }
     else if (e.key === 'ArrowUp' && n) { e.preventDefault(); this.at.set((this.at() + n - 1) % n); }
-    else if (e.key === 'Enter' && n) { e.preventDefault(); this.go(this.hits()[this.at()]); }
+    else if (e.key === 'Enter' && n) {
+      // The list can shrink under the choice (a poll merged a problem): then the last one is meant
+      e.preventDefault(); const at = Math.min(this.at(), n - 1); this.at.set(at); this.go(this.hits()[at]);
+    }
     else if (e.key === 'Escape') { this.q.set(''); this.box()?.nativeElement.blur(); }
   }
   go(h: Hit): void { void this.router.navigate([h.link], { queryParams: h.query }); this.q.set(''); this.box()?.nativeElement.blur(); }

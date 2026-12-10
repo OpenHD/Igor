@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
@@ -152,7 +152,12 @@ export class AdminLines {
   constructor() {
     void this.r.load();
     // "+ New" → release line: the form is open at once
-    if (this.route.snapshot.queryParamMap.get('new') === '1') this.edit.set(this.blank());
+    // (also when the page is already open), then the command leaves the address so it can be given again
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(q => {
+      if (q.get('new') !== '1') return;
+      this.edit.set(this.blank());
+      void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, queryParams: { new: null }, queryParamsHandling: 'merge' });
+    });
     effect(() => {
       const l = this.line(); if (!l) return;
       const name = this.r.product(l.product).name;

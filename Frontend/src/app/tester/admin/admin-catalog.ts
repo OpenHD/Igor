@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { DEVICES } from '../tester-data';
 import { ReleaseStore } from './release-store';
@@ -117,9 +118,17 @@ export class AdminCatalog {
   readonly search = signal(this.asked.get('q') ?? ''); readonly tab = signal<Tab>((this.asked.get('channel') as Tab) || 'all'); readonly sure = signal('');
   readonly device = signal(this.asked.get('device') ?? '');
   readonly panel = signal<'none' | 'upload' | 'adopt'>(this.asked.get('upload') === '1' ? 'upload' : 'none');
+  // Links into the open page change only the address (a device heading, "+ New → Upload"): the view follows.
+  // The address written below is skipped: it may arrive after the next key press.
+  private readonly follow = this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(q => {
+    if (this.router.currentNavigation()?.extras.state?.['own']) return;
+    this.search.set(q.get('q') ?? '');
+    this.device.set(q.get('device') ?? ''); this.tab.set((q.get('channel') as Tab) || 'all');
+    if (q.get('upload') === '1') this.panel.set('upload');
+  });
   private readonly keep = effect(() => {
     const q = this.search().trim(), device = this.device(), tab = this.tab();
-    untracked(() => void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, queryParams: { q: q || null, device: device || null, channel: tab === 'all' ? null : tab, upload: null } }));
+    untracked(() => void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, state: { own: true }, queryParams: { q: q || null, device: device || null, channel: tab === 'all' ? null : tab, upload: null } }));
   });
   /** The device name testers use for problems, e.g. X20 for x20 */
   deviceProblems(slug: string): string { const d = this.c.deviceBySlug().get(slug); return DEVICES.find(n => d && (n.toLowerCase() === d.name.toLowerCase() || d.name.toLowerCase().startsWith(n.toLowerCase()))) ?? ''; }

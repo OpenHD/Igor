@@ -48,7 +48,8 @@ type MakerDraft = Omit<Manufacturer, 'id'> & { id: string | null };
           <ul class="a-list">
             @for (d of g.devices; track d.id) {
               <li><span class="a-name"><i class="bi bi-cpu" aria-hidden="true"></i><span><strong>{{ d.name }}</strong><small><span class="a-mono">{{ d.slug }}</span>@if (d.description) { · {{ d.description }} }</small></span></span>
-                <a class="a-stats t-textlink" routerLink="/test/team/downloads" [queryParams]="{ device: d.slug }">{{ count(d.slug) }} {{ t.l('files', 'Dateien') }} →</a>
+                <a class="a-stats t-textlink" routerLink="/test/team/downloads" [queryParams]="{ device: d.slug }">{{ count(d.slug) - trashed(d.slug) }} {{ t.l('files', 'Dateien') }} →</a>
+                @if (trashed(d.slug); as n) { <a class="a-stats t-textlink" routerLink="/test/team/downloads" [queryParams]="{ device: d.slug, channel: 'trash' }">{{ n }} {{ t.l('in the trash', 'im Papierkorb') }} →</a> }
                 <span class="a-row"><button type="button" class="t-icon" [attr.aria-label]="t.l('Edit', 'Bearbeiten') + ': ' + d.name" (click)="edit.set({ ...d })"><i class="bi bi-pencil" aria-hidden="true"></i></button>
                   <button type="button" class="t-btn t-danger" [disabled]="count(d.slug) > 0" [attr.aria-label]="(sure() === d.id ? t.l('Really delete', 'Wirklich löschen') : t.l('Delete', 'Löschen')) + ': ' + d.name" (click)="remove(d)">@if (sure() === d.id) { {{ t.l('Really?', 'Wirklich?') }} } @else { <i class="bi bi-trash" aria-hidden="true"></i> }</button></span></li>
             }
@@ -73,6 +74,7 @@ export class AdminDevices {
   readonly makers = computed(() => this.groups().map(g => ({ slug: g.slug, name: g.name })));
   next(): number { return Math.max(0, ...this.c.devices().map(d => d.position)) + 10; }
   count(slug: string): number { return this.c.entries().filter(x => x.device === slug).length; }
+  trashed(slug: string): number { return this.c.entries().filter(x => x.device === slug && x.trashedAt).length; }
   patch(p: Partial<Draft>): void { this.edit.update(e => e && { ...e, ...p }); }
   /** A known manufacturer brings its short name along */
   makerName(name: string): void {

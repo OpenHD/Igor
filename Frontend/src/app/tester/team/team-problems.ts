@@ -1,10 +1,10 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AREAS, DEVICES, Problem, STATUSES, Status, VERSIONS } from '../tester-data';
 import { TesterGallery } from '../tester-gallery';
 import { Queue, TesterStore } from '../tester-store';
-import { ReleaseStore } from '../admin/release-store';
+import { IMAGES, ReleaseStore, productOf } from '../admin/release-store';
 import { AdminStore } from '../admin/admin-store';
 import { LIVE } from '../tester-live';
 
@@ -126,13 +126,19 @@ export class TeamProblems {
   private readonly query = this.route.snapshot.queryParamMap;
   /** The release a fix is in, when Igor knows it */
   private readonly releases = inject(ReleaseStore);
-  fixRelease(version: string) { const name = this.store.versionName(version); return this.releases.releases().find(x => x.version === version || x.version === name); }
+  fixRelease(version: string) { const name = this.store.versionName(version); return this.releases.releases().find(x => productOf(x) === IMAGES && (x.version === version || x.version === name)); }
   readonly queue = signal<Queue | 'all' | 'backport' | 'blocks'>((this.query.get('view') as Queue) || 'todo');
   readonly search = signal(this.query.get('q') ?? ''); readonly device = signal(this.query.get('device') ?? '');
   private readonly router = inject(Router);
+  // A link to this page from this page (side bar, chips) changes only the address: the filters follow.
+  // The address written below is skipped: it may arrive after the next key press.
+  private readonly follow = this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(q => {
+    if (this.router.currentNavigation()?.extras.state?.['own']) return;
+    this.queue.set((q.get('view') as Queue) || 'todo'); this.search.set(q.get('q') ?? ''); this.device.set(q.get('device') ?? '');
+  });
   private readonly keep = effect(() => {
     const view = this.queue(), q = this.search().trim(), device = this.device();
-    untracked(() => void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, queryParams: { view: view === 'todo' ? null : view, q: q || null, device: device || null } }));
+    untracked(() => void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, state: { own: true }, queryParams: { view: view === 'todo' ? null : view, q: q || null, device: device || null } }));
   }); readonly text = signal(''); readonly copied = signal(false);
   readonly problem = computed(() => { const id = this.store.resolve(this.params().get('id') ?? ''); return this.store.all().find(p => p.id === id); });
   readonly me = computed(() => this.store.s().name || 'Team');

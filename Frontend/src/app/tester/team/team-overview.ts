@@ -17,7 +17,7 @@ import { TesterStore } from '../tester-store';
         <a routerLink="/test/team/problems"><strong>{{ todo() }}</strong>{{ t.l('problems to look at', 'Probleme anzusehen') }}</a>
         <a routerLink="/test/team/problems" [queryParams]="{ view: 'blocks' }"><strong>{{ blockers().length }}</strong>{{ t.l('block a release', 'blockieren ein Release') }}</a>
         @if (admin()) {
-          <a routerLink="/test/team/releases"><strong>{{ working().length }}</strong>{{ t.l('releases in the works', 'Releases in Arbeit') }}</a>
+          <a routerLink="/test/team/releases"><strong>{{ inWork().length }}</strong>{{ t.l('releases in the works', 'Releases in Arbeit') }}</a>
           <a routerLink="/test/admin/ci"><strong>{{ running().length }}</strong>{{ t.l('builds running', 'Builds laufen') }}</a>
         }
         <a routerLink="/test/team/tests"><strong>{{ t.tasks().length }}</strong>{{ t.l('open requests', 'offene Aufträge') }}</a>
@@ -26,11 +26,12 @@ import { TesterStore } from '../tester-store';
       @if (admin()) {
         <section class="t-card w-panel n-release">
           <h2><i class="bi bi-box-seam" aria-hidden="true"></i> {{ t.l('Releases in the works', 'Releases in Arbeit') }} <a routerLink="/test/team/releases">{{ t.l('All', 'Alle') }} →</a></h2>
+          @if (r.error() && !r.releases().length) { <p class="t-error" role="alert">{{ r.error() }} <button type="button" class="t-btn t-second" (click)="r.load()">{{ t.l('Try again', 'Nochmal versuchen') }}</button></p> }
           <ul>@for (x of working(); track x.id) {
             <li><a [routerLink]="['/test/team/releases', x.id]"><strong>{{ name(x) }}</strong>
               <small>{{ stage(x) }}@if (lineName(x); as l) { · {{ l }} }</small></a>
               @if (gate(x); as g) { <a class="w-chip" [routerLink]="['/test/team/releases', x.id]" [queryParams]="{ tab: 'gate' }" [title]="t.l('devices confirmed', 'Geräte bestätigt')"><i class="bi bi-shield-check" aria-hidden="true"></i> {{ g }}</a> }</li>
-          } @empty { <li class="w-empty">{{ t.l('Nothing planned.', 'Nichts geplant.') }} <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1' }">{{ t.l('Plan a release', 'Release planen') }}</a></li> }</ul>
+          } @empty { @if (r.loaded() && !r.error()) { <li class="w-empty">{{ t.l('Nothing planned.', 'Nichts geplant.') }} <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1' }">{{ t.l('Plan a release', 'Release planen') }}</a></li> } }</ul>
         </section>
       }
 
@@ -61,7 +62,7 @@ import { TesterStore } from '../tester-store';
 })
 export class TeamOverview {
   readonly t = inject(TesterStore);
-  private readonly r = inject(ReleaseStore);
+  readonly r = inject(ReleaseStore);
   private readonly a = inject(AdminStore);
   readonly admin = computed(() => !LIVE || this.a.signedIn());
   constructor() { if (this.admin()) void this.r.load(); }
@@ -69,15 +70,23 @@ export class TeamOverview {
   readonly todo = computed(() => this.t.all().filter(p => this.t.queue(p) === 'todo').length);
   readonly blockers = computed(() => this.t.all().filter(p => p.block && this.t.queue(p) !== 'done'));
   /** Planned or with testers, images first */
-  readonly working = computed(() => this.r.releases().filter(x => x.channel === 'TESTING' || (x.status === 'DRAFT' && x.channel !== 'NIGHTLY'))
-    .sort((a, b) => Number(productOf(a) !== IMAGES) - Number(productOf(b) !== IMAGES) || b.createdAt.localeCompare(a.createdAt)).slice(0, 6));
+  readonly inWork = computed(() => this.r.releases().filter(x => x.channel === 'TESTING' || (x.status === 'DRAFT' && x.channel !== 'NIGHTLY'))
+    .sort((a, b) => Number(productOf(a) !== IMAGES) - Number(productOf(b) !== IMAGES) || b.createdAt.localeCompare(a.createdAt)));
+  /** The first of them, for the panel; the number above counts all */
+  readonly working = computed(() => this.inWork().slice(0, 6));
   readonly running = computed(() => this.r.runs().filter(x => ['running', 'waiting'].includes(runState(x))));
   readonly runs = computed(() => [...this.r.runs()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5));
 
   name(x: Release): string { const p = this.r.product(productOf(x)); return `${p.slug === IMAGES ? '' : p.name + ' '}${x.version}${x.title ? ' – ' + x.title : ''}`; }
   lineName(x: Release): string { return this.r.line(productOf(x), x.line)?.name ?? ''; }
   stage(x: Release): string {
-    if (x.status === 'DRAFT') return x.files.length || this.r.runsOf(x.id).length ? this.t.l('building', 'wird gebaut') : this.t.l('planned, nothing built yet', 'geplant, noch nichts gebaut');
+    if (x.status === 'DRAFT') {
+      const runs = this.r.runsOf(x.id).map(runState);
+      if (runs.some(s => s === 'running' || s === 'waiting')) return this.t.l('building', 'wird gebaut');
+      if (x.files.length) return this.t.l('built, not with testers yet', 'gebaut, noch nicht bei Testern');
+      if (runs.some(s => s === 'failed')) return this.t.l('build failed', 'Build fehlgeschlagen');
+      return this.t.l('planned, nothing built yet', 'geplant, noch nichts gebaut');
+    }
     return this.t.l('with testers', 'bei Testern');
   }
   /** Devices confirmed, for images with testers */

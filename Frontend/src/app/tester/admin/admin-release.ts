@@ -153,7 +153,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
           </section>
         }
 
-        @if (x.status === 'PUBLISHED' && x.channel !== 'RELEASE') {
+        @if (x.status === 'PUBLISHED' && x.channel !== 'RELEASE' && !app()) {
           <section class="t-card t-warnbox" [class.active]="warning()">
             <h2><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ t.l('Flight warning', 'Flugwarnung') }}</h2>
             @if (warning(); as w) {
@@ -165,6 +165,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
           </section>
         }
         }
+      } @else if (r.loaded()) { <p class="t-quiet">{{ t.l('This release does not exist (any more).', 'Dieses Release gibt es nicht (mehr).') }} <a routerLink="/test/team/releases">{{ t.l('All releases', 'Alle Releases') }}</a></p>
       } @else { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p> }
     </main>`,
 })
@@ -261,7 +262,8 @@ export class AdminRelease {
       : `${l('With testers', 'Bei Testern')}: ${this.ready()}/${this.rows().length} ${l('devices confirmed', 'Geräte bestätigt')}.`, go: [{ tab: 'gate', label: l('Release', 'Freigabe') }] };
   });
   tv(x: Release): string { return testerVersion(x.version); }
-  readonly warning = computed(() => { const x = this.release(); return x ? this.t.s().warnings[testerVersion(x.version)] : undefined; });
+  // Testers' warnings name image versions only; an app with the same version number has none
+  readonly warning = computed(() => { const x = this.release(); return x && !this.app() ? this.t.s().warnings[testerVersion(x.version)] : undefined; });
   warn(event: Event, x: Release, why: string): void {
     event.preventDefault();
     if (!why.trim()) return;

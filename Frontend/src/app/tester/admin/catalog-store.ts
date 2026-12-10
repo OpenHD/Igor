@@ -33,6 +33,9 @@ export interface Progress { name: string; done: number; total: number; error?: s
 
 export const CHANNELS: Channel[] = ['RELEASE', 'TESTING', 'NIGHTLY'];
 
+/** The demo release a version belongs to, as the releases page knows it */
+const demoRelease = (version: string): string => ({ '2.6.4': 'r5', '3.0.0': 'r1', '3.0.0-dev.20261209': 'r3' } as Record<string, string>)[version] ?? 'r-' + version;
+
 /** Invented, for the demo. */
 function example(): { entries: Entry[]; devices: Device[]; makers: Manufacturer[]; storage: Storage[]; rules: Rule[]; objects: SourceObject[] } {
   const m = (slug: string, name: string, icon: string, description: string, position: number): Manufacturer => ({ id: 'm-' + slug, slug, name, icon, description, position });
@@ -41,7 +44,7 @@ function example(): { entries: Entry[]; devices: Device[]; makers: Manufacturer[
   const copy = (location: string, role: Role, state: 'OK' | 'FAILED' = 'OK'): Copy =>
     ({ locationId: 's-' + location, location, role, state, message: state === 'FAILED' ? 'Connection refused' : null, checkedAt: '2026-12-09T03:40:00Z' });
   const e = (id: string, version: string, channel: Channel, device: string, filename: string, downloads: number, more: Partial<Entry> = {}): Entry => ({
-    id, releaseId: 'r-' + version, version, channel, releaseStatus: 'PUBLISHED', filename, name: `OpenHD ${version}`, description: '', device, category: device,
+    id, releaseId: demoRelease(version), version, channel, releaseStatus: 'PUBLISHED', filename, name: `OpenHD ${version}`, description: '', device, category: device,
     kind: 'IMAGE', state: 'READY', size: 1_900_000_000, sha256: 'a'.repeat(64), extractSize: 7_800_000_000, extractSha256: 'b'.repeat(64), pinned: false,
     createdAt: '2026-12-01T10:00:00Z', publishedAt: '2026-12-01T10:00:00Z', downloads, createdBy: 'ImageBuilder', copies: [copy('Igor', 'PRIMARY'), copy('Theater', 'MIRROR')], ...more });
   return {
@@ -182,7 +185,7 @@ export class CatalogStore {
   }
 
   private demoEntry(filename: string, f: FileInput): Entry {
-    return { ...structuredClone(this.demo.entries[0]), id: 'f' + Date.now(), releaseId: 'r-' + f.version, version: f.version, channel: f.channel, device: f.device, name: f.name || filename,
+    return { ...structuredClone(this.demo.entries[0]), id: 'f' + Date.now(), releaseId: demoRelease(f.version), version: f.version, channel: f.channel, device: f.device, name: f.name || filename,
       description: f.description, filename, state: 'CHECKING', releaseStatus: 'DRAFT', pinned: false, downloads: 0, publishedAt: null, copies: [] };
   }
 
