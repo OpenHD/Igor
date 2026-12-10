@@ -100,6 +100,7 @@ class SecurityConfig(
                         "/api/manufacturers", "/api/manufacturers/icons",
                         "/api/imagewriter/**",
                         "/api/apps/**",
+                        "/api/site/**",
                         "/image_list/**",
                         "/image_lists/**",
                         "/download/**",
@@ -143,6 +144,13 @@ class SecurityConfig(
             this.allowCredentials = corsProperties.allowCredentials
         }
         val source = UrlBasedCorsConfigurationSource()
+        // What the website shows: public, read only, from anywhere, without cookies; registered first so it wins
+        source.registerCorsConfiguration("/api/site/**", CorsConfiguration().apply {
+            allowedOrigins = listOf("*")
+            allowedMethods = listOf("GET", "HEAD", "OPTIONS")
+            allowCredentials = false
+            maxAge = 3600
+        })
         source.registerCorsConfiguration("/**", configuration)
         return source
     }

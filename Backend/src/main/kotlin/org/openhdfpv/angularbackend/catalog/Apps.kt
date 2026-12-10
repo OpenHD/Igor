@@ -76,12 +76,14 @@ object Versions : Comparator<String> {
 class AppFeed(private val catalog: CatalogService, private val links: FileLinks, private val apps: AppRepository) {
     fun allowed(tester: Boolean) = if (tester) listOf(Channel.RELEASE, Channel.TESTING, Channel.NIGHTLY) else listOf(Channel.RELEASE)
 
-    fun feed(slug: String, tester: Boolean, base: String, wanted: Channel = Channel.RELEASE): AppFeedView? {
+    /** [present]: the catalog read once by a caller that needs it several times */
+    fun feed(slug: String, tester: Boolean, base: String, wanted: Channel = Channel.RELEASE,
+             present: List<ReleaseFile> = catalog.present()): AppFeedView? {
         val app = apps.findBySlug(slug) ?: return null
         val allowed = allowed(tester)
         val chosen = wanted.takeIf { it in allowed } ?: Channel.RELEASE
         val channels = allowed.take(allowed.indexOf(chosen) + 1).toSet()
-        val files = catalog.present()
+        val files = present
             .filter { it.offered && it.release.product == app.slug && it.release.channel in channels && it.kind == FileKind.APP }
             .mapNotNull { f -> links.where(f)?.let { f } }
         if (files.isEmpty()) return null
