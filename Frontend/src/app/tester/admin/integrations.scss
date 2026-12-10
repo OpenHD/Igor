@@ -1,0 +1,63 @@
+// Integrations: GitHub App, connected repositories, their workflows, runs and publishing rules
+:host { display: block; }
+.i-page { display: grid; gap: .2rem; max-width: 72rem; }
+.i-preview { margin: 0 0 .6rem; padding: .5rem .8rem; border-left: 4px solid var(--amber); background: var(--amber-bg); color: var(--amber); font-size: .9rem; i { margin-right: .3rem; } }
+small { display: block; color: var(--soft); }
+code { padding: 0 .3rem; margin-right: .3rem; background: var(--fill); color: var(--ink); font-size: .85em; }
+
+// The app and what is set up
+.i-app { display: grid; gap: .8rem;
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; > i { font-size: 2rem; } > span { flex: 1 1 14rem; } } }
+.i-checks { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem .8rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  li { display: flex; gap: .6rem; align-items: flex-start; padding: .5rem .6rem; background: var(--fill); > i { font-size: 1.1rem; margin-top: .1rem; } .t-tag { margin-left: .4rem; color: var(--soft); font-weight: 400; } }
+  .ok > i { color: var(--green); } .no > i { color: var(--red); } .opt > i { color: var(--soft); } }
+
+// Lists in colour by state
+.i-runs, .i-attention { li { border-left: 3px solid transparent; } }
+li.i-ok { border-left-color: var(--green); } li.i-failed, li.i-no { border-left-color: var(--red); } li.i-running, li.i-waiting, li.i-wait { border-left-color: var(--amber); } li.i-cancelled { border-left-color: var(--soft); }
+.i-attention { .i-no .a-name > i { color: var(--red); } .i-wait .a-name > i { color: var(--amber); } }
+.i-ok .a-name > i { color: var(--green); } .i-failed .a-name > i { color: var(--red); } .i-running .a-name > i, .i-waiting .a-name > i { color: var(--amber); } .i-cancelled .a-name > i { color: var(--soft); }
+
+// Connected repositories as cards
+.i-repos { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  li { border: 1px solid var(--line); border-top: 3px solid var(--soft); background: var(--card); &:hover { background: var(--hover); } }
+  li.i-ok { border-top-color: var(--green); } li.i-failed { border-top-color: var(--red); } li.i-running { border-top-color: var(--amber); }
+  a { display: grid; gap: .45rem; height: 100%; padding: .9rem; color: var(--ink); text-decoration: none; &:hover strong { text-decoration: underline; } }
+  .i-top { display: flex; align-items: center; gap: .5rem; font-size: 1.05rem; }
+  .i-ok .i-top i { color: var(--green); } .i-failed .i-top i { color: var(--red); } .i-running .i-top i { color: var(--amber); } .i-none .i-top i { color: var(--soft); }
+  .i-last { margin-top: auto; } }
+.i-roles { display: flex; flex-wrap: wrap; gap: .3rem; }
+.i-role { display: inline-flex; gap: .3rem; align-items: center; padding: .1rem .5rem; border: 1px solid var(--line); font-size: .8rem; color: var(--link); &.i-dim { color: var(--soft); } }
+.i-hint { color: var(--amber); }
+.i-more { margin-top: .5rem; justify-self: start; }
+
+// Activity
+.i-feed { list-style: none; margin: .6rem 0 0; padding: 0; border-left: 2px solid var(--line);
+  li { display: flex; gap: .7rem; align-items: flex-start; padding: .45rem 0 .45rem .8rem; position: relative; > i { margin-left: -1.55rem; padding: .15rem; background: var(--bg); color: var(--link); } }
+  .i-run-failed > i, .i-rejected > i { color: var(--red); } .i-published > i, .i-run-ok > i { color: var(--green); } .i-run-started > i { color: var(--amber); } }
+.i-advanced { margin-top: 1.4rem; summary { cursor: pointer; color: var(--link); min-height: var(--tap); display: flex; align-items: center; } .a-list { margin: .6rem 0; } }
+
+// Repository page
+.i-repohead { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin-bottom: .6rem;
+  > a.t-textlink { flex-basis: 100%; font-size: .9rem; } h2 { flex: 1; margin: 0; font-weight: 400; i { color: var(--cy); margin-right: .3rem; } } }
+.i-connect { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; p { flex: 1; margin: 0; } }
+.i-facts { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); margin: 1rem 0;
+  a { display: grid; gap: .15rem; padding: .8rem; border: 1px solid var(--line); border-left: 4px solid var(--cy); background: var(--card); color: var(--ink); text-decoration: none; &:hover { background: var(--hover); } strong { font-size: 1.2rem; } }
+  a.i-ok { border-left-color: var(--green); strong { color: var(--green); } } a.i-failed { border-left-color: var(--red); strong { color: var(--red); } } a.i-running { border-left-color: var(--amber); } }
+.a-group h2 .t-textlink { margin-left: .6rem; font-size: .85rem; }
+.i-wfs { list-style: none; margin: .6rem 0; padding: 0; display: grid; gap: .6rem;
+  li { display: grid; gap: .35rem; padding: .8rem 1rem; border: 1px solid var(--line); background: var(--card); &.i-off { opacity: .65; } }
+  .i-wfhead { display: flex; gap: .7rem; align-items: center; > i { font-size: 1.3rem; color: var(--cy); } .t-tag { margin-left: .3rem; font-size: .8rem; } }
+  .i-switches { display: flex; flex-wrap: wrap; gap: 0 1.5rem; } }
+.i-redonly { margin-left: auto; }
+.a-group h2 > .bi-git { margin-right: .4rem; color: var(--soft); }
+.i-block { display: grid; gap: .7rem; margin-top: 1rem; h2 { margin: 0; font-size: 1.05rem; } label:not(.a-switch) { display: grid; gap: .2rem; max-width: 24rem; } }
+.i-warn { margin-top: 1rem; border-left: 4px solid var(--amber); h2 { color: var(--amber); font-size: 1.05rem; } p { margin: .4rem 0 .8rem; } }
+.i-danger { border-left: 4px solid var(--red); .t-btn { justify-self: start; } }
+.i-rules { width: 100%; max-width: 40rem; border-collapse: collapse;
+  th, td { padding: .35rem .6rem; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--soft); font-weight: 400; font-size: .85rem; }
+  td:not(:first-child):not(:nth-last-child(-n+2)), th:not(:first-child):not(:nth-last-child(-n+2)) { text-align: center; }
+  input[type=checkbox] { width: 1.2rem; height: 1.2rem; min-height: 0; accent-color: var(--cy); } }
+.i-addrule { display: flex; flex-wrap: wrap; gap: .6rem; max-width: 40rem; input { flex: 1 1 12rem; width: auto; } }
+.i-code { margin: 0; padding: .9rem 1rem; overflow-x: auto; background: #050d14; border: 1px solid var(--line); code { padding: 0; background: none; font-size: .85rem; line-height: 1.5; color: #cfe3ef; } }

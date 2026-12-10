@@ -27,6 +27,8 @@ import { AdminUsers } from './admin/admin-users';
 import { AdminReleases } from './admin/admin-releases';
 import { AdminRelease } from './admin/admin-release';
 import { AdminCi } from './admin/admin-ci';
+import { AdminIntegrations } from './admin/admin-integrations';
+import { AdminIntegrationRepo } from './admin/admin-integration-repo';
 import { AdminLines } from './admin/admin-lines';
 import { AdminStats } from './admin/admin-stats';
 import { TeamOverview } from './team/team-overview';
@@ -76,6 +78,8 @@ export const testerRoutes: Routes = [{
     { path: 'admin/apps', component: AdminApps, canActivate: [adminGuard] },
     { path: 'admin/storage', component: AdminStorage, canActivate: [adminGuard] },
     { path: 'admin/retention', component: AdminRules, canActivate: [adminGuard] },
+    { path: 'admin/integrations', component: AdminIntegrations, canActivate: [adminGuard] },
+    { path: 'admin/integrations/:repo', component: AdminIntegrationRepo, canActivate: [adminGuard] },
     { path: 'admin/ci', component: AdminCi, canActivate: [adminGuard] },
     { path: 'admin/testers', component: TeamTesters, canActivate: [moduleGuard('tester'), teamGuard] },
     { path: 'off', component: ModuleOffPage },
