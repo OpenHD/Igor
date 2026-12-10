@@ -36,7 +36,8 @@ class SecurityConfig(
     private val jwtUtil: JwtUtil,
     private val rateLimitFilter: RateLimitFilter,
     private val passwordEncoder: PasswordEncoder,
-    private val ciTokenService: CiTokenService
+    private val ciTokenService: CiTokenService,
+    private val oidc: org.openhdfpv.angularbackend.integrations.GithubOidc,
 ) {
 
     @Bean
@@ -87,13 +88,16 @@ class SecurityConfig(
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers("/api/ci/**").hasAuthority(CiTokenFilter.AUTHORITY)
                     // Decides who becomes admin: owners only
-                    .requestMatchers("/api/github-settings", "/api/github-settings/**").hasAuthority("OWNER")
+                    .requestMatchers("/api/github-settings", "/api/github-settings/**", "/api/integrations/app").hasAuthority("OWNER")
+                    // Signed by GitHub with the webhook secret
+                    .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/github/webhook").permitAll()
                     // Which modules are on: the pages need it before signing in; switching them is for owners
                     .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/modules").permitAll()
                     .requestMatchers("/api/modules", "/api/modules/**").hasAuthority("OWNER")
                     .requestMatchers("/api/stats", "/api/stats/**", "/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**",
                         "/api/storage", "/api/storage/**", "/api/catalog/**",
                         "/api/ci-workflows", "/api/ci-workflows/**", "/api/ci-runs", "/api/ci-runs/**", "/api/release-settings", "/api/release-lines", "/api/release-lines/**",
+                        "/api/integrations", "/api/integrations/**",
                         "/api/tester-team/**")
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers(
@@ -126,6 +130,7 @@ class SecurityConfig(
             .authenticationProvider(authenticationProvider())
             .addFilterBefore(JwtFilter(jwtUtil, userService), UsernamePasswordAuthenticationFilter::class.java)
             .addFilterBefore(CiTokenFilter(ciTokenService), JwtFilter::class.java)
+            .addFilterBefore(org.openhdfpv.angularbackend.integrations.OidcFilter(oidc), JwtFilter::class.java)
             .addFilterBefore(rateLimitFilter, JwtFilter::class.java)
         return http.build()
     }

@@ -21,42 +21,60 @@ data class FileUpload(val file: FileView, val upload: Upload)
 data class Promotion(val channel: Channel, val reason: String? = null)
 data class PublishRequest(val files: Set<UUID>? = null)
 
-/** For build pipelines, see ci/igor-publish.sh */
+/** For build pipelines, see ci/igor-publish.sh; with a CI token or GitHub's OIDC token */
 @RestController
 @RequestMapping("/api/ci/releases")
-class CiReleaseController(private val service: ReleaseService, private val lines: ReleaseLines) {
-    private fun CiToken.mayUse(channel: Channel?) {
-        if (channel !in channels) throw ResponseStatusException(HttpStatus.FORBIDDEN, "This token may not publish to $channel")
+class CiReleaseController(private val service: ReleaseService, private val lines: ReleaseLines,
+                          private val integrations: org.openhdfpv.angularbackend.integrations.IntegrationService) {
+    /** Checks, and keeps a refusal on the page of the repository */
+    private fun CiPublisher.allow(channel: Channel?, release: Release?, product: String, version: String?) {
+        try { check(channel, release, product) } catch (e: ResponseStatusException) {
+            repository?.let { r -> integrations.event(r, "rejected") { this.version = version; this.channel = channel?.name; branch = this@allow.branch; how = this@allow.how; detail = e.reason; link = buildUrl } }
+            throw e
+        }
     }
 
     @PostMapping
-    fun create(@RequestBody new: NewRelease, @AuthenticationPrincipal token: CiToken): ReleaseView {
-        token.mayUse(new.channel)
+    fun create(@RequestBody new: NewRelease, @AuthenticationPrincipal who: CiPublisher): ReleaseView {
+        // The release Igor asked this run to build, if that is what it uploads
+        val asked = who.requestedRelease?.let { runCatching { service.get(it) }.getOrNull() }
+            ?.takeIf { it.version == new.version && it.product == new.product && it.channel == (new.channel ?: it.channel) }
+        who.allow(new.channel, asked, new.product, new.version)
+        // A run that proved who it is: branch, commit and run come from GitHub, not from what it says
+        val made = if (who.repository != null) new.copy(branch = new.branch ?: who.branch, commit = new.commit ?: who.commit, buildUrl = new.buildUrl ?: who.buildUrl) else new
         // Parallel build jobs must end up in the same draft
-        return synchronized(this) { ReleaseView(service.create(new, token.name)) }
+        return synchronized(this) { ReleaseView(service.create(made, who.publisherName)) }
     }
 
     @GetMapping("/{id}")
-    fun get(@PathVariable id: UUID, @AuthenticationPrincipal token: CiToken): ReleaseView {
+    fun get(@PathVariable id: UUID, @AuthenticationPrincipal who: CiPublisher): ReleaseView {
         val release = service.get(id)
-        token.mayUse(release.channel)
+        who.allow(release.channel, release, release.product, release.version)
         return ReleaseView(release)
     }
 
     @PostMapping("/{id}/files")
-    fun addFile(@PathVariable id: UUID, @RequestBody new: NewFile, @AuthenticationPrincipal token: CiToken): FileUpload {
+    fun addFile(@PathVariable id: UUID, @RequestBody new: NewFile, @AuthenticationPrincipal who: CiPublisher): FileUpload {
         // A build that began before its line ended does not get in later
         val release = service.get(id).also { lines.requireOpen(it) }
-        token.mayUse(release.channel)
+        who.allow(release.channel, release, release.product, release.version)
         val (file, upload) = service.addFile(id, new)
         return FileUpload(FileView(file.id!!, file.filename, file.name, file.size, file.sha256, null), upload)
     }
 
     @PostMapping("/{id}/publish")
-    fun publish(@PathVariable id: UUID, @RequestBody(required = false) request: PublishRequest?, @AuthenticationPrincipal token: CiToken): ReleaseView {
+    fun publish(@PathVariable id: UUID, @RequestBody(required = false) request: PublishRequest?, @AuthenticationPrincipal who: CiPublisher): ReleaseView {
         val release = service.get(id).also { lines.requireOpen(it) }
-        token.mayUse(release.channel)
-        return ReleaseView(service.publish(id, request?.files?.takeIf { it.isNotEmpty() }))
+        who.allow(release.channel, release, release.product, release.version)
+        val only = request?.files?.takeIf { it.isNotEmpty() }
+        val done = service.publish(id, only)
+        who.repository?.let { r ->
+            integrations.event(r, "published") {
+                version = done.version; channel = done.channel.name; branch = who.branch; how = who.how; link = who.buildUrl; releaseId = done.id
+                files = only?.size ?: done.files.count { it.purgedAt == null && it.trashedAt == null }
+            }
+        }
+        return ReleaseView(done)
     }
 }
 
