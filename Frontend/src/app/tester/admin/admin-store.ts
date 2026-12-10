@@ -220,5 +220,5 @@ export const adminGuard: CanActivateFn = async (_, state) => {
 export const usersGuard: CanActivateFn = async () => {
   const a = inject(AdminStore), router = inject(Router);
   await a.ensure().catch(() => undefined);
-  return a.canManage() || router.createUrlTree(['/test/admin/catalog']);
+  return a.canManage() || router.createUrlTree(['/test/team/downloads']);
 };

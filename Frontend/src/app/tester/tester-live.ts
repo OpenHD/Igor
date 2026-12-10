@@ -33,6 +33,10 @@ export class TesterLive {
   readonly others = signal<Entry[]>([]);
   /** Logged in to Igor as an admin. */
   readonly team = signal(false);
+  /** Signed in, but Igor could not say whether this is the team (it failed, it did not refuse) */
+  readonly teamUnknown = signal(false);
+  /** Signed out: neither team nor unknown */
+  leaveTeam(): void { this.team.set(false); this.teamUnknown.set(false); }
   readonly problem = signal<'' | 'offline' | 'refused'>('');
   private token = read(TOKEN);
   /** What Igor has, as it was sent. Own entries are kept for the next visit. */
@@ -143,9 +147,11 @@ export class TesterLive {
     try {
       if (read('auth_token')) {
         const r = await this.call('GET', '/tester-team/entries');
-        this.team.set(r.ok);
+        // Only a refusal says "not team"; a failure (e.g. 503) leaves it open until Igor answers again
+        if (r.ok || r.status === 401 || r.status === 403) { this.team.set(r.ok); this.teamUnknown.set(false); }
+        else { this.teamUnknown.set(true); this.problem.set('offline'); }
         if (r.ok) all = await r.json();
-      } else this.team.set(false);
+      } else { this.team.set(false); this.teamUnknown.set(false); }
       if (!all && this.token) {
         const r = await this.call('GET', '/tester/entries');
         if (r.status === 401) { this.denied(false); return; }

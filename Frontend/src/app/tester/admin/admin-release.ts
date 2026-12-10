@@ -3,22 +3,24 @@ import { Component, computed, effect, inject, signal, untracked } from '@angular
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { map } from 'rxjs';
-import { WORKS_NEEDED, buildStamp } from '../tester-data';
+import { WORKS_NEEDED, buildStamp, testerVersion } from '../tester-data';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
+import { TeamHere } from '../team/team-here';
 import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
 
 /** One release from plan to publication: text, builds, files, what testers say, and going out. */
 @Component({
   selector: 'app-admin-release',
-  imports: [AdminMe, DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me /><a class="t-btn t-second" routerLink="/test/admin/releases" [queryParams]="{ product: info().slug }"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ t.l('All releases', 'Alle Releases') }}</a></header>
-      @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}</p> }
+      @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}@if (!release()) { <button type="button" class="t-btn t-second" (click)="r.load()">{{ t.l('Try again', 'Nochmal versuchen') }}</button> }</p> }
       @if (release(); as x) {
+        <nav class="w-subtabs" [attr.aria-label]="t.l('Release', 'Release')">
+          @for (x2 of tabs(); track x2.id) { <a [routerLink]="[]" [queryParams]="{ tab: x2.id === 'overview' ? null : x2.id }" [attr.aria-current]="tab() === x2.id ? 'page' : null"><i class="bi {{ x2.icon }}" aria-hidden="true"></i> {{ x2.label }}@if (x2.count) { <b class="t-count">{{ x2.count }}</b> }</a> }
+        </nav>
+        @if (tab() === 'overview') {
         <section class="t-card a-relhead">
-          <h1>@if (lineInfo(); as l) { <a class="a-linelink" [routerLink]="['/test/admin/lines', l.id]">{{ l.name }}</a> }@if (app()) { <small>{{ info().name }}</small> }<span class="a-mono">{{ x.version }}</span>@if (x.title) { <small> – {{ x.title }}</small> }</h1>
           <p class="a-steps" [attr.aria-label]="t.l('Stage', 'Stand')">@for (s of steps(); track s.id) { <span [class.on]="s.on" [class.now]="s.now">{{ s.label }}</span> }</p>
           <p class="t-quiet">@if (x.branch) { Branch <span class="a-mono">{{ x.branch }}</span> · }@if (x.commit) { Commit <span class="a-mono">{{ x.commit.slice(0, 8) }}</span> · }{{ t.l('created by', 'angelegt von') }} {{ x.createdBy }}, {{ x.createdAt | date: 'yyyy-MM-dd HH:mm' }}@if (x.publishedAt) { · {{ t.l('published', 'veröffentlicht') }} {{ x.publishedAt | date: 'yyyy-MM-dd' }} }
             @if (x.overrideReason) { <br />{{ t.l('Released without every confirmation:', 'Ohne alle Bestätigungen freigegeben:') }} „{{ x.overrideReason }}“ }</p>
@@ -35,6 +37,18 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
           @if (x.status !== 'DRAFT') { <p class="t-quiet">{{ t.l('A published version keeps its name: testers refer to it.', 'Eine veröffentlichte Version behält ihren Namen: Tester beziehen sich darauf.') }}</p> }
         </section>
 
+        <section class="t-card a-next">
+          <h2><i class="bi bi-signpost" aria-hidden="true"></i> {{ t.l('Next step', 'Nächster Schritt') }}</h2>
+          <p>{{ nextStep().text }}</p>
+          <div class="a-buttons a-left">@for (b of nextStep().go; track b.tab) { <a class="t-btn" [class.t-primary]="$first" [class.t-second]="!$first" [routerLink]="[]" [queryParams]="{ tab: b.tab }">{{ b.label }} →</a> }</div>
+        </section>
+        <div class="a-sum">
+          @for (x2 of tabs().slice(1); track x2.id) { <a [routerLink]="[]" [queryParams]="{ tab: x2.id }"><i class="bi {{ x2.icon }}" aria-hidden="true"></i><span><strong>{{ x2.label }}</strong><small>{{ x2.state }}</small></span></a> }
+        </div>
+        <div class="a-buttons"><button type="button" class="t-btn t-danger" (click)="remove(x)">{{ sureDelete() ? t.l('Really delete?', 'Wirklich löschen?') : t.l('Delete release', 'Release löschen') }}</button></div>
+        }
+
+        @if (tab() === 'notes') {
         <section class="t-card a-notes">
           <h2>{{ t.l('What is new', 'Was ist neu') }} <small class="t-quiet">{{ x.channel === 'RELEASE' ? t.l('visible to everyone', 'für alle sichtbar') : x.status === 'PUBLISHED' ? t.l('visible to testers', 'für Tester sichtbar') : t.l('draft, visible only here', 'Entwurf, nur hier sichtbar') }}</small></h2>
           <div class="t-tabs" role="group"><button type="button" [attr.aria-pressed]="!preview()" (click)="preview.set(false)">{{ t.l('Write', 'Schreiben') }}</button><button type="button" [attr.aria-pressed]="preview()" (click)="preview.set(true)">{{ t.l('Preview', 'Vorschau') }}</button></div>
@@ -45,7 +59,10 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
             <button type="button" class="t-btn t-primary" [disabled]="notes() === saved()" (click)="saveNotes(x)">{{ t.l('Save text', 'Text speichern') }}</button></div>
           @if (sources()) { <p class="t-quiet">{{ sources() }}</p> }
         </section>
+        }
 
+        @if (tab() === 'builds') {
+        @if (x.channel === 'RELEASE') { <p class="t-quiet">{{ t.l('Released: nothing is built for it any more. The builds that made it are below.', 'Veröffentlicht: dafür wird nichts mehr gebaut. Die Builds, aus denen es stammt, stehen unten.') }}</p> }
         @if (x.channel !== 'RELEASE') {
           <section class="t-card a-build">
             <h2>{{ t.l('Build', 'Bauen') }}</h2>
@@ -79,17 +96,23 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
             <button type="button" class="t-btn t-second" (click)="refresh()"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> {{ t.l('Ask GitHub now', 'Jetzt bei GitHub nachsehen') }}</button>
           </section>
         }
+        }
 
+        @if (tab() === 'files') {
         <section class="t-card">
-          <h2>{{ t.l('Files', 'Dateien') }}</h2>
+          <h2>{{ t.l('Files', 'Dateien') }} <a class="t-textlink a-h2link" routerLink="/test/team/downloads" [queryParams]="{ q: x.version }">{{ t.l('In the downloads', 'In den Downloads') }} →</a></h2>
           <ul class="a-list">
             @for (f of files(); track f.id) {
               <li [class.off]="f.trashed"><span class="a-name"><i class="bi {{ platform(f)?.icon ?? 'bi-file-earmark-zip' }}" aria-hidden="true"></i><span><strong>{{ f.filename }}</strong>
                 <small>{{ platform(f)?.label ?? f.device ?? '' }}@if (f.build) { · {{ t.l('build', 'Build') }} {{ f.build }} } · {{ size(f.size) }}@if (f.trashed) { · {{ t.l('replaced', 'ersetzt') }} }@if (f.state && f.state !== 'READY') { · {{ f.state }} }</small></span></span></li>
-            } @empty { <li class="t-quiet">{{ t.l('No files yet: start a build.', 'Noch keine Dateien: Build starten.') }}</li> }
+            } @empty { <li class="t-quiet">{{ t.l('No files yet.', 'Noch keine Dateien.') }} @if (x.channel !== 'RELEASE') { <a class="t-textlink" [routerLink]="[]" [queryParams]="{ tab: 'builds' }">{{ t.l('Start a build', 'Build starten') }}</a> }</li> }
           </ul>
         </section>
+        }
 
+        @if (tab() === 'gate') {
+        @if (x.channel === 'RELEASE') { <p class="t-card">{{ t.l('Released to everyone', 'Für alle veröffentlicht') }}@if (x.publishedAt) { {{ x.publishedAt | date: 'yyyy-MM-dd' }} }.@if (x.overrideReason) { {{ t.l('Without every confirmation:', 'Ohne alle Bestätigungen:') }} „{{ x.overrideReason }}“ }</p> }
+        @if (x.status === 'DRAFT' && x.channel !== 'RELEASE') { <p class="t-card t-quiet">{{ t.l('Not with testers yet: once a build has published its files, testers see it and confirm it here device by device.', 'Noch nicht bei Testern: Sobald ein Build seine Dateien veröffentlicht hat, sehen Tester es und bestätigen es hier Gerät für Gerät.') }}</p> }
         @if (app() && x.status === 'PUBLISHED' && x.channel !== 'RELEASE') {
           <section class="t-card a-gate">
             <h2>{{ t.l('Update channel', 'Update-Kanal') }}</h2>
@@ -108,11 +131,12 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
             <h2>{{ t.l('Release', 'Freigabe') }}</h2>
             <div><strong>{{ ready() }}<small>/{{ rows().length }}</small></strong><span>{{ t.l('devices confirmed by testers', 'Geräte von Testern bestätigt') }} ({{ needed }}× {{ t.l('“works”', '„Läuft“') }})</span></div>
             <div class="t-tablewrap"><table class="t-matrix">
-              <thead><tr><th>{{ t.l('Device', 'Gerät') }}</th><th>{{ t.l('Works', 'Läuft') }}</th><th>{{ t.l('Open', 'Offen') }}</th><th>{{ t.l('State', 'Stand') }}</th></tr></thead>
+              <thead><tr><th>{{ t.l('Device', 'Gerät') }}</th><th>{{ t.l('Works', 'Läuft') }}</th><th>{{ t.l('Open', 'Offen') }}</th><th>{{ t.l('State', 'Stand') }}</th><th></th></tr></thead>
               <tbody>@for (row of rows(); track row.device) {
-                <tr><th scope="row">{{ row.device }}</th><td>{{ row.works }}</td><td>{{ row.open }}</td>
+                <tr><th scope="row">{{ row.device }}</th><td>{{ row.works }}</td><td><a class="t-textlink" routerLink="/test/team/problems" [queryParams]="{ device: row.device, view: 'all' }">{{ row.open }}</a></td>
                   <td>@if (row.blockers.length) { <span class="t-no">{{ t.l('blocked', 'blockiert') }}: @for (b of row.blockers; track b.id) { <a class="t-textlink" [routerLink]="['/test/team/problems', b.id]">{{ t.t(b.text) }}</a> }</span> }
-                    @else if (row.ready) { <span class="t-yes">{{ t.l('Ready', 'Bereit') }}</span> } @else { <span class="t-wait">{{ row.missing }}× {{ t.l('“works” missing', '„Läuft“ fehlt') }}</span> }</td></tr>
+                    @else if (row.ready) { <span class="t-yes">{{ t.l('Ready', 'Bereit') }}</span> } @else { <span class="t-wait">{{ row.missing }}× {{ t.l('“works” missing', '„Läuft“ fehlt') }}</span> }</td>
+                  <td>@if (!row.ready && !row.blockers.length) { <a class="t-btn t-second" routerLink="/test/team/tests" [queryParams]="{ device: row.device }">{{ t.l('Ask testers', 'Tester bitten') }}</a> }</td></tr>
               }</tbody></table></div>
             @if (x.status === 'PUBLISHED') {
               @if (ready() < rows().length) {
@@ -129,14 +153,30 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
           </section>
         }
 
-        <div class="a-buttons"><button type="button" class="t-btn t-danger" (click)="remove(x)">{{ sureDelete() ? t.l('Really delete?', 'Wirklich löschen?') : t.l('Delete release', 'Release löschen') }}</button></div>
-      } @else { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p> }
+        @if (x.status === 'PUBLISHED' && x.channel !== 'RELEASE' && !app()) {
+          <section class="t-card t-warnbox" [class.active]="warning()">
+            <h2><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ t.l('Flight warning', 'Flugwarnung') }}</h2>
+            @if (warning(); as w) {
+              <p>{{ w }}</p><button type="button" class="t-btn t-second" (click)="t.warn(tv(x), '')">{{ t.l('Lift the warning', 'Warnung aufheben') }}</button>
+            } @else {
+              <p class="t-quiet">{{ t.l('Testers with this version see it at once.', 'Tester mit dieser Version sehen sie sofort.') }}</p>
+              <form class="t-inline" (submit)="warn($event, x, why.value)"><input #why maxlength="140" (input)="sureWarn.set(false)" [attr.aria-label]="t.l('Why?', 'Warum?')" [placeholder]="t.l('Why? One sentence', 'Warum? Ein Satz')" /><button type="submit" class="t-btn t-second t-danger">{{ sureWarn() ? t.l('Really warn everyone?', 'Wirklich alle warnen?') : t.l('Warn', 'Warnen') }}</button></form>
+            }
+          </section>
+        }
+        }
+      } @else if (r.loaded()) { <p class="t-quiet">{{ t.l('This release does not exist (any more).', 'Dieses Release gibt es nicht (mehr).') }} <a routerLink="/test/team/releases">{{ t.l('All releases', 'Alle Releases') }}</a></p>
+      } @else if (!r.error()) { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p> }
     </main>`,
 })
 export class AdminRelease {
   readonly t = inject(TesterStore); readonly r = inject(ReleaseStore);
   private readonly router = inject(Router);
-  readonly id = toSignal(inject(ActivatedRoute).paramMap.pipe(map(p => p.get('id') ?? '')), { initialValue: '' });
+  private readonly route = inject(ActivatedRoute);
+  private readonly here = inject(TeamHere);
+  readonly id = toSignal(this.route.paramMap.pipe(map(p => p.get('id') ?? '')), { initialValue: '' });
+  readonly tab = toSignal(this.route.queryParamMap.pipe(map(q => q.get('tab') || 'overview')), { initialValue: this.route.snapshot.queryParamMap.get('tab') || 'overview' });
+  readonly sureWarn = signal(false);
   readonly release = computed(() => this.r.release(this.id()));
   readonly notes = signal(''); readonly saved = signal(''); readonly preview = signal(false); readonly drafting = signal(false); readonly sources = signal('');
   readonly workflow = signal(''); readonly ref = signal(''); readonly form = signal<Form | null>(null); readonly inputs = signal<Record<string, string>>({});
@@ -146,6 +186,14 @@ export class AdminRelease {
 
   constructor() {
     void this.r.load();
+    // Releases / 3.0 Albatros / 3.0.0 – Albatros
+    effect(() => {
+      const x = this.release(); if (!x) return;
+      const l = this.lineInfo(), info = this.info(), q = { product: info.slug };
+      untracked(() => this.here.set(`/test/team/releases/${x.id}`, [{ label: 'Releases', link: '/test/team/releases', query: q },
+        ...(l ? [{ label: l.name, link: `/test/team/lines/${l.id}` }] : this.app() ? [{ label: info.name, link: '/test/team/releases', query: q }] : [])],
+        `${this.app() && !l ? '' : this.app() ? info.name + ' ' : ''}${x.version}${x.title ? ' – ' + x.title : ''}`));
+    });
     // The text follows the release, but never over what someone typed meanwhile (e.g. while a save was on its way)
     let shownId = '';
     effect(() => {
@@ -174,7 +222,7 @@ export class AdminRelease {
   readonly html = computed(() => markdown(this.notes()));
   readonly files = computed(() => [...(this.release()?.files ?? [])].sort((a, b) => Number(a.trashed) - Number(b.trashed) || (a.device ?? '').localeCompare(b.device ?? '')));
   /** Confirmed for the builds offered now: a replacement build needs new confirmations */
-  readonly rows = computed(() => this.t.readiness(this.release()?.version ?? '', buildStamp(this.release()?.files ?? [])));
+  readonly rows = computed(() => this.t.readiness(testerVersion(this.release()?.version ?? ''), buildStamp(this.release()?.files ?? [])));
   readonly ready = computed(() => this.rows().filter(x => x.ready).length);
   readonly steps = computed(() => {
     const x = this.release(); if (!x) return [];
@@ -182,6 +230,46 @@ export class AdminRelease {
     return [this.t.l('Planned', 'Geplant'), this.t.l('Building', 'Wird gebaut'), this.t.l('With testers', 'Bei Testern'), this.t.l('Released', 'Veröffentlicht')]
       .map((label, i) => ({ id: i, label, on: i <= n, now: i === n }));
   });
+
+  /** The tabs of one release, each with how far it is */
+  readonly tabs = computed(() => {
+    const x = this.release(), l = this.t.l.bind(this.t);
+    if (!x) return [];
+    const files = x.files.filter(f => !f.trashed).length, last = this.runs()[0];
+    const build = last ? { running: l('building now', 'baut gerade'), waiting: l('waiting', 'wartet'), ok: l('last build ok', 'letzter Build ok'), failed: l('last build failed', 'letzter Build fehlgeschlagen'), cancelled: l('cancelled', 'abgebrochen') }[runState(last)] : l('nothing built yet', 'noch nichts gebaut');
+    const gate = this.app() ? { NIGHTLY: l('development channel', 'Kanal Entwicklung'), TESTING: l('testing channel', 'Kanal Testing'), RELEASE: l('for everyone', 'für alle') }[x.channel]
+      : x.channel === 'RELEASE' ? l('released', 'veröffentlicht') : x.status === 'DRAFT' ? l('not with testers yet', 'noch nicht bei Testern') : `${this.ready()}/${this.rows().length} ${l('devices confirmed', 'Geräte bestätigt')}`;
+    return [
+      { id: 'overview', icon: 'bi-info-circle', label: l('Overview', 'Überblick'), state: '', count: 0 },
+      { id: 'notes', icon: 'bi-journal-text', label: l('Text', 'Text'), state: x.notes.trim() ? l('written', 'geschrieben') : l('still empty', 'noch leer'), count: 0 },
+      { id: 'builds', icon: 'bi-hammer', label: 'Builds', state: build, count: this.runs().length },
+      { id: 'files', icon: 'bi-file-earmark-zip', label: l('Files', 'Dateien'), state: `${files} ${l('files', 'Dateien')}`, count: files },
+      { id: 'gate', icon: 'bi-shield-check', label: l('Release', 'Freigabe'), state: gate, count: 0 },
+    ];
+  });
+  /** What to do now, by stage: planned → text and build; built → testers; tested → release */
+  readonly nextStep = computed(() => {
+    const x = this.release(), l = this.t.l.bind(this.t);
+    if (!x) return { text: '', go: [] as { tab: string; label: string }[] };
+    if (x.channel === 'RELEASE') return { text: l('Released. Fixes come as a new version of the same line.', 'Veröffentlicht. Fixes kommen als neue Version derselben Linie.'), go: [] };
+    if (x.status === 'DRAFT' && !x.files.length && !this.runs().length) return {
+      text: l('Planned, nothing is built. Write down what will be new; start a build when the code is ready – or a CI build with this version arrives by itself.',
+        'Geplant, es ist nichts gebaut. Schreib auf, was neu sein wird; starte einen Build, wenn der Code so weit ist – oder ein CI-Build mit dieser Version kommt von selbst an.'),
+      go: [{ tab: 'notes', label: l('Write the text', 'Text schreiben') }, { tab: 'builds', label: l('Build', 'Bauen') }] };
+    if (x.status === 'DRAFT') return { text: l('Being built. Testers see it once a build has published its files.', 'Wird gebaut. Tester sehen es, sobald ein Build seine Dateien veröffentlicht hat.'), go: [{ tab: 'builds', label: 'Builds' }] };
+    if (this.app()) return { text: l('With testers in the update channel. Release it to everyone when it holds up.', 'Bei Testern im Update-Kanal. Für alle freigeben, wenn es sich bewährt.'), go: [{ tab: 'gate', label: l('Release', 'Freigabe') }] };
+    return { text: this.ready() === this.rows().length ? l('Every device is confirmed: it can go out.', 'Alle Geräte sind bestätigt: es kann raus.')
+      : `${l('With testers', 'Bei Testern')}: ${this.ready()}/${this.rows().length} ${l('devices confirmed', 'Geräte bestätigt')}.`, go: [{ tab: 'gate', label: l('Release', 'Freigabe') }] };
+  });
+  tv(x: Release): string { return testerVersion(x.version); }
+  // Testers' warnings name image versions only; an app with the same version number has none
+  readonly warning = computed(() => { const x = this.release(); return x && !this.app() ? this.t.s().warnings[testerVersion(x.version)] : undefined; });
+  warn(event: Event, x: Release, why: string): void {
+    event.preventDefault();
+    if (!why.trim()) return;
+    if (!this.sureWarn()) { this.sureWarn.set(true); return; }
+    this.t.warn(this.tv(x), why.trim()); this.sureWarn.set(false);
+  }
 
   size(bytes: number): string { return bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.round(bytes / 1e6)} MB`; }
   state(run: Run) { return runState(run); }
@@ -267,6 +355,6 @@ export class AdminRelease {
   async move(x: Release, channel: 'TESTING'): Promise<void> { await this.r.promote(x.id, channel); }
   async remove(x: Release): Promise<void> {
     if (!this.sureDelete()) { this.sureDelete.set(true); return; }
-    if (await this.r.remove(x.id)) void this.router.navigate(['/test/admin/releases']);
+    if (await this.r.remove(x.id)) void this.router.navigate(['/test/team/releases']);
   }
 }

@@ -96,3 +96,23 @@
   .t-gate.a-gate { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; align-items: start; h2 { margin: 0; } > div:first-of-type { display: flex; align-items: baseline; gap: .6rem; } }
   .a-build > .t-btn { justify-self: start; }
 }
+
+// Planning a release: what it does, and what it does not do
+.tester {
+  .a-plan { > h2, > .a-wide { grid-column: 1 / -1; margin: 0; } label small { margin-top: .2rem; } }
+  .a-nobuild { display: flex; gap: .6rem; padding: .6rem .8rem; background: #0e2230; border-left: 3px solid var(--link); color: var(--soft); i { color: var(--link); } }
+  .a-warnline { color: var(--amber); }
+}
+
+// One release: next step, and a tile per tab that says how far it is
+.tester {
+  .a-next { margin-top: 1rem; border-left: 4px solid var(--cy); h2 { display: flex; gap: .5rem; font-size: 1.05rem; i { color: var(--cy); } } p { margin: .3rem 0 .8rem; } .a-left { justify-content: flex-start; flex-wrap: wrap; } }
+  .a-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin: 1rem 0;
+    a { display: flex; align-items: center; gap: .8rem; padding: .7rem .9rem; border: 1px solid var(--line); background: var(--card); &:hover { background: var(--hover); } > i { font-size: 1.3rem; color: var(--cy); } } }
+  .a-h2link { float: right; min-height: 0; font-size: .85rem; }
+}
+
+// The release table of one release on phones: device and "works" on top, the state below, the button next to it
+@container page (max-width: 40rem) {
+  .tester .a-gate .t-matrix { td:nth-child(3) { display: none; } td:nth-child(4) { display: block; grid-column: 1; } td:nth-child(5) { grid-column: 2; } }
+}

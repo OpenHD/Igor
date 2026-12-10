@@ -1,15 +1,14 @@
 import { CdkDrag, CdkDragDrop, CdkDragHandle, CdkDropList } from '@angular/cdk/drag-drop';
 import { Component, inject, signal } from '@angular/core';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { AdminStore, Category } from './admin-store';
 
 @Component({
   selector: 'app-admin-categories',
-  imports: [CdkDropList, CdkDrag, CdkDragHandle, AdminMe],
+  imports: [CdkDropList, CdkDrag, CdkDragHandle],
   template: `
     <main>
-      <header class="t-head"><app-admin-me /><button type="button" class="t-btn t-primary" (click)="edit.set({ id: a.newId(), name: '', description: '', icon: '' })"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New category', 'Neue Kategorie') }}</button></header>
+      <header class="t-head"><button type="button" class="t-btn t-primary" (click)="edit.set({ id: a.newId(), name: '', description: '', icon: '' })"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New category', 'Neue Kategorie') }}</button></header>
       @if (edit(); as e) {
         <form class="t-card a-edit" (submit)="save($event)">
           <label>{{ t.l('Name', 'Name') }}<input [value]="e.name" (input)="patch({ name: $any($event.target).value })" /></label>

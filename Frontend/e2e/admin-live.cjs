@@ -11,7 +11,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
 
  await p.goto(U+'/',{waitUntil:'networkidle'}); ok(/\/test\/admin\/login/.test(p.url()),'start page asks to sign in'); await noScroll('login'); await p.screenshot({path:S+'/admin-login.png'});
  await p.getByLabel('Username').fill('admin'); await p.getByLabel('Password').fill('wrong'); await btn('Sign in').click(); ok(await vis(p.getByText('Username or password is wrong')),'wrong password refused');
- await p.getByLabel('Password').fill(process.env.PW); await btn('Sign in').click(); await p.waitForURL('**/test/admin/catalog'); ok(true,'signed in, catalog first');
+ await p.getByLabel('Password').fill(process.env.PW); await btn('Sign in').click(); await p.waitForURL(/\/test\/team$/); ok(true,'signed in, overview first');
  await p.goto(U+'/categories'); await p.waitForURL('**/test/admin/categories'); ok(true,'old address leads to the new page');
 
  // Category
@@ -34,15 +34,15 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  // Releases and statistics
  await p.goto(U+'/test/admin/ci'); await p.getByLabel('Name',{exact:true}).fill(name); await btn('Create token').click(); ok(await vis(p.getByText('copy it now')),'token created'); await noScroll('ci');
  const tok=p.locator('li',{hasText:name}); await tok.getByRole('button').click(); await tok.getByRole('button').click(); await p.waitForTimeout(800); ok(!await p.locator('li',{hasText:name}).count(),'token revoked');
- await p.goto(U+'/test/admin/stats'); ok(await vis(p.getByText('Downloads per day')),'statistics'); await noScroll('statistics'); await p.screenshot({path:S+'/admin-stats.png'});
+ await p.goto(U+'/test/team/stats'); ok(await vis(p.getByText('Downloads per day')),'statistics'); await noScroll('statistics'); await p.screenshot({path:S+'/admin-stats.png'});
  // The team pages need no second login
- await p.goto(U+'/test/team/testers'); ok(await vis(p.getByLabel('For whom?')),'team pages open');
+ await p.goto(U+'/test/admin/testers'); ok(await vis(p.getByLabel('For whom?')),'team pages open');
 
  // Clean up
  await p.goto(U+'/test/admin/users'); await u.getByRole('button',{name:/^Delete/}).click(); await u.getByRole('button',{name:/^Really/}).click(); await p.waitForTimeout(800); ok(!await u.count(),'user deleted');
  await p.goto(U+'/test/admin/images'); const im=p.locator('li',{hasText:name+' image'}); await im.getByRole('button',{name:/^Delete/}).click(); await im.getByRole('button',{name:/^Really/}).click(); await p.waitForTimeout(800); ok(!await im.count(),'image deleted');
  await p.goto(U+'/test/admin/lists'); const li=p.locator('article',{hasText:name+' list'}); await li.getByRole('button',{name:'Delete'}).click(); await li.getByRole('button',{name:/Really/}).click(); await p.waitForTimeout(800); ok(!await li.count(),'list deleted');
  await p.goto(U+'/test/admin/categories'); await cat.getByRole('button',{name:/^Delete/}).click(); await cat.getByRole('button',{name:/^Really/}).click(); await p.waitForTimeout(800); ok(!await cat.count(),'category deleted');
- await btn('Sign out').click(); await p.waitForURL('**/test/admin/login'); await p.goto(U+'/test/admin/images'); ok(await p.waitForURL('**/test/admin/login?next=**').then(()=>true,()=>false),'signed out');
+ await btn('You').click(); await p.getByRole('menuitem',{name:'Sign out'}).click(); await p.waitForURL('**/test/admin/login'); await p.goto(U+'/test/admin/images'); ok(await p.waitForURL('**/test/admin/login?next=**').then(()=>true,()=>false),'signed out');
  await b.close(); console.log(bad?bad+' FAILED':'all ok'); process.exit(bad?1:0);
 })().catch(e=>{console.log('FAIL',e.message);process.exit(1)});

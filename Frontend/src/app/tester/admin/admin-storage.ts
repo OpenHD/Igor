@@ -1,6 +1,5 @@
 import { Component, inject, signal } from '@angular/core';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { CatalogStore, Role, Storage, StorageInput } from './catalog-store';
 
 type Draft = StorageInput & { id: string | null; secretReadable: boolean };
@@ -8,10 +7,10 @@ type Draft = StorageInput & { id: string | null; secretReadable: boolean };
 /** S3 buckets: where new files go, mirrors that get a copy of everything, old buckets to take files from. */
 @Component({
   selector: 'app-admin-storage',
-  imports: [AdminMe],
+  imports: [],
   template: `
     <main>
-      <header class="t-head"><app-admin-me />
+      <header class="t-head">
         <button type="button" class="t-btn t-primary" (click)="edit.set(blank())"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New storage', 'Neuer Speicher') }}</button></header>
       <p class="t-quiet">{{ t.l('Every file goes to the primary storage and is copied to all mirrors; downloads use the primary first. Sources are only read, to take over files.', 'Jede Datei kommt in den Hauptspeicher und wird auf alle Spiegel kopiert; Downloads nehmen zuerst den Hauptspeicher. Quellen werden nur gelesen, um Dateien zu übernehmen.') }}</p>
       @if (edit(); as e) {

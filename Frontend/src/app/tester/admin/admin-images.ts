@@ -1,16 +1,15 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TesterStore } from '../tester-store';
-import { AdminMe } from './admin-login';
 import { AdminStore, Image } from './admin-store';
 
 /** All images, per list and grouped by category. */
 @Component({
   selector: 'app-admin-images',
-  imports: [RouterLink, AdminMe],
+  imports: [RouterLink],
   template: `
     <main>
-      <header class="t-head"><app-admin-me />
+      <header class="t-head">
         <div class="a-tools"><input type="search" [attr.aria-label]="t.l('Search', 'Suchen')" [placeholder]="t.l('Search', 'Suchen')" [value]="search()" (input)="search.set($any($event.target).value)" />
           <div class="t-tabs" role="group" [attr.aria-label]="t.l('Layout', 'Darstellung')">
             <button type="button" [attr.aria-pressed]="a.s().view === 'grid'" (click)="a.set({ view: 'grid' })"><i class="bi bi-grid" aria-hidden="true"></i> {{ t.l('Tiles', 'Kacheln') }}</button>

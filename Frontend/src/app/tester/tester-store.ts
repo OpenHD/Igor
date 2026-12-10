@@ -422,7 +422,7 @@ export class TesterStore {
 
 /** Before the first page: the real versions and what others said. */
 export const startGuard: CanActivateFn = () => { inject(TesterStore); return inject(TesterLive).start().then(() => true); };
-export const teamGuard: CanActivateFn = (_, state) => !LIVE || inject(TesterLive).team() || inject(Router).createUrlTree(['/test/admin/login'], { queryParams: { next: state.url } });
+export const teamGuard: CanActivateFn = (_, state) => !LIVE || inject(TesterLive).team() || inject(TesterLive).teamUnknown() || inject(Router).createUrlTree(['/test/admin/login'], { queryParams: { next: state.url } });
 export const joinedGuard: CanActivateFn = () => {
   const s = inject(TesterStore).s();
   const router = inject(Router);

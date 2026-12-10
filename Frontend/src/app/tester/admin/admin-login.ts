@@ -65,7 +65,7 @@ export class AdminLogin implements OnInit {
       if (info.enabled) this.github.set(info.org ?? 'GitHub');
     } catch { /* Igor not reachable: only the password form */ }
   }
-  private target(): string { return this.next.startsWith('/test/') && !this.next.startsWith('/test/admin/login') ? this.next : '/test/admin/catalog'; }
+  private target(): string { return this.next.startsWith('/test/') && !this.next.startsWith('/test/admin/login') ? this.next : '/test/team'; }
   async go(event: Event, name: string, password: string): Promise<void> {
     event.preventDefault();
     if (this.busy() || !name.trim() || !password) return;
@@ -81,7 +81,7 @@ export class AdminLogin implements OnInit {
     this.busy.set(false);
     this.router.navigateByUrl(this.target());
   }
-  pick(event: Event, id: string): void { event.preventDefault(); this.a.set({ me: id }); this.router.navigateByUrl(this.next.startsWith('/test/') ? this.next : '/test/admin/catalog'); }
+  pick(event: Event, id: string): void { event.preventDefault(); this.a.set({ me: id }); this.router.navigateByUrl(this.next.startsWith('/test/') ? this.next : '/test/team'); }
 }
 
 /** Who is signed in, above every admin page. */
@@ -94,5 +94,5 @@ export class AdminMe {
   readonly t = inject(TesterStore); readonly a = inject(AdminStore);
   private readonly tester = inject(TesterLive);
   private readonly router = inject(Router);
-  out(): void { this.a.signOut(); this.tester.team.set(false); this.router.navigate(['/test/admin/login']); }
+  out(): void { this.a.signOut(); this.tester.leaveTeam(); this.router.navigate(['/test/admin/login']); }
 }

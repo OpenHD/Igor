@@ -9,21 +9,25 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   p.on('pageerror',e=>ok(false,kind+' page error '+e.message));
   const vis=l=>l.first().waitFor().then(()=>true,()=>false),gone=l=>l.first().waitFor({state:'detached'}).then(()=>true,()=>false),btn=n=>p.getByRole('button',{name:n,exact:true});
   const noScroll=async m=>ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),kind+' '+m+' fits');
-  await p.goto(U+'/test/admin',{waitUntil:'networkidle'}); await p.waitForURL('**/test/admin/catalog'); ok(true,kind+' admin starts with the catalog'); await noScroll('catalog');
-  ok(await p.locator('.t-navitem',{hasText:'Images (old)'}).isVisible()===(kind==='desktop'),kind+' older pages only in the side bar');
+  await p.goto(U+'/test/admin/catalog',{waitUntil:'networkidle'}); await p.waitForURL('**/test/team/downloads'); ok(true,kind+' the old address leads to the downloads'); await noScroll('catalog');
   ok(await vis(p.getByRole('heading',{name:/Raspberry Pi – Raspberry Pi 5/})),kind+' grouped by device');
+  // Filters are in the address, and each file leads to its release
+  await p.getByLabel('Filter by device').selectOption({label:'Raspberry Pi – Raspberry Pi 5'}); await p.waitForURL('**/downloads?device=raspberry-pi-5');
+  ok(!(await p.getByRole('heading',{name:/X20/}).count()),kind+' filtered by device');
+  await p.getByLabel('Filter by device').selectOption(''); await p.waitForURL(/\/downloads$/);
+  ok(await vis(p.locator('li',{hasText:'OpenHD-image-x20-2.6.4.img.xz'}).locator('a.w-chip',{hasText:'2.6.4'})),kind+' a file links to its release');
 
   // Upload
   await btn('Upload').click(); ok(await btn('Upload').nth(1).isDisabled(),kind+' upload needs file, version and device');
   await p.getByLabel('File').setInputFiles({name:'openhd-test.img.xz',mimeType:'application/octet-stream',buffer:Buffer.alloc(2000)});
-  await p.getByLabel('Version').fill('2.8.0'); await p.getByLabel('Device').selectOption({label:'Radxa – ZERO 3W'}); await btn('Upload').nth(1).click();
+  await p.getByLabel('Version').fill('2.8.0'); await p.locator('form.a-edit').getByLabel('Device').selectOption({label:'Radxa – ZERO 3W'}); await btn('Upload').nth(1).click();
   ok(await vis(p.getByRole('status').filter({hasText:'openhd-test.img.xz'})),kind+' shows the progress');
   ok(await vis(p.locator('li',{hasText:'openhd-test.img.xz'}).getByText('Being checked')),kind+' uploaded file is checked'); await noScroll('upload');
 
   // Take over from an old bucket
   await btn('From a bucket').click(); await btn('Show').click();
   const obj=p.locator('li',{hasText:'OpenHD-image-rock5b-dev.img.xz'}); ok(await vis(obj),kind+' lists the bucket'); await obj.getByRole('button',{name:'Choose'}).click();
-  await p.getByLabel('Version').fill('2.6.0-dev'); await p.getByLabel('Device').selectOption({label:'Raspberry Pi – Raspberry Pi 5'}); await btn('Take over').click();
+  await p.getByLabel('Version').fill('2.6.0-dev'); await p.locator('form.a-edit').getByLabel('Device').selectOption({label:'Raspberry Pi – Raspberry Pi 5'}); await btn('Take over').click();
   ok(await vis(p.locator('li.off',{hasText:'OpenHD-image-rock5b-dev.img.xz'})),kind+' taken over, marked in the bucket'); await noScroll('bucket');
   await btn('From a bucket').click();
 
@@ -48,7 +52,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   await zero.getByRole('button',{name:/^Pin:/}).click(); ok(await vis(zero.getByRole('button',{name:/^Unpin:/})),kind+' pinned');
 
   // Rules
-  await p.goto(U+'/test/admin/rules'); await btn('Show').click(); ok(await vis(p.locator('.a-plan li')),kind+' shows what goes into the trash'); await noScroll('rules');
+  await p.goto(U+'/test/admin/retention'); await btn('Show').click(); ok(await vis(p.locator('.a-plan li')),kind+' shows what goes into the trash'); await noScroll('rules');
   await btn('New rule').click(); await p.getByLabel('Channel').selectOption('RELEASE'); await p.getByLabel('Keep the newest').fill('10'); await btn('Save').click();
   ok(await vis(p.getByText('Release · all devices')),kind+' rule added');
 

@@ -22,7 +22,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  }
 
  // Upload in parts through the page
- await p.goto(U+'/test/admin/catalog'); await btn('Upload').click(); await f().getByLabel('File').setInputFiles(process.env.FILE);
+ await p.goto(U+'/test/team/downloads'); await btn('Upload').click(); await f().getByLabel('File').setInputFiles(process.env.FILE);
  await f().getByLabel('Version').fill('e2e-'+stamp); await f().getByLabel('Channel').selectOption('RELEASE'); await f().getByLabel('Device').selectOption('raspberry-pi-5'); await f().getByRole('button',{name:'Upload',exact:true}).click();
  const row=()=>p.locator('li',{hasText:file});
  ok(await vis(row()),'uploaded');
