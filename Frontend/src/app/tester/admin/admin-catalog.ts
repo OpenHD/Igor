@@ -121,10 +121,15 @@ export class AdminCatalog {
   // Links into the open page change only the address (a device heading, "+ New → Upload"): the view follows.
   // The address written below is skipped: it may arrive after the next key press.
   private readonly follow = this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(q => {
-    if (this.router.currentNavigation()?.extras.state?.['own']) return;
+    // Only this page's own update is skipped; Back and Forward bring the same mark along and are followed
+    const n = this.router.currentNavigation(); if (n?.trigger === 'imperative' && n.extras.state?.['own']) return;
     this.search.set(q.get('q') ?? '');
     this.device.set(q.get('device') ?? ''); this.tab.set((q.get('channel') as Tab) || 'all');
-    if (q.get('upload') === '1') this.panel.set('upload');
+    // "+ New → Upload" is a command: done once, then gone from the address so it can be given again
+    if (q.get('upload') === '1') {
+      this.panel.set('upload');
+      void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, state: { own: true }, queryParams: { upload: null }, queryParamsHandling: 'merge' });
+    }
   });
   private readonly keep = effect(() => {
     const q = this.search().trim(), device = this.device(), tab = this.tab();

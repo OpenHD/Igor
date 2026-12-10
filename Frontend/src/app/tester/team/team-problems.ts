@@ -133,7 +133,8 @@ export class TeamProblems {
   // A link to this page from this page (side bar, chips) changes only the address: the filters follow.
   // The address written below is skipped: it may arrive after the next key press.
   private readonly follow = this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe(q => {
-    if (this.router.currentNavigation()?.extras.state?.['own']) return;
+    // Only this page's own update is skipped; Back and Forward bring the same mark along and are followed
+    const n = this.router.currentNavigation(); if (n?.trigger === 'imperative' && n.extras.state?.['own']) return;
     this.queue.set((q.get('view') as Queue) || 'todo'); this.search.set(q.get('q') ?? ''); this.device.set(q.get('device') ?? '');
   });
   private readonly keep = effect(() => {

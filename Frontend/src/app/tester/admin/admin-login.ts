@@ -94,5 +94,5 @@ export class AdminMe {
   readonly t = inject(TesterStore); readonly a = inject(AdminStore);
   private readonly tester = inject(TesterLive);
   private readonly router = inject(Router);
-  out(): void { this.a.signOut(); this.tester.team.set(false); this.router.navigate(['/test/admin/login']); }
+  out(): void { this.a.signOut(); this.tester.leaveTeam(); this.router.navigate(['/test/admin/login']); }
 }

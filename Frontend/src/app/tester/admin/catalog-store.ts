@@ -34,7 +34,8 @@ export interface Progress { name: string; done: number; total: number; error?: s
 export const CHANNELS: Channel[] = ['RELEASE', 'TESTING', 'NIGHTLY'];
 
 /** The demo release a version belongs to, as the releases page knows it */
-const demoRelease = (version: string): string => ({ '2.6.4': 'r5', '3.0.0': 'r1', '3.0.0-dev.20261209': 'r3' } as Record<string, string>)[version] ?? 'r-' + version;
+const DEMO_RELEASES = new Map([['2.6.4', 'r5'], ['3.0.0', 'r1'], ['3.0.0-dev.20261209', 'r3']]);
+const demoRelease = (version: string): string => DEMO_RELEASES.get(version) ?? 'r-' + version;
 
 /** Invented, for the demo. */
 function example(): { entries: Entry[]; devices: Device[]; makers: Manufacturer[]; storage: Storage[]; rules: Rule[]; objects: SourceObject[] } {

@@ -35,6 +35,8 @@ export class TesterLive {
   readonly team = signal(false);
   /** Signed in, but Igor could not say whether this is the team (it failed, it did not refuse) */
   readonly teamUnknown = signal(false);
+  /** Signed out: neither team nor unknown */
+  leaveTeam(): void { this.team.set(false); this.teamUnknown.set(false); }
   readonly problem = signal<'' | 'offline' | 'refused'>('');
   private token = read(TOKEN);
   /** What Igor has, as it was sent. Own entries are kept for the next visit. */

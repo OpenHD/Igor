@@ -196,7 +196,7 @@ export class ReleaseStore {
   /** Each load gets a number; an older one that finishes late does not overwrite a newer one */
   private loads = 0;
 
-  /** A first load of the releases has answered (with releases or with an error) */
+  /** The list of releases has been read: an empty list then really is empty */
   readonly loaded = signal(false);
 
   async load(): Promise<void> {
@@ -208,10 +208,10 @@ export class ReleaseStore {
     const load = ++this.loads;
     const answers = await Promise.allSettled(parts.map(([path]) => this.call<never>('GET', path)));
     if (load !== this.loads) return;
-    this.loaded.set(true);
+    if (answers[0].status === 'fulfilled') this.loaded.set(true);
     answers.forEach((a, i) => { if (a.status === 'fulfilled') parts[i][1](a.value); });
     const failed = answers.find(a => a.status === 'rejected');
-    if (failed) this.fail((failed as PromiseRejectedResult).reason);
+    if (failed) this.fail((failed as PromiseRejectedResult).reason); else this.error.set('');
   }
 
   /** Only the apps, for pages that name their platforms */
@@ -243,9 +243,10 @@ export class ReleaseStore {
       do parts[parts.length - 1]++; while (taken.has(parts.join('.')));
       return parts.join('.');
     }
-    const betas = own.map(v => new RegExp(`^${l.prefix.replace(/[.]/g, '\\.')}.*?beta(\\d+)$`).exec(v)).filter(Boolean).map(m => Number(m![1]));
+    const betas = own.map(v => new RegExp(`^${l.prefix.replace(/[.]/g, '\\.')}.*?beta(\\d+)$`).exec(v)).filter(Boolean).map(m => BigInt(m![1]));
     const base = `${l.prefix}${/\d$/.test(l.prefix) && !/\.\d+\.\d+$/.test(l.prefix) ? '.0' : ''}-beta`;
-    let n = betas.length ? Math.max(...betas) + 1 : 1;
+    // Exact numbers: a mistyped beta9007199254740992 must not stop the count
+    let n = betas.reduce((a, b) => b > a ? b : a, 0n) + 1n;
     while (taken.has(base + n)) n++;
     return base + n;
   }

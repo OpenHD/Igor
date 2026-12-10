@@ -146,7 +146,7 @@ export class TesterShell {
   readonly menu = signal<'' | 'new' | 'me'>('');
   toggle(m: 'new' | 'me', e: Event): void { e.stopPropagation(); this.menu.set(this.menu() === m ? '' : m); }
   private readonly closeOnMove = effect(() => { this.url(); untracked(() => this.menu.set('')); });
-  signOut(): void { this.menu.set(''); this.admin.signOut(); this.store.live.team.set(false); void this.router.navigate(['/test/admin/login']); }
+  signOut(): void { this.menu.set(''); this.admin.signOut(); this.store.live.leaveTeam(); void this.router.navigate(['/test/admin/login']); }
 
   private readonly bar = viewChild<ElementRef<HTMLElement>>('bar');
   /** On phones the bar scrolls sideways: keep the current page in the middle of it. */

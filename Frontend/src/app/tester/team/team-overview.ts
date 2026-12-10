@@ -31,7 +31,7 @@ import { TesterStore } from '../tester-store';
             <li><a [routerLink]="['/test/team/releases', x.id]"><strong>{{ name(x) }}</strong>
               <small>{{ stage(x) }}@if (lineName(x); as l) { · {{ l }} }</small></a>
               @if (gate(x); as g) { <a class="w-chip" [routerLink]="['/test/team/releases', x.id]" [queryParams]="{ tab: 'gate' }" [title]="t.l('devices confirmed', 'Geräte bestätigt')"><i class="bi bi-shield-check" aria-hidden="true"></i> {{ g }}</a> }</li>
-          } @empty { @if (r.loaded() && !r.error()) { <li class="w-empty">{{ t.l('Nothing planned.', 'Nichts geplant.') }} <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1' }">{{ t.l('Plan a release', 'Release planen') }}</a></li> } }</ul>
+          } @empty { @if (r.loaded()) { <li class="w-empty">{{ t.l('Nothing planned.', 'Nichts geplant.') }} <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1' }">{{ t.l('Plan a release', 'Release planen') }}</a></li> } }</ul>
         </section>
       }
 
