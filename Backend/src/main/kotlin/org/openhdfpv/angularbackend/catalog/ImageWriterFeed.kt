@@ -14,9 +14,8 @@ import org.openhdfpv.angularbackend.release.ReleaseFile
 import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
 import org.openhdfpv.angularbackend.storage.StorageService
-import org.openhdfpv.angularbackend.tester.TesterController
-import org.openhdfpv.angularbackend.tester.Tester
-import org.openhdfpv.angularbackend.tester.TesterService
+import org.openhdfpv.angularbackend.modules.PrereleaseAccess
+import org.openhdfpv.angularbackend.modules.Prereleases
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
@@ -26,7 +25,7 @@ import java.util.UUID
 
 /**
  * What the ImageWriter shows, with everything it needs spelled out: no guessing from names.
- * Without invitation only released versions; testers (X-Igor-Tester) also get testing and nightly builds.
+ * Without invitation only released versions; testers (X-Igor-Tester, while the tester module is on) also get testing and nightly builds.
  */
 @RestController
 class ImageWriterFeed(
@@ -34,20 +33,19 @@ class ImageWriterFeed(
     private val links: FileLinks,
     private val apps: AppFeed,
     private val devices: DeviceService,
-    private val testers: TesterService,
+    private val prereleases: Prereleases,
     private val lists: ImagesListRepository,
     private val manufacturers: Manufacturers,
     private val lines: ReleaseLines
 ) {
-    private fun tester(token: String?) = token?.let { try { testers.tester(it) } catch (e: Exception) { null } }
     private fun where(file: ReleaseFile) = links.where(file)
 
     @LogRequest(type = "LIST", origin = "ImageWriterCatalog", description = "ImageWriter catalog")
     @GetMapping("/api/imagewriter/catalog")
-    fun catalog(@RequestHeader(TesterController.HEADER, required = false) token: String?): Map<String, Any?> = build(tester(token))
+    fun catalog(@RequestHeader(PrereleaseAccess.HEADER, required = false) token: String?): Map<String, Any?> = build(prereleases.who(token))
 
-    /** The catalog for a tester (all channels) or for everybody (null: released versions only) */
-    fun build(tester: Tester?, present: List<ReleaseFile> = catalog.present()): Map<String, Any?> {
+    /** The catalog for a tester, by name (all channels), or for everybody (null: released versions only) */
+    fun build(tester: String?, present: List<ReleaseFile> = catalog.present()): Map<String, Any?> {
         val channels = if (tester != null) Channel.entries.toSet() else setOf(Channel.RELEASE)
         val known = devices.all()
         val byslug = known.associateBy { it.slug }
@@ -64,7 +62,7 @@ class ImageWriterFeed(
         val newestFirst = compareBy<ReleaseFile, String>(Versions) { it.release.version }.thenBy { it.release.publishedAt }.reversed()
         return mapOf(
             "imager" to (update?.let { imagerBlock(it) } ?: mapOf("latest_version" to (release?.latestVersion ?: ""), "url" to (release?.url ?: ""))),
-            "tester" to tester?.let { mapOf("name" to it.name) },
+            "tester" to tester?.let { mapOf("name" to it) },
             "manufacturers" to manufacturers.all().map {
                 mapOf("slug" to it.slug, "name" to it.name, "description" to it.description, "icon" to it.icon, "position" to it.position)
             },

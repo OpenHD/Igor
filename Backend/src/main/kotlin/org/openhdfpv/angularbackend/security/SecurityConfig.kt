@@ -88,6 +88,9 @@ class SecurityConfig(
                     .requestMatchers("/api/ci/**").hasAuthority(CiTokenFilter.AUTHORITY)
                     // Decides who becomes admin: owners only
                     .requestMatchers("/api/github-settings", "/api/github-settings/**").hasAuthority("OWNER")
+                    // Which modules are on: the pages need it before signing in; switching them is for owners
+                    .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/modules").permitAll()
+                    .requestMatchers("/api/modules", "/api/modules/**").hasAuthority("OWNER")
                     .requestMatchers("/api/stats", "/api/stats/**", "/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**",
                         "/api/storage", "/api/storage/**", "/api/catalog/**",
                         "/api/ci-workflows", "/api/ci-workflows/**", "/api/ci-runs", "/api/ci-runs/**", "/api/release-settings", "/api/release-lines", "/api/release-lines/**",

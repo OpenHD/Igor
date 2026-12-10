@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { DiagChange, DiagReport, DiagState, LIVE, TesterLive } from '../tester-live';
 import { TesterStore } from '../tester-store';
+import { ModuleStore } from '../modules';
 
 /** Invented, for ng serve without a backend */
 const EXAMPLES: DiagReport[] = [
@@ -62,10 +63,12 @@ interface Group { key: string; title: string; source: string; reports: DiagRepor
           <section class="t-card t-decide">
             <h3>{{ store.l('State', 'Stand') }}</h3>
             <div class="t-chips">@for (s of states; track s.id) { <button type="button" class="t-pick" [attr.aria-pressed]="g.newest.state === s.id" (click)="change(g, { state: s.id })">{{ store.t(s.label) }}</button> }</div>
+            @if (modules.tester()) {
             <label>{{ store.l('Problem', 'Problem') }}
               <select (change)="change(g, { problem: $any($event.target).value })"><option value="">{{ store.l('– none –', '– keins –') }}</option>
                 @for (p of store.all(); track p.id) { <option [value]="p.id" [selected]="p.id === g.newest.problem">{{ store.t(p.text) }}</option> }</select></label>
             @if (g.newest.problem) { <p><a class="w-chip" [routerLink]="['/test/team/problems', g.newest.problem]"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ store.l('Open problem', 'Problem öffnen') }}</a></p> }
+            }
             <label>{{ store.l('Fixed in version', 'Behoben in Version') }}<input maxlength="60" [placeholder]="store.l('e.g. 2.6.5', 'z. B. 2.6.5')" [value]="g.newest.fixedIn" (change)="change(g, { fixedIn: $any($event.target).value })" /></label>
             @if (g.reports.length > 1) { <div class="t-chips"><button type="button" class="t-pick" [attr.aria-pressed]="whole()" (click)="whole.set(!whole())">{{ whole() ? store.l('Changes apply to all ' + g.reports.length + ' reports of this fault', 'Änderungen gelten für alle ' + g.reports.length + ' Berichte dieses Fehlers') : store.l('Changes apply to the newest report only', 'Änderungen gelten nur für den neuesten Bericht') }}</button></div> }
             <p class="t-quiet">{{ store.l('Whoever sent it sees the state, the problem and the version with their code, nothing else.', 'Wer ihn geschickt hat, sieht mit seinem Code den Stand, das Problem und die Version, sonst nichts.') }}</p>
@@ -98,6 +101,8 @@ interface Group { key: string; title: string; source: string; reports: DiagRepor
 })
 export class TeamReports {
   readonly store = inject(TesterStore);
+  /** Problems belong to the tester module: without it, reports keep their state and fix version only */
+  readonly modules = inject(ModuleStore);
   private readonly live = inject(TesterLive);
   readonly all = signal<DiagReport[]>([]);
   readonly loaded = signal(false); readonly failed = signal(false);

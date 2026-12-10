@@ -6,21 +6,24 @@ import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from '../admi
 import { buildStamp, testerVersion } from '../tester-data';
 import { LIVE } from '../tester-live';
 import { TesterStore } from '../tester-store';
+import { ModuleOff, ModuleStore } from '../modules';
 
 /** The situation at a glance: what blocks, what is with testers, what is building, what testers were asked. Every line leads to its page. */
 @Component({
   selector: 'app-team-overview',
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, ModuleOff],
   template: `
     <main class="w-overview">
       <div class="w-nums">
-        <a routerLink="/test/team/problems"><strong>{{ todo() }}</strong>{{ t.l('problems to look at', 'Probleme anzusehen') }}</a>
-        <a routerLink="/test/team/problems" [queryParams]="{ view: 'blocks' }"><strong>{{ blockers().length }}</strong>{{ t.l('block a release', 'blockieren ein Release') }}</a>
+        @if (m.tester()) {
+          <a routerLink="/test/team/problems"><strong>{{ todo() }}</strong>{{ t.l('problems to look at', 'Probleme anzusehen') }}</a>
+          <a routerLink="/test/team/problems" [queryParams]="{ view: 'blocks' }"><strong>{{ blockers().length }}</strong>{{ t.l('block a release', 'blockieren ein Release') }}</a>
+        }
         @if (admin()) {
           <a routerLink="/test/team/releases"><strong>{{ inWork().length }}</strong>{{ t.l('releases in the works', 'Releases in Arbeit') }}</a>
           <a routerLink="/test/admin/ci"><strong>{{ running().length }}</strong>{{ t.l('builds running', 'Builds laufen') }}</a>
         }
-        <a routerLink="/test/team/tests"><strong>{{ t.tasks().length }}</strong>{{ t.l('open requests', 'offene Aufträge') }}</a>
+        @if (m.tester()) { <a routerLink="/test/team/tests"><strong>{{ t.tasks().length }}</strong>{{ t.l('open requests', 'offene Aufträge') }}</a> }
       </div>
 
       @if (admin()) {
@@ -35,12 +38,14 @@ import { TesterStore } from '../tester-store';
         </section>
       }
 
+      @if (m.tester()) {
       <section class="t-card w-panel n-problems">
         <h2><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ t.l('Blocks a release', 'Blockiert ein Release') }} <a routerLink="/test/team/problems">{{ t.l('All problems', 'Alle Probleme') }} →</a></h2>
         <ul>@for (p of blockers(); track p.id) {
           <li><a [routerLink]="['/test/team/problems', p.id]"><strong>{{ t.t(p.text) }}</strong><small>{{ p.devices.join(', ') }}</small></a></li>
         } @empty { <li class="w-empty">{{ t.l('Nothing blocks.', 'Nichts blockiert.') }}</li> }</ul>
       </section>
+      }
 
       @if (admin()) {
         <section class="t-card w-panel n-settings">
@@ -52,16 +57,19 @@ import { TesterStore } from '../tester-store';
         </section>
       }
 
+      @if (m.tester()) {
       <section class="t-card w-panel n-hangar">
         <h2><i class="bi bi-crosshair" aria-hidden="true"></i> {{ t.l('Asked of testers', 'Von Testern erbeten') }} <a routerLink="/test/team/tests">{{ t.l('Requests', 'Aufträge') }} →</a></h2>
         <ul>@for (k of t.tasks().slice(0, 5); track k.id) {
           <li><a routerLink="/test/team/tests"><strong>{{ t.t(k.text) }}</strong><small>{{ k.devices.join(', ') }} · {{ t.versionName(k.version) }}</small></a></li>
         } @empty { <li class="w-empty">{{ t.l('Nothing asked right now.', 'Gerade nichts erbeten.') }}</li> }</ul>
       </section>
+      } @else { <app-module-off [what]="t.l('Problems, requests and what testers confirmed come from the module', 'Probleme, Aufträge und was Tester bestätigt haben, kommen vom Modul')" /> }
     </main>`,
 })
 export class TeamOverview {
   readonly t = inject(TesterStore);
+  readonly m = inject(ModuleStore);
   readonly r = inject(ReleaseStore);
   private readonly a = inject(AdminStore);
   readonly admin = computed(() => !LIVE || this.a.signedIn());
@@ -83,15 +91,15 @@ export class TeamOverview {
     if (x.status === 'DRAFT') {
       const runs = this.r.runsOf(x.id).map(runState);
       if (runs.some(s => s === 'running' || s === 'waiting')) return this.t.l('building', 'wird gebaut');
-      if (x.files.length) return this.t.l('built, not with testers yet', 'gebaut, noch nicht bei Testern');
+      if (x.files.length) return this.m.tester() ? this.t.l('built, not with testers yet', 'gebaut, noch nicht bei Testern') : this.t.l('built, not published yet', 'gebaut, noch nicht veröffentlicht');
       if (runs.some(s => s === 'failed')) return this.t.l('build failed', 'Build fehlgeschlagen');
       return this.t.l('planned, nothing built yet', 'geplant, noch nichts gebaut');
     }
-    return this.t.l('with testers', 'bei Testern');
+    return this.m.tester() ? this.t.l('with testers', 'bei Testern') : this.t.l('in testing', 'im Testing');
   }
   /** Devices confirmed, for images with testers */
   gate(x: Release): string {
-    if (productOf(x) !== IMAGES || x.status !== 'PUBLISHED' || x.channel !== 'TESTING') return '';
+    if (!this.m.tester() || productOf(x) !== IMAGES || x.status !== 'PUBLISHED' || x.channel !== 'TESTING') return '';
     const rows = this.t.readiness(testerVersion(x.version), buildStamp(x.files));
     return `${rows.filter(r => r.ready).length}/${rows.length}`;
   }

@@ -5,13 +5,14 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { map } from 'rxjs';
 import { WORKS_NEEDED, buildStamp, testerVersion } from '../tester-data';
 import { TesterStore } from '../tester-store';
+import { ModuleOff, ModuleStore } from '../modules';
 import { TeamHere } from '../team/team-here';
 import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
 
 /** One release from plan to publication: text, builds, files, what testers say, and going out. */
 @Component({
   selector: 'app-admin-release',
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, ModuleOff],
   template: `
     <main>
       @if (r.error()) { <p class="t-error" role="alert">{{ r.error() }}@if (!release()) { <button type="button" class="t-btn t-second" (click)="r.load()">{{ t.l('Try again', 'Nochmal versuchen') }}</button> }</p> }
@@ -112,7 +113,8 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
 
         @if (tab() === 'gate') {
         @if (x.channel === 'RELEASE') { <p class="t-card">{{ t.l('Released to everyone', 'Für alle veröffentlicht') }}@if (x.publishedAt) { {{ x.publishedAt | date: 'yyyy-MM-dd' }} }.@if (x.overrideReason) { {{ t.l('Without every confirmation:', 'Ohne alle Bestätigungen:') }} „{{ x.overrideReason }}“ }</p> }
-        @if (x.status === 'DRAFT' && x.channel !== 'RELEASE') { <p class="t-card t-quiet">{{ t.l('Not with testers yet: once a build has published its files, testers see it and confirm it here device by device.', 'Noch nicht bei Testern: Sobald ein Build seine Dateien veröffentlicht hat, sehen Tester es und bestätigen es hier Gerät für Gerät.') }}</p> }
+        @if (x.status === 'DRAFT' && x.channel !== 'RELEASE') { <p class="t-card t-quiet">{{ m.tester() ? t.l('Not with testers yet: once a build has published its files, testers see it and confirm it here device by device.', 'Noch nicht bei Testern: Sobald ein Build seine Dateien veröffentlicht hat, sehen Tester es und bestätigen es hier Gerät für Gerät.')
+          : t.l('Not published yet: once a build has published its files, it can be released here.', 'Noch nicht veröffentlicht: Sobald ein Build seine Dateien veröffentlicht hat, kann es hier freigegeben werden.') }}</p> }
         @if (app() && x.status === 'PUBLISHED' && x.channel !== 'RELEASE') {
           <section class="t-card a-gate">
             <h2>{{ t.l('Update channel', 'Update-Kanal') }}</h2>
@@ -126,7 +128,21 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
             <p class="t-quiet">{{ t.l('The same files move; nothing is built again.', 'Es wandern genau diese Dateien, nichts wird neu gebaut.') }}</p>
           </section>
         }
-        @if (x.channel === 'TESTING' && !app()) {
+        @if (x.channel === 'TESTING' && !app() && !m.tester()) {
+          <section class="t-card a-gate">
+            <h2>{{ t.l('Release', 'Freigabe') }}</h2>
+            <app-module-off [what]="t.l('What testers confirmed per device comes from the module', 'Was Tester je Gerät bestätigt haben, kommt vom Modul')" />
+            @if (x.status === 'PUBLISHED') {
+              <div class="a-buttons">
+                <button type="button" class="t-btn t-primary" [disabled]="!x.notes.trim() || waiting(x)" (click)="publish(x)">
+                  <i class="bi bi-rocket-takeoff" aria-hidden="true"></i> {{ sure() ? t.l('Really release to everyone?', 'Wirklich für alle freigeben?') : t.l('Release to everyone', 'Für alle freigeben') }}</button></div>
+              @if (!x.notes.trim()) { <p class="t-quiet">{{ t.l('Save a text first: people want to know what is new.', 'Zuerst einen Text speichern: man will wissen, was neu ist.') }}</p> }
+              @if (waiting(x)) { <p class="t-quiet">{{ t.l('A build is still arriving.', 'Ein Build kommt gerade noch an.') }}</p> }
+              <p class="t-quiet">{{ t.l('The same files go out; nothing is built again.', 'Es gehen genau diese Dateien raus, nichts wird neu gebaut.') }}</p>
+            }
+          </section>
+        }
+        @if (x.channel === 'TESTING' && !app() && m.tester()) {
           <section class="t-card t-gate a-gate" [class.ready]="ready() === rows().length">
             <h2>{{ t.l('Release', 'Freigabe') }}</h2>
             <div><strong>{{ ready() }}<small>/{{ rows().length }}</small></strong><span>{{ t.l('devices confirmed by testers', 'Geräte von Testern bestätigt') }} ({{ needed }}× {{ t.l('“works”', '„Läuft“') }})</span></div>
@@ -153,7 +169,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
           </section>
         }
 
-        @if (x.status === 'PUBLISHED' && x.channel !== 'RELEASE' && !app()) {
+        @if (x.status === 'PUBLISHED' && x.channel !== 'RELEASE' && !app() && m.tester()) {
           <section class="t-card t-warnbox" [class.active]="warning()">
             <h2><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> {{ t.l('Flight warning', 'Flugwarnung') }}</h2>
             @if (warning(); as w) {
@@ -170,7 +186,7 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
     </main>`,
 })
 export class AdminRelease {
-  readonly t = inject(TesterStore); readonly r = inject(ReleaseStore);
+  readonly t = inject(TesterStore); readonly r = inject(ReleaseStore); readonly m = inject(ModuleStore);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly here = inject(TeamHere);
@@ -227,7 +243,7 @@ export class AdminRelease {
   readonly steps = computed(() => {
     const x = this.release(); if (!x) return [];
     const n = x.channel === 'RELEASE' ? 3 : x.status === 'PUBLISHED' ? 2 : x.files.length || this.runs().length ? 1 : 0;
-    return [this.t.l('Planned', 'Geplant'), this.t.l('Building', 'Wird gebaut'), this.t.l('With testers', 'Bei Testern'), this.t.l('Released', 'Veröffentlicht')]
+    return [this.t.l('Planned', 'Geplant'), this.t.l('Building', 'Wird gebaut'), this.m.tester() || this.app() ? this.t.l('With testers', 'Bei Testern') : this.t.l('Testing', 'Testing'), this.t.l('Released', 'Veröffentlicht')]
       .map((label, i) => ({ id: i, label, on: i <= n, now: i === n }));
   });
 
@@ -238,7 +254,8 @@ export class AdminRelease {
     const files = x.files.filter(f => !f.trashed).length, last = this.runs()[0];
     const build = last ? { running: l('building now', 'baut gerade'), waiting: l('waiting', 'wartet'), ok: l('last build ok', 'letzter Build ok'), failed: l('last build failed', 'letzter Build fehlgeschlagen'), cancelled: l('cancelled', 'abgebrochen') }[runState(last)] : l('nothing built yet', 'noch nichts gebaut');
     const gate = this.app() ? { NIGHTLY: l('development channel', 'Kanal Entwicklung'), TESTING: l('testing channel', 'Kanal Testing'), RELEASE: l('for everyone', 'für alle') }[x.channel]
-      : x.channel === 'RELEASE' ? l('released', 'veröffentlicht') : x.status === 'DRAFT' ? l('not with testers yet', 'noch nicht bei Testern') : `${this.ready()}/${this.rows().length} ${l('devices confirmed', 'Geräte bestätigt')}`;
+      : x.channel === 'RELEASE' ? l('released', 'veröffentlicht') : !this.m.tester() ? (x.status === 'DRAFT' ? l('not published yet', 'noch nicht veröffentlicht') : l('ready to release', 'bereit zur Freigabe'))
+      : x.status === 'DRAFT' ? l('not with testers yet', 'noch nicht bei Testern') : `${this.ready()}/${this.rows().length} ${l('devices confirmed', 'Geräte bestätigt')}`;
     return [
       { id: 'overview', icon: 'bi-info-circle', label: l('Overview', 'Überblick'), state: '', count: 0 },
       { id: 'notes', icon: 'bi-journal-text', label: l('Text', 'Text'), state: x.notes.trim() ? l('written', 'geschrieben') : l('still empty', 'noch leer'), count: 0 },
@@ -256,14 +273,16 @@ export class AdminRelease {
       text: l('Planned, nothing is built. Write down what will be new; start a build when the code is ready – or a CI build with this version arrives by itself.',
         'Geplant, es ist nichts gebaut. Schreib auf, was neu sein wird; starte einen Build, wenn der Code so weit ist – oder ein CI-Build mit dieser Version kommt von selbst an.'),
       go: [{ tab: 'notes', label: l('Write the text', 'Text schreiben') }, { tab: 'builds', label: l('Build', 'Bauen') }] };
-    if (x.status === 'DRAFT') return { text: l('Being built. Testers see it once a build has published its files.', 'Wird gebaut. Tester sehen es, sobald ein Build seine Dateien veröffentlicht hat.'), go: [{ tab: 'builds', label: 'Builds' }] };
+    if (x.status === 'DRAFT') return { text: this.m.tester() || this.app() ? l('Being built. Testers see it once a build has published its files.', 'Wird gebaut. Tester sehen es, sobald ein Build seine Dateien veröffentlicht hat.')
+      : l('Being built. It can be released once a build has published its files.', 'Wird gebaut. Freigeben lässt es sich, sobald ein Build seine Dateien veröffentlicht hat.'), go: [{ tab: 'builds', label: 'Builds' }] };
     if (this.app()) return { text: l('With testers in the update channel. Release it to everyone when it holds up.', 'Bei Testern im Update-Kanal. Für alle freigeben, wenn es sich bewährt.'), go: [{ tab: 'gate', label: l('Release', 'Freigabe') }] };
+    if (!this.m.tester()) return { text: l('In testing. Release it to everyone when it holds up.', 'Im Testing. Für alle freigeben, wenn es sich bewährt.'), go: [{ tab: 'gate', label: l('Release', 'Freigabe') }] };
     return { text: this.ready() === this.rows().length ? l('Every device is confirmed: it can go out.', 'Alle Geräte sind bestätigt: es kann raus.')
       : `${l('With testers', 'Bei Testern')}: ${this.ready()}/${this.rows().length} ${l('devices confirmed', 'Geräte bestätigt')}.`, go: [{ tab: 'gate', label: l('Release', 'Freigabe') }] };
   });
   tv(x: Release): string { return testerVersion(x.version); }
   // Testers' warnings name image versions only; an app with the same version number has none
-  readonly warning = computed(() => { const x = this.release(); return x && !this.app() ? this.t.s().warnings[testerVersion(x.version)] : undefined; });
+  readonly warning = computed(() => { const x = this.release(); return x && !this.app() && this.m.tester() ? this.t.s().warnings[testerVersion(x.version)] : undefined; });
   warn(event: Event, x: Release, why: string): void {
     event.preventDefault();
     if (!why.trim()) return;
@@ -332,14 +351,14 @@ export class AdminRelease {
     this.drafting.set(true);
     const from = await this.r.notesDraft(x.id);
     this.drafting.set(false);
-    const app = this.app();
+    const app = this.app() || !this.m.tester();
     const done = app ? [] : this.t.all().filter(p => p.fixIn === x.version && this.t.queue(p) === 'done');
     const known = app ? [] : this.t.all().filter(p => this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && (p.block || p.flight || p.harm === 'unusable' || p.harm === 'flight'));
     const devices = [...new Set(x.files.filter(f => !f.trashed && f.device).map(f => f.device!))];
     const parts = [`## ${this.info().name} ${x.version}${x.title ? ' – ' + x.title : ''}`, ''];
     if (done.length) parts.push(`### ${this.t.l('Fixed, confirmed by testers', 'Behoben, von Testern bestätigt')}`, '', ...done.map(p => `- ${this.t.t(p.text)}`), '');
     if (known.length) parts.push(`### ${this.t.l('Known problems', 'Bekannte Probleme')}`, '', ...known.map(p => `- ${this.t.t(p.text)} (${p.devices.join(', ')})`), '');
-    if (devices.length && !app) parts.push(`### ${this.t.l('Images for', 'Images für')}`, '', devices.join(', '), '');
+    if (devices.length && !this.app()) parts.push(`### ${this.t.l('Images for', 'Images für')}`, '', devices.join(', '), '');
     if (from?.markdown) parts.push(`### ${this.t.l('Changes', 'Änderungen')}`, '', from.markdown.replace(/^### /gm, '#### '), '');
     const text = parts.join('\n').trim() + '\n';
     this.notes.set(this.notes().trim() ? `${this.notes().trimEnd()}\n\n${text}` : text);
@@ -350,7 +369,11 @@ export class AdminRelease {
   async publish(x: Release): Promise<void> {
     if (!this.sure()) { this.sure.set(true); return; }
     this.sure.set(false);
-    await this.r.promote(x.id, 'RELEASE', !this.app() && this.ready() < this.rows().length ? this.reason().trim() : undefined);
+    // The tester module may have been switched on elsewhere: then confirmations count again
+    const off = !this.m.tester();
+    await this.m.refresh();
+    if (off && this.m.tester() && !this.app()) return;
+    await this.r.promote(x.id, 'RELEASE', !this.app() && this.m.tester() && this.ready() < this.rows().length ? this.reason().trim() : undefined);
   }
   async move(x: Release, channel: 'TESTING'): Promise<void> { await this.r.promote(x.id, channel); }
   async remove(x: Release): Promise<void> {

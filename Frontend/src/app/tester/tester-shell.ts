@@ -9,6 +9,7 @@ import { PLACES, Place, WORLDS, placeOf } from './tester-places';
 import { Crumb, TeamHere } from './team/team-here';
 import { TeamJump } from './team/team-jump';
 import { TesterStore } from './tester-store';
+import { ModuleStore } from './modules';
 
 @Component({
   selector: 'app-tester-shell',
@@ -60,7 +61,7 @@ import { TesterStore } from './tester-store';
             @if (!sub() && !hereShown()) { <p class="t-hintline">{{ store.t(place().hint) }}</p> }
           </header>
         }
-        @if (place().world === 'tester' && ready() && store.alarm(); as a) {
+        @if (place().world === 'tester' && ready() && modules.tester() && store.alarm(); as a) {
           <section class="t-alarm" role="alert"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i><div><h2>{{ store.l('Do not fly with', 'Nicht fliegen mit') }} {{ store.inline(a.version) }}</h2><p>{{ a.text }}</p></div>
             @if (store.best().id !== a.version) { <a class="t-btn" routerLink="/test" [queryParams]="{ view: 'version' }">{{ store.l('Switch to', 'Wechseln zu') }} {{ store.inline(store.best().id) }}</a> }</section>
         }
@@ -70,7 +71,7 @@ import { TesterStore } from './tester-store';
           @else if (store.live.problem() === 'offline') { <span role="status"><i class="bi bi-cloud-slash" aria-hidden="true"></i> {{ store.l('No connection. We will send it later.', 'Keine Verbindung. Wird später gesendet.') }}</span> }
           @else if (store.live.problem() === 'refused') { <span role="alert">{{ store.l('Something could not be saved. Please tell the team.', 'Etwas konnte nicht gespeichert werden. Bitte sag dem Team Bescheid.') }}</span> }
           @if (place().world === 'tester' || !nav()) { <button type="button" (click)="store.set({ lang: store.s().lang === 'de' ? 'en' : 'de' })">{{ store.s().lang === 'de' ? 'English' : 'Deutsch' }}</button> }
-          @if (place().world === 'tester' && store.s().name) {
+          @if (place().world === 'tester' && store.s().name && modules.tester()) {
             @if (sure()) {
               <span class="t-sure" role="alert">{{ store.l('Delete all your setups and reports?', 'Alle deine Aufbauten und Meldungen löschen?') }}
                 <button type="button" class="t-danger" (click)="restart()">{{ store.l('Yes, delete', 'Ja, löschen') }}</button>
@@ -85,6 +86,7 @@ import { TesterStore } from './tester-store';
 export class TesterShell {
   readonly store = inject(TesterStore);
   readonly admin = inject(AdminStore);
+  readonly modules = inject(ModuleStore);
   private readonly router = inject(Router);
   private readonly here$ = inject(TeamHere);
   private readonly url = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => e.urlAfterRedirects)), { initialValue: this.router.url });
@@ -94,19 +96,19 @@ export class TesterShell {
   /** Testers see no other areas; the team sees Team, and Admin once an Igor admin is signed in. */
   readonly worlds = computed(() => {
     const team = !LIVE || this.store.live.team() || this.admin.signedIn();
-    return !team ? [] : WORLDS.filter(w => w.id !== 'admin' || this.pages('admin').length);
+    return !team ? [] : WORLDS.filter(w => (!w.module || this.modules.on(w.module)) && (w.id !== 'admin' || this.pages('admin').length));
   });
   /** Admin pages need an Igor sign-in; in the demo everything shows */
   private readonly isAdmin = computed(() => !LIVE || this.admin.signedIn());
   private readonly here = computed(() => placeOf(this.url()));
   readonly place = computed(() => this.here().place);
   readonly sub = computed(() => this.here().sub);
-  readonly nav = computed(() => this.place().world !== 'tester' ? !this.url().startsWith('/test/admin/login') : this.ready() || this.worlds().length > 1);
+  readonly nav = computed(() => this.place().world !== 'tester' ? !this.url().startsWith('/test/admin/login') : (this.ready() && this.modules.tester()) || this.worlds().length > 1);
   /** The tester has a name and a setup; before that the tester pages only lead to the first steps */
   readonly ready = computed(() => !!this.store.s().name && this.store.s().setups.length > 0);
   /** The pages of an area that someone may open; views below a page stay out of the side bar */
   private pages(world: string): Place[] {
-    return PLACES.filter(p => p.world === world && !p.parent && (LIVE || !p.live) && (!p.admin || this.isAdmin()) && (!p.manage || (this.admin.me(), this.admin.canManage())));
+    return PLACES.filter(p => p.world === world && !p.parent && (LIVE || !p.live) && (!p.module || this.modules.on(p.module)) && (!p.admin || this.isAdmin()) && (!p.manage || (this.admin.me(), this.admin.canManage())));
   }
   readonly items = computed(() => { this.admin.me(); return this.pages(this.place().world); });
   /** The page lit in the side bar: a view below a page lights that page */
@@ -128,7 +130,7 @@ export class TesterShell {
   /** Shown in the header: only when the page itself has no name for it */
   readonly hereShown = computed(() => !!this.named());
 
-  count(p: Place): number { return p.link === '/test' ? this.store.openMissions() : p.link === '/test/team/problems' ? this.store.all().filter(x => this.store.queue(x) === 'todo').length : 0; }
+  count(p: Place): number { return !this.modules.tester() ? 0 : p.link === '/test' ? this.store.openMissions() : p.link === '/test/team/problems' ? this.store.all().filter(x => this.store.queue(x) === 'todo').length : 0; }
   readonly who = computed(() => this.admin.me()?.username ?? (LIVE ? 'Team' : 'Demo'));
   readonly role = computed(() => { const r = this.admin.me()?.roles ?? []; return r.includes('OWNER') ? 'Owner' : r.includes('ADMIN') ? 'Admin' : r.length ? r[0] : ''; });
   /** What can be made from anywhere */
@@ -138,6 +140,7 @@ export class TesterShell {
       { label: l('Plan a release', 'Release planen'), icon: 'bi-box-seam', link: '/test/team/releases', query: { plan: '1' } },
       { label: l('Release line', 'Release-Linie'), icon: 'bi-signpost-split', link: '/test/team/lines', query: { new: '1' } },
       { label: l('Upload a file', 'Datei hochladen'), icon: 'bi-upload', link: '/test/team/downloads', query: { upload: '1' } });
+    if (!this.modules.tester()) return out;
     out.push({ label: l('Problem', 'Problem'), icon: 'bi-exclamation-triangle', link: '/test/team/problems/new' },
       { label: l('Request to testers', 'Auftrag an Tester'), icon: 'bi-crosshair', link: '/test/team/tests' });
     if (LIVE) out.push({ label: l('Invite testers', 'Tester einladen'), icon: 'bi-person-plus', link: '/test/admin/testers' });

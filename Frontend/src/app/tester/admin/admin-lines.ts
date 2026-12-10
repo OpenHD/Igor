@@ -4,6 +4,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
+import { ModuleStore } from '../modules';
 import { TeamHere } from '../team/team-here';
 import { ReleasesNav } from './releases-nav';
 import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, compareVersions, productOf } from './release-store';
@@ -76,7 +77,7 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
             <div><dt>{{ t.l('Released', 'Veröffentlicht') }}</dt><dd class="a-mono">{{ l.latest.RELEASE ?? '–' }}</dd></div>
             <div><dt>{{ t.l('In testing', 'Im Test') }}</dt><dd class="a-mono">{{ l.latest.TESTING ?? '–' }}</dd></div>
             <div><dt>{{ t.l('Newest dev build', 'Neuester Dev-Build') }}</dt><dd class="a-mono">{{ l.latest.NIGHTLY ?? '–' }}</dd></div>
-            <div><dt>{{ t.l('Open problems', 'Offene Probleme') }}</dt><dd>@if (product() === images) { {{ open().length }}@if (blocking()) { · <b class="a-block">{{ blocking() }} {{ t.l('block the release', 'blockieren die Freigabe') }}</b> } } @else { – }</dd></div>
+            @if (m.tester()) { <div><dt>{{ t.l('Open problems', 'Offene Probleme') }}</dt><dd>@if (product() === images) { {{ open().length }}@if (blocking()) { · <b class="a-block">{{ blocking() }} {{ t.l('block the release', 'blockieren die Freigabe') }}</b> } } @else { – }</dd></div> }
           </dl>
         </section>
         @if (backports().length) {
@@ -133,7 +134,7 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
   `],
 })
 export class AdminLines {
-  readonly t = inject(TesterStore); readonly r = inject(ReleaseStore);
+  readonly t = inject(TesterStore); readonly r = inject(ReleaseStore); readonly m = inject(ModuleStore);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   readonly images = IMAGES;
@@ -175,9 +176,9 @@ export class AdminLines {
   readonly loose = computed(() => this.mine().filter(x => !x.line));
   readonly looseText = computed(() => this.loose().slice(0, 6).map(x => x.version).join(', ') + (this.loose().length > 6 ? ' …' : ''));
   /** Problems of testers: open ones in this line's devices, and fixes made elsewhere that still have to come here */
-  readonly open = computed(() => this.t.all().filter(p => this.needsHere(p) || this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && this.belongs(p)));
+  readonly open = computed(() => !this.m.tester() ? [] : this.t.all().filter(p => this.needsHere(p) || this.t.queue(p) !== 'done' && this.t.queue(p) !== 'later' && this.belongs(p)));
   readonly blocking = computed(() => this.open().filter(p => p.block).length);
-  readonly backports = computed(() => { const l = this.line(); return l ? this.t.all().filter(p => p.lines?.[l.slug]?.state === 'needed') : []; });
+  readonly backports = computed(() => { const l = this.line(); return l && this.m.tester() ? this.t.all().filter(p => p.lines?.[l.slug]?.state === 'needed') : []; });
   /** A problem is about the line its fix is in; one without a fix about the line in development */
   private belongs(p: { fixIn?: string; lines?: Record<string, { state: string }> }): boolean {
     const l = this.line();

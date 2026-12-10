@@ -1,5 +1,6 @@
-import { Injectable, inject, isDevMode, signal } from '@angular/core';
+import { Injectable, effect, inject, isDevMode, signal, untracked } from '@angular/core';
 import { ConfigService } from '../services/config.service';
+import { ModuleStore } from './modules';
 import { Attachment, Line, Version, goLive, setLines } from './tester-data';
 import type { State } from './tester-store';
 import { Entry, Kind, TEAM_KINDS, entriesOf, splitKey, teamState, without } from './tester-sync';
@@ -35,6 +36,7 @@ const write = (key: string, value: string): void => { try { value ? localStorage
 @Injectable({ providedIn: 'root' })
 export class TesterLive {
   private readonly config = inject(ConfigService);
+  private readonly modules = inject(ModuleStore);
   /** What other testers said. */
   readonly others = signal<Entry[]>([]);
   /** Logged in to Igor as an admin. */
@@ -54,17 +56,31 @@ export class TesterLive {
   private queue: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
 
+  constructor() {
+    // Switched on again (here or by another owner): connect, and take the versions and lines as they are now
+    let was = this.modules.tester();
+    effect(() => {
+      const on = this.modules.tester();
+      if (on && !was && LIVE) untracked(() => void this.start().then(() => Promise.all([this.refreshVersions(), this.refresh()])));
+      was = on;
+    });
+  }
+
   connect(store: Connected): void { this.store = store; }
-  /** Once, before the first page is shown. */
-  start(): Promise<void> { return this.started ??= LIVE ? this.begin() : Promise.resolve(); }
+  /** Once, before the first page is shown; with the tester module off only once it is switched on */
+  start(): Promise<void> {
+    if (!LIVE) return Promise.resolve();
+    if (!this.modules.tester()) return Promise.resolve();
+    return this.started ??= this.begin();
+  }
   private async begin(): Promise<void> {
     this.loadSent();
     await Promise.all([this.versions(), this.lineList(), this.refresh()]);
-    setInterval(() => document.visibilityState === 'visible' && this.refresh(), 30_000);
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
+    setInterval(() => document.visibilityState === 'visible' && this.modules.tester() && this.refresh(), 30_000);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.modules.tester() && this.refresh());
   }
   /** After a change of the lines in the admin pages: versions and lines again, without reloading the page */
-  refreshVersions(): Promise<void> { return LIVE ? Promise.all([this.versions(), this.lineList()]).then(() => undefined) : Promise.resolve(); }
+  refreshVersions(): Promise<void> { return LIVE && this.modules.tester() ? Promise.all([this.versions(), this.lineList()]).then(() => undefined) : Promise.resolve(); }
   private async lineList(): Promise<void> {
     try { const r = await this.call('GET', '/tester/lines'); if (r.ok) write(LINES, JSON.stringify(await r.json())); } catch { /* the last known ones */ }
     try { setLines(JSON.parse(read(LINES) || '[]') as Line[]); } catch { /* none yet */ }
@@ -117,7 +133,7 @@ export class TesterLive {
   /** One after the other. */
   private run<T>(job: () => Promise<T>): Promise<T> { const next = this.queue.then(job, job); this.queue = next.catch(() => undefined); return next; }
   /** Something has changed here. */
-  changed(): void { clearTimeout(this.timer); this.timer = setTimeout(() => this.run(() => this.flush()), 300); }
+  changed(): void { if (LIVE && !this.modules.tester()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.run(() => this.flush()), 300); }
   refresh(): Promise<void> { return this.run(() => this.fetchAll()); }
 
   private pending(): [string, string | null][] {
@@ -133,6 +149,8 @@ export class TesterLive {
         r = body === null ? await this.call('DELETE', `${base}?${new URLSearchParams({ kind, ref })}`) : await this.call('PUT', base, { kind, ref, body: JSON.parse(body) });
       } catch { this.problem.set('offline'); return false; }
       if (r.status === 401 || r.status === 403 && this.byTeam(key)) { this.denied(this.byTeam(key)); return false; }
+      // Switched off meanwhile: Igor did not take it, so it waits here until the module is on again
+      if (r.status === 404 && await this.moduleOff(r)) return false;
       if (r.status === 429 || r.status >= 500) { this.problem.set('offline'); return false; }
       // Anything else will not get better by trying again.
       if (!r.ok) { console.warn('Igor refused', key, r.status); this.problem.set('refused'); }
@@ -142,17 +160,25 @@ export class TesterLive {
     }
     return true;
   }
+  private async moduleOff(r: Response): Promise<boolean> {
+    try { if ((await r.clone().json())?.error !== 'module_off') return false; } catch { return false; }
+    this.modules.switchedOff('tester');
+    return true;
+  }
   private denied(team: boolean): void {
     if (team) { this.team.set(false); return; }
     // Removed by the team
     this.forget(); this.others.set([]); this.store!.removed();
   }
   private async fetchAll(): Promise<void> {
+    // Off: nothing is sent or read; what was written waits here
+    if (LIVE && !this.modules.tester()) return;
     if (!await this.flush()) return;
     let all: Entry[] | undefined;
     try {
       if (read('auth_token')) {
         const r = await this.call('GET', '/tester-team/entries');
+        if (r.status === 404 && await this.moduleOff(r)) return;
         // Only a refusal says "not team"; a failure (e.g. 503) leaves it open until Igor answers again
         if (r.ok || r.status === 401 || r.status === 403) { this.team.set(r.ok); this.teamUnknown.set(false); }
         else { this.teamUnknown.set(true); this.problem.set('offline'); }
@@ -160,6 +186,7 @@ export class TesterLive {
       } else { this.team.set(false); this.teamUnknown.set(false); }
       if (!all && this.token) {
         const r = await this.call('GET', '/tester/entries');
+        if (r.status === 404 && await this.moduleOff(r)) return;
         if (r.status === 401) { this.denied(false); return; }
         if (r.ok) all = await r.json();
       }

@@ -6,6 +6,7 @@ import { ReleaseStore, productOf } from '../admin/release-store';
 import { LIVE } from '../tester-live';
 import { PLACES } from '../tester-places';
 import { TesterStore } from '../tester-store';
+import { ModuleStore } from '../modules';
 
 interface Hit { kind: string; icon: string; label: string; hint: string; link: string; query?: Record<string, string>; }
 
@@ -37,6 +38,7 @@ export class TeamJump {
   private readonly r = inject(ReleaseStore);
   private readonly c = inject(CatalogStore);
   private readonly admin = inject(AdminStore);
+  readonly modules = inject(ModuleStore);
   private readonly router = inject(Router);
   private readonly box = viewChild<ElementRef<HTMLInputElement>>('box');
   readonly q = signal(''); readonly at = signal(0); readonly open = signal(false);
@@ -61,7 +63,7 @@ export class TeamJump {
     const fits = (...s: (string | null | undefined)[]) => { const all = s.filter(Boolean).join(' ').toLowerCase(); return words.every(w => all.includes(w)); };
     const out: Hit[] = [];
     const admin = !LIVE || this.admin.signedIn();
-    for (const p of PLACES.filter(p => p.world === 'team' && (admin || !p.admin) && (LIVE || !p.live)))
+    for (const p of PLACES.filter(p => p.world === 'team' && (admin || !p.admin) && (LIVE || !p.live) && (!p.module || this.modules.on(p.module))))
       if (fits(this.t.t(p.label), this.t.t(p.hint))) out.push({ kind: this.t.l('Page', 'Seite'), icon: p.icon, label: this.t.t(p.label), hint: this.t.t(p.hint), link: p.link });
     if (admin) {
       for (const l of this.r.lines()) if (fits(l.name, l.slug, l.branch, 'line linie')) out.push({ kind: this.t.l('Release line', 'Release-Linie'), icon: 'bi-signpost-split', label: l.name, hint: l.branch ?? '', link: `/test/team/lines/${l.id}` });
@@ -71,7 +73,7 @@ export class TeamJump {
       }
       for (const d of this.c.devices()) if (fits(d.name, d.slug, d.manufacturerName)) out.push({ kind: this.t.l('Device', 'Gerät'), icon: 'bi-cpu', label: d.name, hint: d.manufacturerName, link: '/test/team/downloads', query: { device: d.slug } });
     }
-    for (const p of this.t.all()) if (fits(this.t.t(p.text), p.devices.join(' '), p.id)) out.push({ kind: this.t.l('Problem', 'Problem'), icon: 'bi-exclamation-triangle', label: this.t.t(p.text), hint: p.devices.join(', '), link: `/test/team/problems/${p.id}` });
+    if (this.modules.tester()) for (const p of this.t.all()) if (fits(this.t.t(p.text), p.devices.join(' '), p.id)) out.push({ kind: this.t.l('Problem', 'Problem'), icon: 'bi-exclamation-triangle', label: this.t.t(p.text), hint: p.devices.join(', '), link: `/test/team/problems/${p.id}` });
     return out.slice(0, 12);
   });
 
