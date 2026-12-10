@@ -170,7 +170,10 @@ class IntegrationService(
 
     fun status(): AppStatus {
         val (at, event) = app.lastWebhook()
-        val base = publicUrl.trimEnd('/')
+        // Without IGOR_PUBLIC_URL: the address this page was opened with
+        val base = publicUrl.trimEnd('/').ifBlank {
+            runCatching { org.springframework.web.servlet.support.ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString() }.getOrDefault("")
+        }
         var problem: String? = null
         val info = if (app.configured) runCatching { app.info() }.onFailure { problem = "GitHub: ${it.message}" }.getOrNull() else null
         val inst = if (info != null) runCatching { app.installation() }.onFailure { problem = "GitHub: ${it.message}" }.getOrNull() else null
