@@ -1,5 +1,6 @@
 import { Injectable, inject, isDevMode, signal } from '@angular/core';
 import { ConfigService } from '../services/config.service';
+import { ModuleStore } from './modules';
 import { Attachment, Line, Version, goLive, setLines } from './tester-data';
 import type { State } from './tester-store';
 import { Entry, Kind, TEAM_KINDS, entriesOf, splitKey, teamState, without } from './tester-sync';
@@ -29,6 +30,7 @@ const write = (key: string, value: string): void => { try { value ? localStorage
 @Injectable({ providedIn: 'root' })
 export class TesterLive {
   private readonly config = inject(ConfigService);
+  private readonly modules = inject(ModuleStore);
   /** What other testers said. */
   readonly others = signal<Entry[]>([]);
   /** Logged in to Igor as an admin. */
@@ -49,16 +51,20 @@ export class TesterLive {
   private timer?: ReturnType<typeof setTimeout>;
 
   connect(store: Connected): void { this.store = store; }
-  /** Once, before the first page is shown. */
-  start(): Promise<void> { return this.started ??= LIVE ? this.begin() : Promise.resolve(); }
+  /** Once, before the first page is shown; with the tester module off only once it is switched on */
+  start(): Promise<void> {
+    if (!LIVE) return Promise.resolve();
+    if (!this.modules.tester()) return Promise.resolve();
+    return this.started ??= this.begin();
+  }
   private async begin(): Promise<void> {
     this.loadSent();
     await Promise.all([this.versions(), this.lineList(), this.refresh()]);
-    setInterval(() => document.visibilityState === 'visible' && this.refresh(), 30_000);
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.refresh());
+    setInterval(() => document.visibilityState === 'visible' && this.modules.tester() && this.refresh(), 30_000);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.modules.tester() && this.refresh());
   }
   /** After a change of the lines in the admin pages: versions and lines again, without reloading the page */
-  refreshVersions(): Promise<void> { return LIVE ? Promise.all([this.versions(), this.lineList()]).then(() => undefined) : Promise.resolve(); }
+  refreshVersions(): Promise<void> { return LIVE && this.modules.tester() ? Promise.all([this.versions(), this.lineList()]).then(() => undefined) : Promise.resolve(); }
   private async lineList(): Promise<void> {
     try { const r = await this.call('GET', '/tester/lines'); if (r.ok) write(LINES, JSON.stringify(await r.json())); } catch { /* the last known ones */ }
     try { setLines(JSON.parse(read(LINES) || '[]') as Line[]); } catch { /* none yet */ }
@@ -111,7 +117,7 @@ export class TesterLive {
   /** One after the other. */
   private run<T>(job: () => Promise<T>): Promise<T> { const next = this.queue.then(job, job); this.queue = next.catch(() => undefined); return next; }
   /** Something has changed here. */
-  changed(): void { clearTimeout(this.timer); this.timer = setTimeout(() => this.run(() => this.flush()), 300); }
+  changed(): void { if (LIVE && !this.modules.tester()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.run(() => this.flush()), 300); }
   refresh(): Promise<void> { return this.run(() => this.fetchAll()); }
 
   private pending(): [string, string | null][] {

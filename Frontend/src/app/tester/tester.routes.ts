@@ -36,19 +36,21 @@ import { TeamTasks } from './team/team-tasks';
 import { TeamValues } from './team/team-values';
 import { joinedGuard, namedGuard, newGuestGuard, startGuard, teamGuard } from './tester-store';
 import { TeamTesters } from './team/team-testers';
+import { ModuleOffPage, moduleGuard } from './modules';
+import { AdminModules } from './admin/admin-modules';
 
 export const testerRoutes: Routes = [{
   path: '', title: 'OpenHD Test', component: TesterShell, canActivate: [startGuard], children: [
-    { path: '', pathMatch: 'full', component: TesterHome, canActivate: [joinedGuard] },
-    { path: 'join', component: TesterJoin, canActivate: [newGuestGuard] },
-    { path: 'join/:code', component: TesterJoin, canActivate: [newGuestGuard] },
-    { path: 'setups', component: TesterSetups, canActivate: [joinedGuard] },
-    { path: 'setups/:id', component: TesterSetupEdit, canActivate: [namedGuard] },
-    { path: 'problems', component: TesterProblems, canActivate: [joinedGuard] },
-    { path: 'problems/new', component: TesterProblem, canActivate: [joinedGuard] },
-    { path: 'problems/:id/edit', component: TesterProblem, canActivate: [joinedGuard] },
-    { path: 'problems/:id', component: TesterThread, canActivate: [joinedGuard] },
-    { path: 'measure', component: TesterMeasure, canActivate: [joinedGuard] },
+    { path: '', pathMatch: 'full', component: TesterHome, canActivate: [moduleGuard('tester'), joinedGuard] },
+    { path: 'join', component: TesterJoin, canActivate: [moduleGuard('tester'), newGuestGuard] },
+    { path: 'join/:code', component: TesterJoin, canActivate: [moduleGuard('tester'), newGuestGuard] },
+    { path: 'setups', component: TesterSetups, canActivate: [moduleGuard('tester'), joinedGuard] },
+    { path: 'setups/:id', component: TesterSetupEdit, canActivate: [moduleGuard('tester'), namedGuard] },
+    { path: 'problems', component: TesterProblems, canActivate: [moduleGuard('tester'), joinedGuard] },
+    { path: 'problems/new', component: TesterProblem, canActivate: [moduleGuard('tester'), joinedGuard] },
+    { path: 'problems/:id/edit', component: TesterProblem, canActivate: [moduleGuard('tester'), joinedGuard] },
+    { path: 'problems/:id', component: TesterThread, canActivate: [moduleGuard('tester'), joinedGuard] },
+    { path: 'measure', component: TesterMeasure, canActivate: [moduleGuard('tester'), joinedGuard] },
     // The team: by things, like GitHub
     { path: 'team', pathMatch: 'full', component: TeamOverview, canActivate: [teamGuard] },
     { path: 'team/releases', component: AdminReleases, canActivate: [adminGuard] },
@@ -56,11 +58,11 @@ export const testerRoutes: Routes = [{
     { path: 'team/lines', component: AdminLines, canActivate: [adminGuard] },
     { path: 'team/lines/:id', component: AdminLines, canActivate: [adminGuard] },
     { path: 'team/downloads', component: AdminCatalog, canActivate: [adminGuard] },
-    { path: 'team/problems', component: TeamProblems, canActivate: [teamGuard] },
-    { path: 'team/problems/new', component: TeamProblemEdit, canActivate: [teamGuard] },
-    { path: 'team/problems/:id/edit', component: TeamProblemEdit, canActivate: [teamGuard] },
-    { path: 'team/problems/:id', component: TeamProblems, canActivate: [teamGuard] },
-    { path: 'team/tests', component: TeamTests, canActivate: [teamGuard], children: [
+    { path: 'team/problems', component: TeamProblems, canActivate: [moduleGuard('tester'), teamGuard] },
+    { path: 'team/problems/new', component: TeamProblemEdit, canActivate: [moduleGuard('tester'), teamGuard] },
+    { path: 'team/problems/:id/edit', component: TeamProblemEdit, canActivate: [moduleGuard('tester'), teamGuard] },
+    { path: 'team/problems/:id', component: TeamProblems, canActivate: [moduleGuard('tester'), teamGuard] },
+    { path: 'team/tests', component: TeamTests, canActivate: [moduleGuard('tester'), teamGuard], children: [
       { path: '', component: TeamTasks },
       { path: 'results', component: TeamValues },
     ] },
@@ -72,7 +74,9 @@ export const testerRoutes: Routes = [{
     { path: 'admin/storage', component: AdminStorage, canActivate: [adminGuard] },
     { path: 'admin/retention', component: AdminRules, canActivate: [adminGuard] },
     { path: 'admin/ci', component: AdminCi, canActivate: [adminGuard] },
-    { path: 'admin/testers', component: TeamTesters, canActivate: [teamGuard] },
+    { path: 'admin/testers', component: TeamTesters, canActivate: [moduleGuard('tester'), teamGuard] },
+    { path: 'off', component: ModuleOffPage },
+    { path: 'admin/modules', component: AdminModules, canActivate: [adminGuard, usersGuard] },
     { path: 'admin/users', component: AdminUsers, canActivate: [adminGuard, usersGuard] },
     { path: 'admin/github', component: AdminGithub, canActivate: [adminGuard] },
     { path: 'admin/images', component: AdminImages, canActivate: [adminGuard] },

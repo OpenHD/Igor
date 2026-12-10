@@ -6,8 +6,8 @@ import org.openhdfpv.angularbackend.release.*
 import org.openhdfpv.angularbackend.requeststats.LogRequest
 import org.openhdfpv.angularbackend.storage.StorageRole
 import org.openhdfpv.angularbackend.storage.StorageService
-import org.openhdfpv.angularbackend.tester.TesterController
-import org.openhdfpv.angularbackend.tester.TesterService
+import org.openhdfpv.angularbackend.modules.PrereleaseAccess
+import org.openhdfpv.angularbackend.modules.Prereleases
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.http.HttpStatus
@@ -231,18 +231,18 @@ class DefaultApps(private val apps: AppRepository, private val service: AppServi
 
 /** For the download page of an app, for apps that look for updates, and for CI; changing only for admins */
 @RestController
-class AppController(private val feed: AppFeed, private val service: AppService, private val testers: TesterService) {
+class AppController(private val feed: AppFeed, private val service: AppService, private val prereleases: Prereleases) {
     @GetMapping("/api/apps")
     fun list() = service.all().map { AppView(it) }
 
     @LogRequest(type = "LIST", origin = "AppFeed", description = "App updates")
     @GetMapping("/api/apps/{product}")
     fun feed(@PathVariable product: String, @RequestParam(required = false) channel: String?, @RequestParam(required = false) line: String?,
-             @RequestHeader(TesterController.HEADER, required = false) token: String?): AppFeedView {
+             @RequestHeader(PrereleaseAccess.HEADER, required = false) token: String?): AppFeedView {
         val app = service.all().firstOrNull { it.slug == product } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No such app")
         val wanted = if (channel == null) Channel.RELEASE else AppFeed.channelOf(channel)
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "channel is stable, testing or development")
-        val tester = token?.let { try { testers.tester(it) } catch (e: Exception) { null } } != null
+        val tester = prereleases.who(token) != null
         // Without an invitation the answer is for stable; its channel field says so
         return feed.feed(app.slug, tester, ServletUriComponentsBuilder.fromCurrentContextPath().toUriString(), wanted, line = line?.takeIf { it.isNotBlank() })
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, if (line.isNullOrBlank()) "${app.name} has no released version yet" else "${app.name} has no version in the line $line")

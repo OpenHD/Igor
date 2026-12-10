@@ -2,6 +2,8 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { Line, LineFix, LINES, lines, linesChanged, Attachment, Detail, DETAILS, Draft, Harm, Task, TASKS, TASK_ANSWERS, EXAMPLE_USE, WORKS_NEEDED, DEVICES, TeamState, age, atLeast, BENCHMARKS, Area, BUILT_IN, CONFIRMATIONS, Group, STATUSES, Status, Benchmark, EXAMPLE_CAMERA, NONE, PICTURES, UNKNOWN, EXAMPLE_HARDWARE, EXAMPLE_RADIO, Lang, PROBLEMS, PARTS, POSTS, PostKind, Problem, Radio, Setup, Snapshot, Station, Text, VERSIONS, hardwareKey, modulesText } from './tester-data';
 import { LIVE, TesterLive } from './tester-live';
+import { ModuleStore } from './modules';
+import { AdminStore } from './admin/admin-store';
 import { Entry, Kind, keyOf, newId, timeOf } from './tester-sync';
 
 interface Report { id: string; used: Snapshot; /** The same with other setups. */ also?: Snapshot[]; area: Area; areas?: Area[]; text: string; file: string; flight?: boolean; harm?: Harm | ''; details?: Detail[]; files?: Attachment[]; }
@@ -421,8 +423,17 @@ export class TesterStore {
 }
 
 /** Before the first page: the real versions and what others said. */
-export const startGuard: CanActivateFn = () => { inject(TesterStore); return inject(TesterLive).start().then(() => true); };
-export const teamGuard: CanActivateFn = (_, state) => !LIVE || inject(TesterLive).team() || inject(TesterLive).teamUnknown() || inject(Router).createUrlTree(['/test/admin/login'], { queryParams: { next: state.url } });
+export const startGuard: CanActivateFn = async () => {
+  inject(TesterStore); const live = inject(TesterLive);
+  await inject(ModuleStore).load();
+  await live.start();
+  return true;
+};
+/** The team: known from the tester module, or without it from the sign-in to Igor (the team is Igor's admins) */
+export const teamGuard: CanActivateFn = (_, state) => {
+  const live = inject(TesterLive), team = inject(ModuleStore).tester() ? live.team() || live.teamUnknown() : inject(AdminStore).signedIn();
+  return !LIVE || team || inject(Router).createUrlTree(['/test/admin/login'], { queryParams: { next: state.url } });
+};
 export const joinedGuard: CanActivateFn = () => {
   const s = inject(TesterStore).s();
   const router = inject(Router);

@@ -102,6 +102,7 @@ data class FileView(val id: UUID, val name: String, val type: FileType, val size
 class TesterFileService(
     private val files: TesterFileRepository, private val store: TesterFileStore,
     private val testers: TesterRepository, private val entries: TesterEntryRepository,
+    private val modules: org.openhdfpv.angularbackend.modules.Modules,
     @Value("\${igor.tester.max-file-mb}") maxMb: Long
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -200,8 +201,9 @@ class TesterFileService(
         log.warn("Attached file {} cannot be deleted, trying again tomorrow: {}", file.id, e.message)
     }
 
+    /** Pauses while the tester module is off: nothing is sent then, and whoever left is still cleaned up later */
     @Scheduled(cron = "0 40 4 * * *")
-    fun cleanup() = cleanup(Instant.now())
+    fun cleanup() { if (modules.on(org.openhdfpv.angularbackend.modules.Module.TESTER)) cleanup(Instant.now()) }
 
     /** Files of testers who left, and those chosen but never sent. A draft may wait a week. */
     fun cleanup(now: Instant) {

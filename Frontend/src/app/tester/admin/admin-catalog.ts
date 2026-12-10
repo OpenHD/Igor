@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { DEVICES } from '../tester-data';
 import { ReleaseStore } from './release-store';
 import { TesterStore } from '../tester-store';
+import { ModuleStore } from '../modules';
 import { CHANNELS, CatalogStore, Channel, Entry, FileInput, SourceObject, Storage, size } from './catalog-store';
 
 type Tab = 'all' | Channel | 'trash';
@@ -111,6 +112,7 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
 })
 export class AdminCatalog {
   readonly t = inject(TesterStore); readonly c = inject(CatalogStore); readonly r = inject(ReleaseStore);
+  private readonly m = inject(ModuleStore);
   readonly channels = CHANNELS;
   // What is shown lives in the address: links from releases, devices and the search open the right view
   private readonly route = inject(ActivatedRoute); private readonly router = inject(Router);
@@ -136,7 +138,8 @@ export class AdminCatalog {
     untracked(() => void this.router.navigate([], { relativeTo: this.route, replaceUrl: true, state: { own: true }, queryParams: { q: q || null, device: device || null, channel: tab === 'all' ? null : tab, upload: null } }));
   });
   /** The device name testers use for problems, e.g. X20 for x20 */
-  deviceProblems(slug: string): string { const d = this.c.deviceBySlug().get(slug); return DEVICES.find(n => d && (n.toLowerCase() === d.name.toLowerCase() || d.name.toLowerCase().startsWith(n.toLowerCase()))) ?? ''; }
+  /** The testers' name of a device, for its problems; none without the tester module */
+  deviceProblems(slug: string): string { if (!this.m.tester()) return ''; const d = this.c.deviceBySlug().get(slug); return DEVICES.find(n => d && (n.toLowerCase() === d.name.toLowerCase() || d.name.toLowerCase().startsWith(n.toLowerCase()))) ?? ''; }
   readonly meta = signal<FileInput>(blank());
   readonly today = new Date().toISOString().slice(0, 10);
   readonly file = signal<File | null>(null);

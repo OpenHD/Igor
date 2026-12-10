@@ -1,5 +1,8 @@
 package org.openhdfpv.angularbackend.tester
 
+import org.openhdfpv.angularbackend.modules.Module
+import org.openhdfpv.angularbackend.modules.Modules
+import org.openhdfpv.angularbackend.modules.PrereleaseAccess
 import org.openhdfpv.angularbackend.release.Channel
 import org.openhdfpv.angularbackend.release.IMAGES
 import org.openhdfpv.angularbackend.release.buildStamp
@@ -48,7 +51,6 @@ class TesterService(
 ) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private val random = SecureRandom()
-    private fun hash(token: String) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.toByteArray()))
 
     @Transactional
     fun join(request: JoinRequest): Joined {
@@ -154,7 +156,11 @@ class TesterService(
     fun testers() = testers.findAll().sortedByDescending { it.createdAt }
         .map { TesterView(it.id!!, it.name, it.invitedBy, it.createdAt, entries.countByOwner(it.id.toString())) }
 
-    private companion object { const val MAX_ENTRIES = 1000 }
+    companion object {
+        private const val MAX_ENTRIES = 1000
+        /** The token itself is never stored */
+        fun hash(token: String): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.toByteArray()))
+    }
 }
 
 /**
@@ -191,7 +197,7 @@ class TesterController(private val service: TesterService) {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun leave(@RequestHeader(HEADER, required = false) token: String?) = service.removeTester(service.tester(token).id!!)
 
-    companion object { const val HEADER = "X-Igor-Tester" }
+    companion object { const val HEADER = PrereleaseAccess.HEADER }
 }
 
 /** For admins, see SecurityConfig */
@@ -228,4 +234,11 @@ class TesterTeamController(private val service: TesterService, private val invit
     @DeleteMapping("/testers/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun removeTester(@PathVariable id: UUID) = service.removeTester(id)
+}
+
+/** Invited testers see testing and nightly builds in the ImageWriter and the app feeds, while the module is on */
+@org.springframework.stereotype.Component
+class TesterPrereleaseAccess(private val testers: TesterRepository, private val modules: Modules) : PrereleaseAccess {
+    override fun who(token: String?): String? =
+        if (token == null || !modules.on(Module.TESTER)) null else testers.findByHash(TesterService.hash(token))?.name
 }
