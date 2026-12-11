@@ -95,10 +95,12 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
                      val fromRun: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val notes: String,
                      val overrideReason: String?, val files: Int, val withdrawnAt: Instant?,
                      /** Run whose files it holds (GitHub run id) */
-                     val buildRun: String?) {
+                     val buildRun: String?,
+                     /** Built from the exact package list of its run (image-manifest), not from the newest packages */
+                     val pinned: Boolean = false) {
     constructor(r: Release) : this(r.id!!, r.stage!!, r.stageNumber, r.version, stateOf(r), r.commitId, r.fromRun, r.createdBy, r.createdAt,
         r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
-        r.files.filter { it.purgedAt == null }.mapNotNull { it.build }.maxOrNull()?.substringBefore('-'))
+        r.files.filter { it.purgedAt == null }.mapNotNull { it.build }.maxOrNull()?.substringBefore('-'), r.components != null)
     companion object {
         fun stateOf(r: Release) = when {
             r.withdrawnAt != null -> StageState.WITHDRAWN
@@ -172,7 +174,8 @@ class TargetService(
     private val ci: CiService,
     private val workflows: CiWorkflowRepository,
     private val catalog: CatalogService,
-    private val apps: AppRepository
+    private val apps: AppRepository,
+    private val manifests: ManifestService
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
@@ -234,10 +237,12 @@ class TargetService(
             ?.let { fail(HttpStatus.CONFLICT, "${it.version} is still being built; wait for it or withdraw it") }
         check((input.overrideReason ?: "").length <= 500, "the reason may have 500 characters")
         check(input.notes.length <= ReleaseService.MAX_NOTES, "the text may have ${ReleaseService.MAX_NOTES} characters")
+        var lastRc: Release? = null
         val (from, commit) = if (input.kind == StageKind.FINAL) {
             val rc = existing.filter { it.stage == StageKind.RC && it.status == ReleaseStatus.PUBLISHED && it.withdrawnAt == null }
                 .maxByOrNull { it.stageNumber * 1_000_000_000L + it.createdAt.epochSecond }
                 ?: fail(HttpStatus.CONFLICT, "The final version is built from a release candidate; cut one first")
+            lastRc = rc
             (rc.fromRun ?: runs.keyOfBuild(rc)) to (rc.commitId ?: fail(HttpStatus.CONFLICT, "${rc.version} does not say which commit it was built from"))
         } else {
             val key = input.fromRun?.trim()?.ifEmpty { null } ?: fail(HttpStatus.BAD_REQUEST, "fromRun is required: the run whose commit is built")
@@ -247,22 +252,45 @@ class TargetService(
         releases.findByProductAndChannelAndVersionAndStatusNot(t.product, input.kind.channel, version, ReleaseStatus.DELETED)
             ?.let { fail(HttpStatus.CONFLICT, "$version already exists") }
         val run = from?.let { runs.ciRun(it) }
+        val workflow = (input.workflowId ?: run?.workflowId)?.let { workflows.findById(it).orElse(null) }
+        val starts = workflow != null && workflow.dispatchable && workflow.present
+        // Images are rebuilt with exactly the packages of the run testers had: the final one with those of the last
+        // release candidate, which already was built from its run's list
+        val components = if (workflow?.buildsImages != true) null else packagesFor(lastRc, from, user)
+        val reason = input.overrideReason?.trim()?.ifEmpty { null }
+        if (starts && workflow!!.buildsImages && components == null && reason == null)
+            fail(HttpStatus.CONFLICT, "Igor has no package list (image-manifest) of run ${from ?: "?"}, so $version would get the newest " +
+                "packages instead of the tested ones. Give a reason to build it like that anyway.")
         val stage = Release(version, input.kind.channel, commit, null, user, branch = run?.branch ?: t.branch, planned = true, product = t.product,
             line = t.line, title = t.title, notes = input.notes, targetId = t.id, stage = input.kind,
             stageNumber = if (input.kind == StageKind.FINAL) 0 else version.substringAfterLast(input.kind.suffix).toInt(), fromRun = from,
-            overrideReason = input.overrideReason?.trim()?.ifEmpty { null })
+            overrideReason = reason, components = components)
         releases.saveAndFlush(stage)
         if (t.state == TargetState.PLANNED) { t.state = TargetState.DEVELOPMENT; targets.save(t) }
-        val workflow = (input.workflowId ?: run?.workflowId)?.let { workflows.findById(it).orElse(null) }
-        if (workflow == null || !workflow.dispatchable || !workflow.present) {
+        if (!starts) {
             log.info("{} cut {} without starting a build", user, version)
             return CutResult(StageView(stage), false, if (workflow == null) "No workflow is known for this run: a CI build with version $version fills it."
                 else "${workflow.name} may not be started from Igor: a CI build with version $version fills it.")
         }
         // If GitHub refuses, nothing is kept: the whole cut is one transaction
-        ci.dispatch(workflow.id!!, Dispatch(stage.branch ?: workflow.defaultRef, emptyMap(), stage.id), user)
-        log.info("{} cut {} from {} ({})", user, version, from, commit)
-        return CutResult(StageView(stage), true, "${workflow.name} builds $version from $commit.")
+        ci.dispatch(workflow!!.id!!, Dispatch(stage.branch ?: workflow.defaultRef, emptyMap(), stage.id), user)
+        log.info("{} cut {} from {} ({}, {})", user, version, from, commit, if (components != null) "pinned packages" else "newest packages")
+        return CutResult(StageView(stage), true, "${workflow.name} builds $version from $commit" +
+            if (components != null) " with the packages of run $from." else " with the newest packages ($reason).")
+    }
+
+    /** Package list for a stage: the last release candidate's, else that of the run it is cut from */
+    private fun packagesFor(rc: Release?, from: String?, user: String): String? {
+        rc?.components?.let { return it }
+        val keys = listOfNotNull(rc?.let { runs.keyOfBuild(it) }, from).distinct()
+        for (key in keys) {
+            val runId = key.toLongOrNull() ?: continue
+            val found = try { manifests.of(runId, user) } catch (e: Exception) {
+                fail(HttpStatus.BAD_GATEWAY, "The package list of run $runId could not be read: ${e.message}")
+            }
+            if (found != null) return found
+        }
+        return null
     }
 
     /** Testers stop getting it: its files go into the trash */

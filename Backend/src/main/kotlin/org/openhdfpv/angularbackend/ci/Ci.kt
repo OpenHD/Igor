@@ -181,6 +181,29 @@ class GithubApi(
     fun get(path: String, token: String?): JsonNode = call("GET", path, token, null)
     fun post(path: String, token: String, body: Any): JsonNode? = call("POST", path, token, json.writeValueAsString(body))
 
+    private val noRedirects = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build()
+
+    /**
+     * Bytes behind an API path that answers with a redirect to storage (artifact archives). The storage link is
+     * signed: it is fetched without the token, which must not leave GitHub.
+     */
+    fun download(path: String, token: String, limit: Int): ByteArray {
+        val first = noRedirects.send(HttpRequest.newBuilder(URI("$apiUrl$path")).timeout(Duration.ofSeconds(20))
+            .header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Authorization", "Bearer $token").GET().build(), HttpResponse.BodyHandlers.ofInputStream())
+        val r = if (first.statusCode() in 300..399) {
+            first.body().close()
+            val to = first.headers().firstValue("Location").orElseThrow { Failed(502, "GitHub redirected without a location") }
+            noRedirects.send(HttpRequest.newBuilder(URI(to)).timeout(Duration.ofSeconds(60)).GET().build(), HttpResponse.BodyHandlers.ofInputStream())
+        } else first
+        r.body().use { input ->
+            if (r.statusCode() !in 200..299) throw Failed(r.statusCode(), "GitHub answered ${r.statusCode()} for the download")
+            val bytes = input.readNBytes(limit + 1)
+            if (bytes.size > limit) throw Failed(413, "The download is larger than $limit bytes")
+            return bytes
+        }
+    }
+
     private fun call(method: String, path: String, token: String?, body: String?): JsonNode {
         val request = HttpRequest.newBuilder(URI("$apiUrl$path")).timeout(Duration.ofSeconds(20))
             .header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28")
@@ -246,6 +269,8 @@ class CiService(
 
     /** The GitHub App's token; without the app, the token of the person, else of any admin: reading works with every member's token */
     private fun reader(user: String?): String? = app.token() ?: personal(user)
+    /** A token that may read the organisation's workflow runs: the app's, else a GitHub sign-in (the person's first) */
+    fun readToken(user: String?): String? = reader(user)
     private fun personal(user: String?): String? =
         (listOfNotNull(user) + accounts.withToken()).asSequence().mapNotNull { runCatching { accounts.token(it) }.getOrNull() }.firstOrNull()
 
@@ -284,7 +309,9 @@ class CiService(
             "version" to release?.version, "channel" to release?.channel?.name?.lowercase(),
             "igor_release" to release?.id?.toString(), "igor_request" to request.id.toString(), "branch" to d.ref,
             // A stage is built from the commit it was cut from
-            "commit" to release?.takeIf { it.stage != null }?.commitId, "stage" to release?.stage?.name?.lowercase()
+            "commit" to release?.takeIf { it.stage != null }?.commitId, "stage" to release?.stage?.name?.lowercase(),
+            // The exact packages of the run a stage was cut from (image-manifest.json)
+            "components" to release?.takeIf { it.stage != null }?.components
         )
         val inputs = linkedMapOf<String, String>()
         for ((name, value) in d.inputs) {
@@ -296,6 +323,9 @@ class CiService(
             inputs[name] = value
         }
         for ((name, value) in known) if (name in declared && value != null) inputs[name] = value
+        // A pinned stage built by a workflow that cannot take the pins would quietly get other packages
+        if (known["components"] != null && "components" !in declared)
+            fail(HttpStatus.CONFLICT, "${w.name} on ${d.ref} has no components input, so it cannot build ${release?.version} from the tested packages")
         declared.values.filter { it.required && it.name !in inputs && it.default == null }.firstOrNull()
             ?.let { fail(HttpStatus.BAD_REQUEST, "${it.name} is required") }
         request.inputs = inputs.entries.joinToString(",", "{", "}") { "\"${esc(it.key)}\":\"${esc(it.value)}\"" }
@@ -464,7 +494,7 @@ class CiService(
         val FILE = Regex("[A-Za-z0-9_.-]+\\.ya?ml")
         val REF = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
         val NOTE_REPO = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9][A-Za-z0-9._/-]{0,199})?")
-        val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch")
+        val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch", "components")
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
         /** The workflow_dispatch inputs of a workflow file */

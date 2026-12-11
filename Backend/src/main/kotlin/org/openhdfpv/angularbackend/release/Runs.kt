@@ -213,9 +213,19 @@ class RunService(
 
 /** For admins, see SecurityConfig */
 @RestController
-class RunController(private val service: RunService) {
+class RunController(private val service: RunService, private val manifests: ManifestService) {
     @GetMapping("/api/runs")
     fun list(@RequestParam(required = false) product: String?) = service.list(product)
+
+    /** Exact packages of each image of the run (image-manifest), read from GitHub the first time */
+    @GetMapping("/api/runs/{key}/packages")
+    fun packages(@PathVariable key: String, user: java.security.Principal): ManifestView {
+        val runId = key.toLongOrNull() ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Only GitHub runs have package lists")
+        val found = try { manifests.of(runId, user.name) } catch (e: Exception) {
+            throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "The package list of run $runId could not be read: ${e.message}")
+        }
+        return found?.let { manifests.view(runId) } ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Run $runId has no package list")
+    }
 
     @PostMapping("/api/runs/{key}/pin")
     fun pin(@PathVariable key: String, @RequestBody input: PinInput) = service.pin(key, input.pinned)

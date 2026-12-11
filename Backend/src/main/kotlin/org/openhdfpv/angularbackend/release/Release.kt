@@ -60,6 +60,8 @@ class Release(
     @Column(columnDefinition = "integer default 0 not null") var stageNumber: Int = 0,
     /** Key of the run (GitHub run id) whose commit the stage was cut from */
     @Column(length = 100) var fromRun: String? = null,
+    /** Package list a stage is built from: image-manifest.json of the run it was cut from (or of the last release candidate) */
+    @Column(columnDefinition = "text") var components: String? = null,
     /** Taken back: testers no longer get it */
     var withdrawnAt: Instant? = null,
     @OneToMany(mappedBy = "release", cascade = [CascadeType.ALL], orphanRemoval = true, fetch = FetchType.EAGER)
