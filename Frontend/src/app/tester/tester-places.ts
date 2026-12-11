@@ -65,6 +65,8 @@ export const PLACES: Place[] = [
     sub: [{ match: /./, label: x('Release', 'Release') }] },
   { link: `${T}/lines`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-signpost-split', label: x('Release lines', 'Release-Linien'), hint: x('The stable line, the next big release and older ones still kept up', 'Die stabile Linie, das nächste große Release und ältere, die noch gepflegt werden'),
     sub: [{ match: /./, label: x('Line', 'Linie') }] },
+  { link: `${T}/next`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-box-seam', label: x('Releases (preview)', 'Releases (Vorschau)'), hint: x('Releases with their stages; runs apart from them', 'Releases mit ihren Stufen; Läufe getrennt davon'),
+    sub: [{ match: /^runs/, label: x('Runs', 'Läufe') }, { match: /^retention/, label: x('Retention', 'Aufbewahrung') }, { match: /^r\//, label: x('Release', 'Release') }] },
   { link: `${T}/downloads`, world: 'team', tab: 'downloads', admin: true, topic: 'admin', icon: 'bi-hdd-stack', label: x('Downloads', 'Downloads'), hint: x('What people can download: upload, move, delete', 'Was man herunterladen kann: hochladen, verschieben, löschen') },
   { link: `${T}/problems`, world: 'team', module: 'tester', tab: 'problems', topic: 'problems', icon: 'bi-exclamation-triangle', label: x('Problems', 'Probleme'), hint: x('Everything testers reported', 'Alles, was Tester gemeldet haben'),
     sub: [{ match: /^new$/, label: x('New problem', 'Neues Problem') }, { match: /\/edit$/, label: x('Edit problem', 'Problem bearbeiten') }, { match: /./, label: x('Problem', 'Problem') }] },

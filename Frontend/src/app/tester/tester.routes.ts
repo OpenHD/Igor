@@ -41,6 +41,10 @@ import { TeamTesters } from './team/team-testers';
 import { ModuleOffPage, moduleGuard } from './modules';
 import { AdminModules } from './admin/admin-modules';
 import { TeamReports } from './team/team-reports';
+import { FlowReleases } from './flow/flow-releases';
+import { FlowRelease } from './flow/flow-release';
+import { FlowRuns } from './flow/flow-runs';
+import { FlowRetention } from './flow/flow-retention';
 
 export const testerRoutes: Routes = [{
   path: '', title: 'OpenHD Test', component: TesterShell, canActivate: [startGuard], children: [
@@ -58,6 +62,11 @@ export const testerRoutes: Routes = [{
     { path: 'team', pathMatch: 'full', component: TeamOverview, canActivate: [teamGuard] },
     { path: 'team/releases', component: AdminReleases, canActivate: [adminGuard] },
     { path: 'team/releases/:id', component: AdminRelease, canActivate: [adminGuard] },
+    // Preview of the new release flow (invented data)
+    { path: 'team/next', component: FlowReleases, canActivate: [adminGuard] },
+    { path: 'team/next/runs', component: FlowRuns, canActivate: [adminGuard] },
+    { path: 'team/next/retention', component: FlowRetention, canActivate: [adminGuard] },
+    { path: 'team/next/r/:id', component: FlowRelease, canActivate: [adminGuard] },
     { path: 'team/lines', component: AdminLines, canActivate: [adminGuard] },
     { path: 'team/lines/:id', component: AdminLines, canActivate: [adminGuard] },
     { path: 'team/downloads', component: AdminCatalog, canActivate: [adminGuard] },
