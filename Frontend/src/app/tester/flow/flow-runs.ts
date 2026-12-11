@@ -39,15 +39,29 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
           <option value="ok">{{ t.l('succeeded', 'erfolgreich') }}</option><option value="failed">{{ t.l('failed', 'fehlgeschlagen') }}</option><option value="running">{{ t.l('running', 'läuft') }}</option><option value="tonight">{{ t.l('deleted tonight', 'heute Nacht gelöscht') }}</option></select></label>
       </div>
 
-      <p class="t-quiet f-count">{{ shown().length }} {{ t.l('runs', 'Läufe') }}</p>
+      <div class="f-countbar"><p class="t-quiet f-count">{{ shown().length }} {{ t.l('runs', 'Läufe') }}</p>
+        <div class="t-tabs" role="group" [attr.aria-label]="t.l('Group by', 'Gruppieren nach')">
+          @for (m of modes; track m.id) { <button type="button" [attr.aria-pressed]="mode() === m.id" (click)="mode.set(m.id)">{{ t.t(m.label) }}</button> }</div></div>
+      @for (g of groups(); track g.key) {
+      <section class="f-rungroup">
+        @if (mode() !== 'none') {
+          <button type="button" class="f-grouphead" (click)="fold(g.key)" [attr.aria-expanded]="!folded().has(g.key)">
+            <i class="bi" [class]="folded().has(g.key) ? 'bi-chevron-right' : 'bi-chevron-down'" aria-hidden="true"></i>
+            <strong>{{ g.label }}</strong>@if (g.sub) { <small>{{ g.sub }}</small> }
+            <span class="f-groupcount">@if (g.busy) { <span class="f-amber"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> {{ g.busy }}</span> }
+              <span class="f-green"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {{ g.ok }}</span>@if (g.failed) { <span class="f-red"><i class="bi bi-x-circle-fill" aria-hidden="true"></i> {{ g.failed }}</span> }
+              @if (g.gone) { <span class="f-red">{{ g.gone }} {{ t.l('go tonight', 'gehen heute Nacht') }}</span> }</span>
+          </button>
+        }
+        @if (!folded().has(g.key)) {
       <ul class="f-runs">
-        @for (r of shown(); track r.id) {
+        @for (r of g.runs.slice(0, more().has(g.key) || mode() === 'none' ? 999 : 5); track r.id) {
           <li [class]="'f-' + r.status" [class.f-gone]="keepOf(r).why === 'tonight'">
             <button type="button" class="f-row" (click)="toggle(r.id)" [attr.aria-expanded]="open() === r.id">
               <i class="bi f-state" [class]="icon(r)" aria-hidden="true"></i>
               <span class="f-main"><strong>{{ r.title }}</strong>
                 <small>{{ r.workflow }} #{{ r.number }} · <span class="a-mono">{{ r.commit }}</span> · {{ trigger(r) }}</small></span>
-              <span class="f-meta"><span class="f-target">@if (f.targetOf(r); as a) { @if (a.target) { <span class="f-chip" [class.f-chip-stage]="a.how === 'stage'" [title]="how(a.how, r)"><i class="bi" [class]="a.how === 'stage' ? 'bi-tag-fill' : 'bi-bullseye'" aria-hidden="true"></i> {{ r.stage ? r.version : a.target.version }}</span> } @else { <span class="f-chip f-none" [title]="how('none', r)">{{ t.l('no release', 'kein Release') }}</span> } }</span>
+              <span class="f-meta"><span class="f-target">@if (f.targetOf(r); as a) { @if (a.target && (mode() !== 'release' || a.how === 'stage' || a.how === 'hand')) { <span class="f-chip" [class.f-chip-stage]="a.how === 'stage'" [title]="how(a.how, r)"><i class="bi" [class]="a.how === 'stage' ? 'bi-tag-fill' : 'bi-bullseye'" aria-hidden="true"></i> {{ r.stage ? r.version : a.target.version }}</span> } @else if (!a.target && mode() !== 'release') { <span class="f-chip f-none" [title]="how('none', r)">{{ t.l('no release', 'kein Release') }}</span> } }</span>
               <span class="a-mono f-branch">{{ r.branch }}</span>
               <span class="f-when"><span>{{ ago(r.at) }}</span><small>{{ r.status === 'running' || r.status === 'queued' ? t.l('running', 'läuft') : r.minutes + ' min' }}</small></span>
               <span class="f-keep" [class]="'f-k-' + keepOf(r).why">{{ keepLabel(keepOf(r)) }}</span></span>
@@ -74,8 +88,12 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
               </div>
             }
           </li>
-        } @empty { <li class="t-quiet f-empty">{{ t.l('No run fits.', 'Kein Lauf passt.') }}</li> }
+        }
       </ul>
+      @if (mode() !== 'none' && g.runs.length > 5 && !more().has(g.key)) { <button type="button" class="t-textlink f-more" (click)="showMore(g.key)">{{ g.runs.length - 5 }} {{ t.l('more', 'weitere') }}</button> }
+        }
+      </section>
+      } @empty { <p class="t-quiet f-empty">{{ t.l('No run fits.', 'Kein Lauf passt.') }}</p> }
     </main>`,
 })
 export class FlowRuns {
@@ -91,6 +109,29 @@ export class FlowRuns {
     (!this.statusFilter() || (this.statusFilter() === 'tonight' ? this.f.keep().get(r.id)?.why === 'tonight' : this.statusFilter() === 'running' ? r.status === 'running' || r.status === 'queued' : r.status === this.statusFilter())) &&
     (!this.targetFilter() || (this.targetFilter() === 'none' ? !this.f.targetOf(r).target : this.f.targetOf(r).target?.id === this.targetFilter()))
   ).sort((a, b) => b.at - a.at));
+  readonly modes = [{ id: 'release', label: { en: 'Release', de: 'Release' } }, { id: 'branch', label: { en: 'Branch', de: 'Branch' } }, { id: 'none', label: { en: 'None', de: 'Keine' } }] as const;
+  readonly mode = signal<'release' | 'branch' | 'none'>('release');
+  readonly folded = signal(new Set<string>()); readonly more = signal(new Set<string>());
+  fold(key: string): void { this.folded.update(s => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; }); }
+  showMore(key: string): void { this.more.update(s => new Set([...s, key])); }
+  /** By release (open ones first, then those out, then runs without a release), by branch, or not at all */
+  readonly groups = computed(() => {
+    const runs = this.shown(), mode = this.mode();
+    if (mode === 'none') return runs.length ? [this.group('all', '', '', runs)] : [];
+    const map = new Map<string, Run[]>();
+    for (const r of runs) { const k = mode === 'branch' ? r.branch : this.f.targetOf(r).target?.id ?? ''; map.set(k, [...(map.get(k) ?? []), r]); }
+    const order = (k: string) => { if (mode === 'branch') return 0; const x = this.f.target(k); return !x ? 3 : x.state === 'development' ? 0 : x.state === 'planned' ? 1 : 2; };
+    return [...map].sort((a, b) => order(a[0]) - order(b[0]) || b[1][0].at - a[1][0].at).map(([k, list]) => {
+      if (mode === 'branch') { const x = list.map(r => this.f.targetOf(r).target).find(Boolean); return this.group('b-' + k, k, x ? '→ ' + x.version : '', list); }
+      const x = this.f.target(k);
+      return this.group('t-' + k, x ? `${x.version}${x.title ? ' – ' + x.title : ''}` : this.t.l('Without release', 'Ohne Release'),
+        x ? `${this.f.line(x.line).name} · ${x.branch}${x.state === 'released' ? ' · ' + this.t.l('out', 'draußen') : ''}` : this.t.l('feature branches without a pull request into a release branch', 'Feature-Branches ohne Pull Request in einen Release-Branch'), list);
+    });
+  });
+  private group(key: string, label: string, sub: string, runs: Run[]) {
+    return { key, label, sub, runs, ok: runs.filter(r => r.status === 'ok').length, failed: runs.filter(r => r.status === 'failed').length,
+      busy: runs.filter(r => r.status === 'running' || r.status === 'queued').length, gone: runs.filter(r => this.f.keep().get(r.id)?.why === 'tonight').length };
+  }
   readonly summary = computed(() => {
     const rules = this.f.rules().filter(r => r.enabled).map(r => `${r.branch === '*' ? this.t.l('other branches', 'andere Branches') : r.branch}: ${this.t.l('newest', 'neueste')} ${r.keepCount}${r.keepDays ? ` + ${r.keepDays} ${this.t.l('days', 'Tage')}` : ''}`);
     const gone = this.f.goingTonight().length;

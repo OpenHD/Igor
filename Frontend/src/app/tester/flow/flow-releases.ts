@@ -4,9 +4,14 @@ import { Router, RouterLink } from '@angular/router';
 import { TesterStore } from '../tester-store';
 import { markdown } from '../admin/release-store';
 import { FlowNav } from './flow-nav';
-import { FlowStore, Stage, StageKind, Target, WORKFLOWS, ago } from './flow-store';
+import { FlowStore, Line, LineStatus, Stage, StageKind, Target, WORKFLOWS, ago } from './flow-store';
 
-/** Like the releases page on GitHub: what is being worked on (each release a target with its stages) above what went out. */
+interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: Stage; testing?: Stage; }
+
+/**
+ * Grouped as the work is: line → release → stages. Each line shows its releases being worked on as cards,
+ * the ones that are out as short rows with their stages folded in; lines that ended are folded away.
+ */
 @Component({
   selector: 'app-flow-releases',
   imports: [DatePipe, RouterLink, FlowNav],
@@ -15,116 +20,165 @@ import { FlowStore, Stage, StageKind, Target, WORKFLOWS, ago } from './flow-stor
     <main class="f-page">
       <app-flow-nav view="releases" />
       <header class="f-bar"><span></span>
-        <button type="button" class="t-btn t-primary" (click)="planning.set(!planning())" [attr.aria-expanded]="planning()"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('Plan a release', 'Release planen') }}</button></header>
-      @if (planning()) {
+        <button type="button" class="t-btn t-primary" (click)="openPlan('')" [attr.aria-expanded]="planning() !== null"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('Plan a release', 'Release planen') }}</button></header>
+      @if (planning() !== null) {
         <form class="t-card f-start" (submit)="plan($event, v.value, ti.value, br.value, due.value)">
-          <label>{{ t.l('Version', 'Version') }}<input #v class="a-mono" [value]="suggest()" required pattern="\\d+\\.\\d+\\.\\d+" />
+          <label>{{ t.l('Version', 'Version') }}<input #v class="a-mono" [value]="suggest(planning()!)" required pattern="\\d+\\.\\d+\\.\\d+" />
             <small>{{ t.l('x.y.0: a new release with betas · x.y.z: a bugfix release', 'x.y.0: neues Release mit Betas · x.y.z: Bugfix-Release') }}</small></label>
           <label>{{ t.l('Name (optional)', 'Name (freiwillig)') }}<input #ti placeholder="Condor" /></label>
-          <label>{{ t.l('Built from branch', 'Gebaut aus Branch') }}<select #br>@for (b of allBranches; track b) { <option [value]="b">{{ b }}</option> }</select></label>
+          <label>{{ t.l('Built from branch', 'Gebaut aus Branch') }}<select #br>@for (b of allBranches; track b) { <option [value]="b" [selected]="b === planBranch()">{{ b }}</option> }</select></label>
           <label>{{ t.l('Planned for (optional)', 'Geplant für (freiwillig)') }}<input #due type="date" /></label>
           <p class="t-quiet a-wide">{{ t.l('Planning builds nothing. From now on runs of the branch count towards this release; cut a beta or release candidate when it is ready.',
             'Planen baut nichts. Ab jetzt zählen Läufe des Branches zu diesem Release; eine Beta oder einen Release-Kandidaten schneidet man, wenn es so weit ist.') }}</p>
-          <div class="a-buttons a-wide"><button type="button" class="t-btn t-second" (click)="planning.set(false)">{{ t.l('Cancel', 'Abbrechen') }}</button><button type="submit" class="t-btn t-primary">{{ t.l('Plan', 'Planen') }}</button></div>
+          <div class="a-buttons a-wide"><button type="button" class="t-btn t-second" (click)="planning.set(null)">{{ t.l('Cancel', 'Abbrechen') }}</button><button type="submit" class="t-btn t-primary">{{ t.l('Plan', 'Planen') }}</button></div>
         </form>
       }
 
-      <section class="a-group">
-        <h2>{{ t.l('Being worked on', 'In Arbeit') }}</h2>
-        <ul class="f-targets">
-          @for (x of working(); track x.id) {
-            <li [class.f-planned]="x.state === 'planned'">
-              <header>
-                <a [routerLink]="['/test/team/next/r', x.id]"><strong>{{ x.version }}@if (x.title) { <span> {{ x.title }}</span> }</strong></a>
-                @if (x.fix) { <span class="t-tag">{{ t.l('bugfix', 'Bugfix') }}</span> }
-                @if (x.state === 'planned') { <span class="t-tag a-draft">{{ t.l('planned', 'geplant') }}</span> }
-                <small class="a-mono">{{ x.branch }}</small>
-                @if (x.due) { <small class="f-due"><i class="bi bi-calendar-event" aria-hidden="true"></i> {{ x.due | date: 'dd.MM.yyyy' }}</small> }
-              </header>
-              <ol class="f-ladder" [attr.aria-label]="t.l('Stages', 'Stufen')">
-                <li class="on"><span>{{ t.l('Development', 'Entwicklung') }}</span></li>
-                @for (s of f.stagesOf(x.id); track s.id) {
-                  <li [class]="'on f-s-' + s.state"><a [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ stage: s.id }">{{ short(s) }}</a></li>
-                }
-                @for (k of ahead(x); track k) { <li class="f-ahead"><span>{{ kindName(k) }}</span></li> }
-              </ol>
-              <p class="f-facts">
-                @if (latestRun(x); as r) { <a class="t-textlink" routerLink="/test/team/next/runs"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle-fill f-green' : r.status === 'failed' ? 'bi-x-circle-fill f-red' : 'bi-arrow-repeat f-amber'" aria-hidden="true"></i> {{ t.l('run', 'Lauf') }} #{{ r.number }} {{ ago(r.at) }}</a> · {{ runsOf(x) }} {{ t.l('runs', 'Läufe') }} }
-                @else { {{ t.l('no runs yet', 'noch keine Läufe') }} }
-                · <a class="t-textlink" routerLink="/test/team/problems"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ x.problems.open }} {{ t.l('open', 'offen') }}@if (x.problems.blocking) { , <b class="f-red">{{ x.problems.blocking }} {{ t.l('blocking', 'blockierend') }}</b> }</a>
-              </p>
-              <div class="a-buttons f-left">
-                <a class="t-btn t-primary" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ cut: f.nextKind(x) }"><i class="bi" [class]="f.nextKind(x) === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(f.nextKind(x), x) }}</a>
-                <a class="t-btn t-second" [routerLink]="['/test/team/next/r', x.id]">{{ t.l('Open', 'Öffnen') }}</a>
-              </div>
-            </li>
-          }
-        </ul>
-      </section>
+      @for (g of groups(); track g.line.slug) {
+        <section class="f-line" [class]="'f-line f-line-' + g.line.status">
+          <header class="f-linehead">
+            <h2>{{ g.line.name }}</h2>
+            <span class="t-tag" [class]="'t-tag a-line-' + tagClass(g.line.status)">{{ statusName(g.line.status) }}</span>
+            <small class="a-mono">{{ g.line.branch }}</small>
+            <span class="f-lineinfo">
+              @if (g.latest) { <span><i class="bi bi-rocket-takeoff" aria-hidden="true"></i> {{ t.l('out', 'draußen') }}: <b class="a-mono">{{ g.latest.version }}</b></span> }
+              @if (g.testing) { <span><i class="bi bi-clipboard-check" aria-hidden="true"></i> {{ t.l('testers have', 'Tester haben') }} <b class="a-mono">{{ g.testing.version }}</b></span> }
+            </span>
+            @if (g.line.status !== 'ended' && g.released.length) { <button type="button" class="t-textlink f-lineadd" (click)="openPlan(g.line.slug)"><i class="bi bi-plus" aria-hidden="true"></i> {{ suggest(g.line.slug) }}</button> }
+          </header>
 
-      <section class="a-group">
-        <h2>{{ t.l('Released', 'Veröffentlicht') }}</h2>
-        <div class="t-chips" role="group">@for (o of filters; track o.id) { <button type="button" class="t-pick" [attr.aria-pressed]="filter() === o.id" (click)="filter.set(o.id)">{{ t.t(o.label) }}</button> }</div>
-        <ol class="f-timeline">
-          @for (s of published(); track s.id) {
-            <li [class.f-withdrawn]="s.state === 'withdrawn'">
-              <aside><time>{{ s.at | date: 'dd.MM.yyyy' }}</time><span class="a-mono"><i class="bi bi-tag" aria-hidden="true"></i> {{ s.version }}</span><span class="a-mono"><i class="bi bi-git" aria-hidden="true"></i> {{ s.commit }}</span></aside>
-              <article class="t-card">
-                <header><a [routerLink]="['/test/team/next/r', s.target]" [queryParams]="{ stage: s.id }"><strong>{{ title(s) }}</strong></a>
-                  @if (s.id === latest()?.id) { <span class="f-badge f-latest">Latest</span> }
-                  @else if (s.state === 'withdrawn') { <span class="f-badge f-gone">{{ t.l('withdrawn', 'zurückgezogen') }}</span> }
-                  @else if (s.kind !== 'final') { <span class="f-badge f-pre">Pre-release</span> }</header>
-                <div class="a-md f-notes" [innerHTML]="md(s.notes)"></div>
-                <details><summary>{{ files(s) }} {{ t.l('files', 'Dateien') }} · {{ s.kind === 'final' ? t.l('for everyone', 'für alle') : t.l('for testers', 'für Tester') }}</summary>
-                  <ul class="f-files">@for (x of f.run(s.run)?.files ?? []; track x.file) { <li class="a-mono">{{ x.file }}</li> }</ul></details>
-              </article>
-            </li>
-          } @empty { <li class="t-quiet">{{ t.l('Nothing yet.', 'Noch nichts.') }}</li> }
-        </ol>
-      </section>
+          @if (g.line.status === 'ended') {
+            <details class="f-folded"><summary>{{ g.released.length }} {{ g.released.length === 1 ? 'Release' : 'Releases' }}, {{ t.l('no more fixes', 'keine Fixes mehr') }}</summary>
+              <ul class="f-outs">@for (x of g.released; track x.id) { <li class="f-outrow"><a [routerLink]="['/test/team/next/r', x.id]" class="a-mono">{{ x.version }}</a> <small>{{ x.releasedAt | date: 'dd.MM.yyyy' }}</small></li> }</ul>
+            </details>
+          } @else {
+            <ul class="f-targets">
+              @for (x of g.open; track x.id) {
+                <li [class.f-planned]="x.state === 'planned'">
+                  <header>
+                    <a [routerLink]="['/test/team/next/r', x.id]"><strong>{{ x.version }}@if (x.title) { <span> {{ x.title }}</span> }</strong></a>
+                    @if (x.fix) { <span class="t-tag">{{ t.l('bugfix', 'Bugfix') }}</span> }
+                    @if (x.state === 'planned') { <span class="t-tag a-draft">{{ t.l('planned', 'geplant') }}</span> }
+                    @if (x.branch !== g.line.branch) { <small class="a-mono">{{ x.branch }}</small> }
+                    @if (x.due) { <small class="f-due"><i class="bi bi-calendar-event" aria-hidden="true"></i> {{ x.due | date: 'dd.MM.yyyy' }}</small> }
+                  </header>
+                  <ol class="f-ladder" [attr.aria-label]="t.l('Stages', 'Stufen')">
+                    <li class="on"><span>{{ t.l('Development', 'Entwicklung') }}</span></li>
+                    @for (s of f.stagesOf(x.id); track s.id) { <li [class]="'on f-s-' + s.state"><a [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ stage: s.id }">{{ short(s) }}</a></li> }
+                    @for (k of ahead(x); track k) { <li class="f-ahead"><span>{{ kindName(k) }}</span></li> }
+                  </ol>
+                  <p class="f-facts">
+                    @if (current(x); as s) { <span><i class="bi bi-clipboard-check" aria-hidden="true"></i> <b class="a-mono">{{ s.version }}</b> {{ t.l('with testers', 'bei Testern') }} {{ ago(s.at) }} · {{ confirmed(s) }}/{{ s.confirmations.length }} {{ t.l('devices confirmed', 'Geräte bestätigt') }}</span> }
+                    @if (latestRun(x); as r) { <a class="t-textlink" routerLink="/test/team/next/runs"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle-fill f-green' : r.status === 'failed' ? 'bi-x-circle-fill f-red' : 'bi-arrow-repeat f-amber'" aria-hidden="true"></i> {{ runsOf(x) }} {{ t.l('runs', 'Läufe') }}, {{ t.l('newest', 'neuester') }} {{ ago(r.at) }}</a> }
+                    @else { <span>{{ t.l('no runs yet', 'noch keine Läufe') }}</span> }
+                    <a class="t-textlink" routerLink="/test/team/problems"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ x.problems.open }} {{ t.l('open', 'offen') }}@if (x.problems.blocking) { , <b class="f-red">{{ x.problems.blocking }} {{ t.l('blocking', 'blockierend') }}</b> }</a>
+                  </p>
+                  <div class="a-buttons f-left">
+                    <a class="t-btn t-primary" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ cut: f.nextKind(x) }"><i class="bi" [class]="f.nextKind(x) === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(f.nextKind(x), x) }}</a>
+                    <a class="t-btn t-second" [routerLink]="['/test/team/next/r', x.id]">{{ t.l('Open', 'Öffnen') }}</a>
+                  </div>
+                </li>
+              }
+            </ul>
+            @if (g.released.length) {
+              <ul class="f-outs">
+                @for (x of g.released.slice(0, all().has(g.line.slug) ? 99 : 2); track x.id) {
+                  <li>
+                    <details>
+                      <summary>
+                        <i class="bi bi-rocket-takeoff" aria-hidden="true"></i>
+                        <strong class="a-mono">{{ x.version }}</strong>@if (x.title) { <span>{{ x.title }}</span> }
+                        @if (finalOf(x)?.id === latestAll()?.id) { <span class="f-badge f-latest">Latest</span> }
+                        <small>{{ x.releasedAt | date: 'dd.MM.yyyy' }} · {{ path(x) }}</small>
+                      </summary>
+                      <div class="f-outbody">
+                        @if (finalOf(x); as s) { <div class="a-md f-notes" [innerHTML]="md(s.notes)"></div> }
+                        <ol class="f-stagelist">
+                          @for (s of f.stagesOf(x.id); track s.id) {
+                            <li><a class="a-mono" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ stage: s.id }">{{ s.version }}</a>
+                              <small>{{ s.at | date: 'dd.MM.yyyy' }} · {{ t.l('commit', 'Commit') }} <span class="a-mono">{{ s.commit }}</span> · {{ files(s) }} {{ t.l('files', 'Dateien') }}</small></li>
+                          }
+                        </ol>
+                      </div>
+                    </details>
+                  </li>
+                }
+              </ul>
+              @if (g.released.length > 2 && !all().has(g.line.slug)) { <button type="button" class="t-textlink f-more" (click)="showAll(g.line.slug)">{{ g.released.length - 2 }} {{ t.l('older releases of', 'ältere Releases von') }} {{ g.line.name }}</button> }
+            }
+            @if (!g.open.length && !g.released.length) { <p class="t-quiet">{{ t.l('Nothing in this line yet.', 'In dieser Linie gibt es noch nichts.') }}</p> }
+          }
+        </section>
+      }
     </main>`,
 })
 export class FlowReleases {
   readonly t = inject(TesterStore); readonly f = inject(FlowStore);
   private readonly router = inject(Router);
-  readonly planning = signal(false);
+  /** null: closed; '': no line chosen; else the line to plan in */
+  readonly planning = signal<string | null>(null);
   readonly allBranches = [...new Set(WORKFLOWS.flatMap(w => w.branches))];
-  readonly filters = [{ id: 'all', label: { en: 'All', de: 'Alle' } }, { id: 'final', label: { en: 'Final', de: 'Finale' } }, { id: 'pre', label: { en: 'Pre-releases', de: 'Vorabversionen' } }];
-  readonly filter = signal('all');
-  readonly working = computed(() => this.f.targets().filter(x => x.state !== 'released')
-    .sort((a, b) => (a.state === 'planned' ? 1 : 0) - (b.state === 'planned' ? 1 : 0) || b.version.localeCompare(a.version, undefined, { numeric: true })));
-  readonly published = computed(() => this.f.stages().filter(s => s.state !== 'building' && (this.filter() === 'all' || (this.filter() === 'final') === (s.kind === 'final')))
-    .sort((a, b) => b.at - a.at));
-  readonly latest = computed(() => this.f.stages().filter(s => s.kind === 'final' && s.state === 'out').sort((a, b) => b.at - a.at)[0]);
-  readonly suggest = computed(() => {
-    const top = this.f.targets().map(x => x.version.split('.').map(Number)).sort((a, b) => b[0] - a[0] || b[1] - a[1])[0];
-    return top ? `${top[0]}.${top[1] + 1}.0` : '1.0.0';
-  });
+  readonly all = signal(new Set<string>());
+  readonly planBranch = computed(() => { const p = this.planning(); return p ? this.f.line(p).branch : 'dev-release'; });
 
-  short(s: Stage): string { return s.kind === 'final' ? this.t.l('Final', 'Final') : `${s.kind === 'rc' ? 'RC' : 'Beta'} ${s.n}`; }
+  private readonly rank: Record<LineStatus, number> = { development: 0, stable: 1, maintenance: 2, ended: 3 };
+  readonly groups = computed<LineGroup[]>(() => {
+    const targets = this.f.targets(), stages = this.f.stages();
+    const vs = (a: Target, b: Target) => b.version.localeCompare(a.version, undefined, { numeric: true });
+    const busy = (g: { open: Target[] }) => g.open.some(x => x.state === 'development') ? 0 : 1;
+    return this.f.lines().map(line => {
+      const own = targets.filter(x => x.line === line.slug), ownStages = stages.filter(s => own.some(x => x.id === s.target));
+      return {
+        line,
+        open: own.filter(x => x.state !== 'released').sort((a, b) => (a.state === 'planned' ? 1 : 0) - (b.state === 'planned' ? 1 : 0) || -vs(a, b)),
+        released: own.filter(x => x.state === 'released').sort(vs),
+        latest: ownStages.filter(s => s.kind === 'final' && s.state === 'out').sort((a, b) => b.at - a.at)[0],
+        testing: ownStages.filter(s => s.state === 'testing').sort((a, b) => b.at - a.at)[0],
+      };
+    })
+      // Lines with work going on first (the next big one, then the stable one), then those only planned, then those that ended
+      .sort((a, b) => (a.line.status === 'ended' ? 1 : 0) - (b.line.status === 'ended' ? 1 : 0) || busy(a) - busy(b)
+        || this.rank[a.line.status] - this.rank[b.line.status] || b.line.slug.localeCompare(a.line.slug, undefined, { numeric: true }));
+  });
+  readonly latestAll = computed(() => this.f.stages().filter(s => s.kind === 'final' && s.state === 'out').sort((a, b) => b.at - a.at)[0]);
+
+  statusName(s: LineStatus): string {
+    return { development: this.t.l('in development', 'in Entwicklung'), stable: this.t.l('stable', 'stabil'), maintenance: this.t.l('fixes only', 'nur Fixes'), ended: this.t.l('ended', 'beendet') }[s];
+  }
+  tagClass(s: LineStatus): string { return s === 'maintenance' ? 'stable' : s; }
+  /** The next free version in a line: a bugfix for a line that has releases, else its first release */
+  suggest(slug: string): string {
+    const vs = this.f.targets().filter(x => !slug || x.line === slug).map(x => x.version.split('.').map(Number)).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
+    const top = vs[0];
+    if (!slug) return top ? `${top[0]}.${top[1] + 1}.0` : '1.0.0';
+    return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : `${slug}.0`;
+  }
+  openPlan(slug: string): void { this.planning.set(this.planning() === slug ? null : slug); }
+  showAll(slug: string): void { this.all.update(s => new Set([...s, slug])); }
+
+  short(s: Stage): string { return s.kind === 'final' ? 'Final' : `${s.kind === 'rc' ? 'RC' : 'Beta'} ${s.n}`; }
   kindName(k: StageKind): string { return { beta: 'Beta', rc: 'RC', final: 'Final' }[k]; }
-  /** Stages still to come, shown greyed */
   ahead(x: Target): StageKind[] {
-    const have = this.f.stagesOf(x.id), last = have[have.length - 1];
+    const have = this.f.stagesOf(x.id), last = have[have.length - 1], rank = { beta: 0, rc: 1, final: 2 };
     const all: StageKind[] = x.fix ? ['rc', 'final'] : ['beta', 'rc', 'final'];
-    const rank = { beta: 0, rc: 1, final: 2 };
     return all.filter(k => !last || rank[k] > rank[last.kind]);
   }
   cutLabel(k: StageKind, x: Target): string {
     const v = this.f.nextVersion(x, k);
     return k === 'final' ? this.t.l(`Release ${v}`, `${v} veröffentlichen`) : this.t.l(`Cut ${v}`, `${v} schneiden`);
   }
+  current(x: Target): Stage | undefined { return this.f.stagesOf(x.id).filter(s => s.state === 'testing').at(-1); }
+  confirmed(s: Stage): number { return s.confirmations.filter(c => c.works >= 3 && !c.problems).length; }
+  finalOf(x: Target): Stage | undefined { return this.f.stagesOf(x.id).find(s => s.kind === 'final'); }
+  /** e.g. "RC 1 → Final" */
+  path(x: Target): string { return this.f.stagesOf(x.id).map(s => this.short(s)).join(' → '); }
   latestRun(x: Target) { return [...this.f.runs()].sort((a, b) => b.at - a.at).find(r => !r.stage && this.f.targetOf(r).target?.id === x.id); }
   runsOf(x: Target): number { return this.f.runs().filter(r => !r.stage && this.f.targetOf(r).target?.id === x.id).length; }
-  title(s: Stage): string {
-    const x = this.f.target(s.target);
-    return s.kind === 'final' ? `${s.version}${x?.title ? ' – ' + x.title : ''}` : `${x?.title || x?.version} ${this.short(s)}`;
-  }
   files(s: Stage): number { return this.f.run(s.run)?.files.length ?? 0; }
   md(text: string): string { return markdown(text); }
   ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }
   plan(e: Event, version: string, title: string, branch: string, due: string): void {
-    e.preventDefault(); const x = this.f.plan(version.trim(), title.trim(), branch, due); this.planning.set(false);
+    e.preventDefault(); const x = this.f.plan(version.trim(), title.trim(), branch, due); this.planning.set(null);
     void this.router.navigate(['/test/team/next/r', x.id]);
   }
 }

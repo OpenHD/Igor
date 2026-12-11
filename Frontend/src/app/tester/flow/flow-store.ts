@@ -39,6 +39,15 @@ export interface Target {
   /** Bugfix release of a line that is out already */
   fix?: boolean;
 }
+export type LineStatus = 'development' | 'stable' | 'maintenance' | 'ended';
+/** A release line such as 3.0: its releases from the first beta to the last bugfix */
+export interface Line { slug: string; name: string; status: LineStatus; branch: string; }
+export const LINES: Line[] = [
+  { slug: '3.0', name: '3.0 Albatros', status: 'development', branch: 'dev-release' },
+  { slug: '2.6', name: '2.6', status: 'stable', branch: 'master' },
+  { slug: '3.1', name: '3.1', status: 'development', branch: 'dev-release' },
+  { slug: '2.5', name: '2.5', status: 'ended', branch: 'release/2.5' },
+];
 export interface RetentionRule { id: string; branch: string; keepCount: number; keepDays: number; enabled: boolean; }
 export type Keep =
   | { why: 'stage'; stage: string } | { why: 'pinned' } | { why: 'newest'; n: number }
@@ -98,6 +107,9 @@ function example(now: number) {
   add({ branch: 'feature/old-osd', at: now - 21 * D, c: 8 });
   add({ branch: 'feature/old-osd', at: now - 24 * D, c: 2 });
   const r264 = add({ branch: 'master', at: now - 370 * D, c: 11, trigger: 'igor', actor: 'green', version: '2.6.4', stage: 's-264' });
+  const r264rc = add({ branch: 'master', at: now - 384 * D, c: 11, trigger: 'igor', actor: 'green', version: '2.6.4-rc1', stage: 's-264rc' });
+  const r263 = add({ branch: 'master', at: now - 470 * D, c: 7, trigger: 'igor', actor: 'raphael', version: '2.6.3', stage: 's-263' });
+  const r253 = add({ branch: 'release/2.5', at: now - 640 * D, c: 4, trigger: 'igor', actor: 'raphael', version: '2.5.3', stage: 's-253' });
 
   const ok = (works: number, problems = 0) => DEVICES.map((d, i) => ({ device: d, works: Math.max(0, works - (i % 3)), problems: i === 2 ? problems : 0 }));
   const stages: Stage[] = [
@@ -105,8 +117,14 @@ function example(now: number) {
       notes: '### What changed since beta1\n\n- Telemetry over USB (#1361, @green)\n- X20 starts faster (#1358, @raphael)\n- Rock 5B records to the SD card (#1355, @consti)', confirmations: ok(3, 1) },
     { id: 's-b1', target: 't-300', kind: 'beta', n: 1, version: '3.0.0-beta1', state: 'testing', from: beta1from.id, run: beta1run.id, commit: beta1run.commit, at: now - 15 * D, by: 'green',
       notes: '### First beta of Albatros\n\n- New ground station stack\n- QOpenHD 3.0\n- Diagnostics to Igor', confirmations: ok(5) },
-    { id: 's-264', target: 't-264', kind: 'final', n: 0, version: '2.6.4', state: 'out', from: r264.id, run: r264.id, commit: r264.commit, at: now - 370 * D, by: 'green',
+    { id: 's-264', target: 't-264', kind: 'final', n: 0, version: '2.6.4', state: 'out', from: r264rc.id, run: r264.id, commit: r264.commit, at: now - 370 * D, by: 'green',
       notes: '### Fixes\n\n- Zero 3W WiFi card detection\n- Lower latency on the Pi 4', confirmations: ok(4) },
+    { id: 's-264rc', target: 't-264', kind: 'rc', n: 1, version: '2.6.4-rc1', state: 'out', from: r264rc.id, run: r264rc.id, commit: r264rc.commit, at: now - 384 * D, by: 'green',
+      notes: '### Fixes\n\n- Zero 3W WiFi card detection\n- Lower latency on the Pi 4', confirmations: ok(4) },
+    { id: 's-263', target: 't-263', kind: 'final', n: 0, version: '2.6.3', state: 'out', from: r263.id, run: r263.id, commit: r263.commit, at: now - 470 * D, by: 'raphael',
+      notes: '### Fixes\n\n- Recording on the Pi 4', confirmations: ok(4) },
+    { id: 's-253', target: 't-253', kind: 'final', n: 0, version: '2.5.3', state: 'out', from: r253.id, run: r253.id, commit: r253.commit, at: now - 640 * D, by: 'raphael',
+      notes: '### Last 2.5 release', confirmations: ok(4) },
   ];
   const targets: Target[] = [
     { id: 't-300', version: '3.0.0', title: 'Albatros', line: '3.0', branch: 'dev-release', state: 'development', due: '2027-02-15',
@@ -115,6 +133,10 @@ function example(now: number) {
       notes: '', problems: { open: 2, blocking: 0, fixed: 4 } },
     { id: 't-264', version: '2.6.4', title: '', line: '2.6', branch: 'master', state: 'released', releasedAt: now - 370 * D, fix: true,
       notes: '', problems: { open: 0, blocking: 0, fixed: 6 } },
+    { id: 't-263', version: '2.6.3', title: '', line: '2.6', branch: 'master', state: 'released', releasedAt: now - 470 * D, fix: true,
+      notes: '', problems: { open: 0, blocking: 0, fixed: 3 } },
+    { id: 't-253', version: '2.5.3', title: '', line: '2.5', branch: 'release/2.5', state: 'released', releasedAt: now - 640 * D, fix: true,
+      notes: '', problems: { open: 0, blocking: 0, fixed: 2 } },
     { id: 't-310', version: '3.1.0', title: '', line: '3.1', branch: 'dev-release', state: 'planned', notes: '', problems: { open: 0, blocking: 0, fixed: 0 } },
   ];
   const rules: RetentionRule[] = [
@@ -150,6 +172,8 @@ export class FlowStore {
   readonly keepStages = signal(true);
   readonly keepPinned = signal(true);
 
+  readonly lines = signal<Line[]>(LINES);
+  line(slug: string): Line { return this.lines().find(l => l.slug === slug) ?? { slug, name: slug, status: 'development', branch: '' }; }
   target(id: string): Target | undefined { return this.targets().find(t => t.id === id); }
   run(id: string): Run | undefined { return this.runs().find(r => r.id === id); }
   stagesOf(target: string): Stage[] { return this.stages().filter(s => s.target === target).sort(compareStage); }

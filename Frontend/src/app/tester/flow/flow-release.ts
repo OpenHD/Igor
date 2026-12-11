@@ -109,12 +109,15 @@ import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from '
 
         <section class="a-group">
           <h2 class="f-h2">{{ t.l('Runs', 'Läufe') }} <b class="t-count">{{ runs().length }}</b> <a class="t-textlink f-h2link" routerLink="/test/team/next/runs">{{ t.l('All runs', 'Alle Läufe') }} →</a></h2>
-          <ul class="a-list a-runs">
-            @for (r of runs().slice(0, 6); track r.id) {
-              <li [class]="'a-' + (r.status === 'queued' ? 'waiting' : r.status)"><span class="a-name"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle' : r.status === 'failed' ? 'bi-x-octagon' : r.status === 'cancelled' ? 'bi-slash-circle' : 'bi-arrow-repeat'" aria-hidden="true"></i>
-                <span><strong>#{{ r.number }} {{ r.title }}</strong><small><span class="a-mono">{{ r.branch }}</span> · {{ ago(r.at) }} · <span class="a-mono">{{ r.version }}</span></small></span></span></li>
-            } @empty { <li class="t-quiet">{{ t.l('No runs yet.', 'Noch keine Läufe.') }}</li> }
-          </ul>
+          @for (g of runGroups(); track g.key) {
+            <h3 class="f-h3">{{ g.label }} <b class="t-count">{{ g.runs.length }}</b></h3>
+            <ul class="a-list a-runs">
+              @for (r of g.runs.slice(0, 4); track r.id) {
+                <li [class]="'a-' + (r.status === 'queued' ? 'waiting' : r.status)"><span class="a-name"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle' : r.status === 'failed' ? 'bi-x-octagon' : r.status === 'cancelled' ? 'bi-slash-circle' : 'bi-arrow-repeat'" aria-hidden="true"></i>
+                  <span><strong>#{{ r.number }} {{ r.title }}</strong><small><span class="a-mono">{{ r.branch }}</span> · {{ ago(r.at) }} · <span class="a-mono">{{ r.version }}</span></small></span></span></li>
+              }
+            </ul>
+          } @empty { <p class="t-quiet">{{ t.l('No runs yet.', 'Noch keine Läufe.') }}</p> }
         </section>
       } @else { <p class="t-quiet">{{ t.l('No such release.', 'Dieses Release gibt es nicht.') }} <a class="t-textlink" routerLink="/test/team/next">Releases</a></p> }
     </main>`,
@@ -129,6 +132,15 @@ export class FlowRelease {
   readonly stagesNewest = computed(() => [...this.stages()].reverse());
   readonly focus = computed(() => this.query().get('stage'));
   readonly runs = computed(() => { const x = this.target(); return x ? this.f.runs().filter(r => this.f.targetOf(r).target?.id === x.id).sort((a, b) => b.at - a.at) : []; });
+  /** Runs of the release: stage builds, runs of its branch, feature branches that go into it */
+  readonly runGroups = computed(() => {
+    const x = this.target(), rs = this.runs(); if (!x) return [];
+    return [
+      { key: 'stage', label: this.t.l('Stage builds', 'Stufen-Builds'), runs: rs.filter(r => r.stage) },
+      { key: 'branch', label: this.t.l(`Runs of ${x.branch}`, `Läufe von ${x.branch}`), runs: rs.filter(r => !r.stage && r.branch === x.branch) },
+      { key: 'feature', label: this.t.l('Feature branches', 'Feature-Branches'), runs: rs.filter(r => !r.stage && r.branch !== x.branch) },
+    ].filter(g => g.runs.length);
+  });
   readonly kinds = computed<StageKind[]>(() => this.target()?.fix ? ['rc', 'final'] : ['beta', 'rc', 'final']);
   readonly cutKind = computed(() => { const k = this.query().get('cut'); return this.target()?.state !== 'released' && (k === 'beta' || k === 'rc' || k === 'final') ? k as StageKind : null; });
   readonly candidates = computed(() => { const x = this.target(); return x ? this.f.candidates(x) : []; });
