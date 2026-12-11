@@ -1,12 +1,11 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { IMAGES, ReleaseStore } from '../admin/release-store';
+import { TesterStore } from '../tester-store';
+import { LIVE } from '../tester-live';
+import { buildStamp, testerVersion } from '../tester-data';
 
-/**
- * Preview of the new release flow, with invented data only (nothing is sent):
- * runs (every CI build, kept by retention rules) are apart from releases; a release is a target such as 3.0.0
- * with stages (beta1, rc1 … final), each cut from the commit of a run and built with its version written in.
- */
 export type RunStatus = 'ok' | 'failed' | 'running' | 'queued' | 'cancelled';
-export type Trigger = 'push' | 'manual' | 'igor' | 'pr';
+export type Trigger = 'push' | 'manual' | 'igor' | 'pr' | 'upload';
 export type StageKind = 'beta' | 'rc' | 'final';
 export type StageState = 'building' | 'testing' | 'out' | 'withdrawn';
 export type TargetState = 'planned' | 'development' | 'released';
@@ -25,8 +24,10 @@ export interface Run {
   /** Built for this stage (Igor started it) */
   stage?: string;
   failedJob?: string;
+  /** On GitHub */
+  url?: string;
 }
-export interface Confirmation { device: string; works: number; problems: number; }
+export interface Confirmation { device: string; works: number; problems: number; ready?: boolean; }
 export interface Stage {
   id: string; target: string; kind: StageKind; n: number; version: string; state: StageState;
   /** Run whose commit it was cut from, and the run that built it */
@@ -35,7 +36,9 @@ export interface Stage {
 }
 export interface Target {
   id: string; version: string; title: string; line: string; branch: string; state: TargetState;
-  due?: string; releasedAt?: number; notes: string; problems: { open: number; blocking: number; fixed: number };
+  due?: string; releasedAt?: number; notes: string;
+  /** Problems with this fix version (demo only so far) */
+  problems?: { open: number; blocking: number; fixed: number };
   /** Bugfix release of a line that is out already */
   fix?: boolean;
 }
@@ -51,7 +54,7 @@ export const LINES: Line[] = [
 export interface RetentionRule { id: string; branch: string; keepCount: number; keepDays: number; enabled: boolean; }
 export type Keep =
   | { why: 'stage'; stage: string } | { why: 'pinned' } | { why: 'newest'; n: number }
-  | { why: 'young'; until: number } | { why: 'running' } | { why: 'tonight' };
+  | { why: 'young'; until: number } | { why: 'running' } | { why: 'tonight' } | { why: 'removed' } | { why: 'nothing' };
 
 const H = 3600_000, D = 24 * H;
 export const DEVICES = ['raspberry-pi-2-4', 'raspberry-pi-5', 'x20', 'rock5b', 'zero3w', 'x86'];
@@ -140,7 +143,7 @@ function example(now: number) {
     { id: 't-310', version: '3.1.0', title: '', line: '3.1', branch: 'dev-release', state: 'planned', notes: '', problems: { open: 0, blocking: 0, fixed: 0 } },
   ];
   const rules: RetentionRule[] = [
-    { id: 'k1', branch: 'dev-release', keepCount: 10, keepDays: 0, enabled: true },
+    { id: 'k1', branch: 'dev-release', keepCount: 6, keepDays: 0, enabled: true },
     { id: 'k2', branch: 'master', keepCount: 5, keepDays: 0, enabled: true },
     { id: 'k3', branch: 'release/*', keepCount: 5, keepDays: 0, enabled: true },
     { id: 'k4', branch: '*', keepCount: 2, keepDays: 14, enabled: true },
@@ -160,60 +163,145 @@ export function compareStage(a: Stage, b: Stage): number {
   return rank[a.kind] - rank[b.kind] || a.n - b.n;
 }
 
+/** As Igor sends them, see Runs.kt and Targets.kt */
+interface ApiRun { key: string; runId: number | null; workflow: string | null; repo: string | null; title: string; branch: string | null; base: string | null;
+  sha: string | null; event: string | null; actor: string | null; status: string; conclusion: string | null; url: string | null; createdAt: string; updatedAt: string;
+  product: string; version: string | null; releaseId: string | null; files: { id: string; device: string | null; filename: string; size: number; trashed: boolean }[];
+  pinned: boolean; targetId: string | null; assignedBy: 'STAGE' | 'HAND' | 'BRANCH' | 'BASE' | 'NONE'; stageId: string | null; stageVersion: string | null;
+  keep: { why: string; n: number | null; until: string | null; stage: string | null }; }
+interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'BUILDING' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
+  fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; }
+interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
+  dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[]; }
+interface ApiRetention { keepStageRuns: boolean; keepPinnedRuns: boolean; rules: { id: string | null; branch: string; keepCount: number; keepDays: number; enabled: boolean }[]; }
+export interface FlowWorkflow { id: string; name: string; repo: string; branches: string[]; }
+export type How = 'stage' | 'hand' | 'branch' | 'base' | 'none';
+
+const runStatus = (r: ApiRun): RunStatus => r.status !== 'completed' ? (['queued', 'waiting', 'requested', 'pending'].includes(r.status) ? 'queued' : 'running')
+  : !r.conclusion || r.conclusion === 'success' ? 'ok' : ['cancelled', 'skipped', 'neutral'].includes(r.conclusion) ? 'cancelled' : 'failed';
+
+/**
+ * The release flow: runs (every CI build, kept by retention rules) apart from releases; a release is a target such as 3.0.0
+ * with stages (beta1, rc1 … final), each cut from the commit of a run and built with its version written in.
+ * Live from Igor; in the demo (development server) with invented data, in this page only.
+ */
 @Injectable({ providedIn: 'root' })
 export class FlowStore {
+  private readonly rs = inject(ReleaseStore);
+  private readonly ts = inject(TesterStore);
+  readonly live = LIVE;
   readonly now = Date.now();
   private readonly data = example(this.now);
-  readonly runs = signal<Run[]>(this.data.runs);
-  readonly stages = signal<Stage[]>(this.data.stages);
-  readonly targets = signal<Target[]>(this.data.targets);
-  readonly rules = signal<RetentionRule[]>(this.data.rules);
+  readonly runs = signal<Run[]>(this.live ? [] : this.data.runs);
+  readonly stages = signal<Stage[]>(this.live ? [] : this.data.stages);
+  readonly targets = signal<Target[]>(this.live ? [] : this.data.targets);
+  readonly rules = signal<RetentionRule[]>(this.live ? [] : this.data.rules);
   /** Kept forever, whatever the rules say */
   readonly keepStages = signal(true);
   readonly keepPinned = signal(true);
+  readonly error = signal('');
+  readonly loaded = signal(!this.live);
+  /** Live: what Igor says about each run */
+  private readonly told = signal(new Map<string, { target?: string; how: How; keep: Keep }>());
+  private readonly demoLines = signal<Line[]>(LINES);
+  readonly lines = computed<Line[]>(() => !this.live ? this.demoLines() : this.rs.linesOf(IMAGES)
+    .map(l => ({ slug: l.slug, name: l.name, status: l.status.toLowerCase() as LineStatus, branch: l.branch ?? '' })));
+  /** Workflows that may be started, with the branches seen */
+  readonly workflows = computed<FlowWorkflow[]>(() => !this.live ? WORKFLOWS : this.rs.workflows().filter(w => w.dispatchable && w.buildsImages).map(w => ({
+    id: w.id, name: w.name, repo: w.repo,
+    branches: [...new Set([w.defaultRef, ...this.runs().filter(r => r.workflow === w.name).map(r => r.branch).filter(Boolean)])] })));
 
-  readonly lines = signal<Line[]>(LINES);
+  async load(): Promise<void> {
+    if (!this.live) return;
+    try {
+      const [runs, targets, retention] = await Promise.all([
+        this.rs.call<ApiRun[]>('GET', '/runs?product=' + IMAGES), this.rs.call<ApiTarget[]>('GET', '/release-targets?product=' + IMAGES),
+        this.rs.call<ApiRetention>('GET', '/run-retention'), this.rs.load()]);
+      this.runs.set(runs.map(r => this.toRun(r)));
+      this.told.set(new Map(runs.map(r => [r.key, { target: r.targetId ?? undefined, how: r.assignedBy.toLowerCase() as How, keep: this.toKeep(r.keep) }])));
+      this.targets.set(targets.map(t => ({ id: t.id, version: t.version, title: t.title, line: t.line ?? t.version.split('.').slice(0, 2).join('.'), branch: t.branch ?? '',
+        state: t.state.toLowerCase() as TargetState, due: t.dueDate ?? undefined, releasedAt: t.releasedAt ? Date.parse(t.releasedAt) : undefined, notes: t.notes, fix: t.fix })));
+      this.stages.set(targets.flatMap(t => t.stages.map(s => ({ id: s.id, target: t.id, kind: s.kind.toLowerCase() as StageKind, n: s.number, version: s.version,
+        state: s.state.toLowerCase() as StageState, from: s.fromRun ?? '', run: s.buildRun ?? '', commit: (s.commit ?? '').slice(0, 7), at: Date.parse(s.publishedAt ?? s.createdAt),
+        by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined }))));
+      this.keepStages.set(retention.keepStageRuns); this.keepPinned.set(retention.keepPinnedRuns);
+      this.rules.set(retention.rules.map((r, i) => ({ id: r.id ?? 'k' + i, branch: r.branch, keepCount: r.keepCount, keepDays: r.keepDays, enabled: r.enabled })));
+      this.error.set(''); this.loaded.set(true);
+    } catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); }
+  }
+  private toRun(r: ApiRun): Run {
+    const created = Date.parse(r.createdAt), status = runStatus(r);
+    return { id: r.key, number: r.runId ?? NaN, workflow: r.workflow ?? this.ts.l('Upload', 'Upload'), repo: r.repo ?? '', branch: r.branch ?? '', commit: (r.sha ?? '').slice(0, 7),
+      title: r.title, trigger: !r.event ? 'upload' : r.event === 'push' ? 'push' : r.event.startsWith('pull_request') ? 'pr' : r.stageId ? 'igor' : 'manual', actor: r.actor ?? '',
+      at: created, minutes: status === 'running' || status === 'queued' ? 0 : Math.max(0, Math.round((Date.parse(r.updatedAt) - created) / 60_000)), status,
+      files: r.files.filter(f => !f.trashed).map(f => ({ device: f.device ?? '', file: f.filename, size: f.size })), version: r.version ?? '', pinned: r.pinned,
+      base: r.base ?? undefined, target: r.assignedBy === 'HAND' ? r.targetId ?? undefined : undefined, stage: r.stageId ?? undefined, url: r.url ?? undefined };
+  }
+  private toKeep(k: ApiRun['keep']): Keep {
+    switch (k.why) {
+      case 'STAGE': return { why: 'stage', stage: k.stage ?? '' };
+      case 'PINNED': return { why: 'pinned' };
+      case 'NEWEST': return { why: 'newest', n: k.n ?? Infinity };
+      case 'YOUNG': return { why: 'young', until: Date.parse(k.until ?? '') };
+      case 'TONIGHT': return { why: 'tonight' };
+      case 'REMOVED': return { why: 'removed' };
+      case 'RUNNING': return { why: 'running' };
+      case 'KEPT': return { why: 'newest', n: Infinity };
+      default: return { why: 'nothing' };
+    }
+  }
+
   line(slug: string): Line { return this.lines().find(l => l.slug === slug) ?? { slug, name: slug, status: 'development', branch: '' }; }
   target(id: string): Target | undefined { return this.targets().find(t => t.id === id); }
   run(id: string): Run | undefined { return this.runs().find(r => r.id === id); }
   stagesOf(target: string): Stage[] { return this.stages().filter(s => s.target === target).sort(compareStage); }
+  /** What testers confirmed per device for a stage; live from the tester module, for the builds it holds now */
+  confirmations(s: Stage): Confirmation[] {
+    if (!this.live) return s.confirmations;
+    const files = this.rs.releases().find(r => r.id === s.id)?.files ?? [];
+    return this.ts.readiness(testerVersion(s.version), buildStamp(files)).map(x => ({ device: x.device, works: x.works, problems: x.blockers.length, ready: x.ready }));
+  }
+  confirmed(c: Confirmation): boolean { return c.ready ?? (c.works >= 3 && !c.problems); }
   /**
    * The target a run belongs to, and how that is known:
    * stage: Igor started it for a stage (its number is in the run title); hand: moved by someone;
    * branch: the target being worked on from its branch at that time; base: a feature branch, by the branch its pull request goes into.
    */
-  targetOf(run: Run): { target?: Target; how: 'stage' | 'hand' | 'branch' | 'base' | 'none' } {
+  targetOf(run: Run): { target?: Target; how: How } {
     const ts = this.targets();
+    if (this.live) { const x = this.told().get(run.id); return x ? { target: x.target ? ts.find(t => t.id === x.target) : undefined, how: x.target ? x.how : 'none' } : { how: 'none' }; }
     if (run.stage) { const s = this.stages().find(x => x.id === run.stage); return { target: ts.find(t => t.id === s?.target), how: 'stage' }; }
     if (run.target) return { target: ts.find(t => t.id === run.target), how: 'hand' };
     const pick = (branch: string) => ts.filter(t => t.branch === branch && (t.state !== 'released' || (t.releasedAt ?? 0) >= run.at))
       // The oldest one not yet out when the run was made: 2.6.5 before 2.6.6, 3.0.0 before 3.1.0
-      .sort((a, b) => (a.state === 'released' ? 0 : 1) - (b.state === 'released' ? 0 : 1) || a.version.localeCompare(b.version, undefined, { numeric: true }))[0];
+      .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }))[0];
     const own = pick(run.branch); if (own) return { target: own, how: 'branch' };
     const base = run.base ? pick(run.base) : undefined; if (base) return { target: base, how: 'base' };
     return { how: 'none' };
   }
-  move(run: Run, target: string | null): void { this.patchRun(run.id, { target: target ?? undefined }); }
   stageOfRun(run: Run): Stage | undefined { return this.stages().find(s => s.run === run.id || s.from === run.id); }
 
   /** The first active rule that fits the branch */
   ruleFor(branch: string): RetentionRule | undefined { return this.rules().find(r => r.enabled && branchFits(r.branch, branch)); }
 
-  /** Why each run stays, or that it goes tonight */
+  /** Why each run stays, or that it goes tonight; live as Igor says (after saving the rules) */
   readonly keep = computed(() => {
-    const out = new Map<string, Keep>(), stages = this.stages(), byBranch = new Map<string, Run[]>();
+    const out = new Map<string, Keep>();
+    if (this.live) { for (const [k, v] of this.told()) out.set(k, v.keep); return out; }
+    const stages = this.stages(), byBranch = new Map<string, Run[]>();
     for (const r of [...this.runs()].sort((a, b) => b.at - a.at)) byBranch.set(r.branch, [...(byBranch.get(r.branch) ?? []), r]);
     for (const [branch, list] of byBranch) {
       const rule = this.ruleFor(branch);
-      let finished = 0;
+      let counted = 0;
       for (const r of list) {
         const stage = stages.find(s => s.run === r.id || s.from === r.id);
         if (r.status === 'running' || r.status === 'queued') { out.set(r.id, { why: 'running' }); continue; }
-        finished++;
+        if (r.stage) { out.set(r.id, { why: 'stage', stage: r.version }); continue; }
+        if (!r.files.length) { out.set(r.id, { why: 'nothing' }); continue; }
         if (stage && this.keepStages()) { out.set(r.id, { why: 'stage', stage: stage.version }); continue; }
         if (r.pinned && this.keepPinned()) { out.set(r.id, { why: 'pinned' }); continue; }
         if (!rule) { out.set(r.id, { why: 'newest', n: Infinity }); continue; }
-        if (finished <= rule.keepCount) { out.set(r.id, { why: 'newest', n: rule.keepCount }); continue; }
+        if (++counted <= rule.keepCount) { out.set(r.id, { why: 'newest', n: rule.keepCount }); continue; }
         const until = r.at + rule.keepDays * D;
         out.set(r.id, until > this.now ? { why: 'young', until } : { why: 'tonight' });
       }
@@ -227,7 +315,7 @@ export class FlowStore {
     const out = new Map<string, Run>();
     for (const t of this.targets().filter(x => x.state === 'development'))
       for (const r of [...this.runs()].sort((a, b) => b.at - a.at))
-        if (r.branch === t.branch && r.status === 'ok' && !r.stage) { if (!out.has(t.branch)) out.set(t.branch, r); break; }
+        if (r.branch === t.branch && r.status === 'ok' && !r.stage && r.files.length) { if (!out.has(t.branch)) out.set(t.branch, r); break; }
     return out;
   });
 
@@ -239,30 +327,52 @@ export class FlowStore {
   }
   /** The kind a team most likely cuts next */
   nextKind(t: Target): StageKind {
-    const s = this.stagesOf(t.id);
+    const s = this.stagesOf(t.id).filter(x => x.state !== 'withdrawn');
     if (t.fix && !s.length) return 'rc';
     return s.some(x => x.kind === 'rc') ? 'final' : s.length >= 2 ? 'rc' : 'beta';
   }
-  /** Good runs a stage can be cut from, newest first */
-  candidates(t: Target): Run[] { return this.runs().filter(r => r.branch === t.branch && r.status === 'ok' && !r.stage).sort((a, b) => b.at - a.at); }
-  /** Commits between two runs on the same branch (invented: by run number) */
-  commitsBetween(older: Run, newer: Run): number { return Math.max(0, Math.round((newer.number - older.number) * 1.5)); }
+  /** Good runs a stage can be cut from, newest first: of the release's branch, and feature branches that belong to it */
+  candidates(t: Target): Run[] {
+    return this.runs().filter(r => r.status === 'ok' && !r.stage && !!r.commit && (r.branch === t.branch || this.targetOf(r).target?.id === t.id)).sort((a, b) => b.at - a.at);
+  }
+  /** Commits between two runs on the same branch; only known in the demo (invented: by run number) */
+  commitsBetween(older: Run, newer: Run): number { return this.live ? -1 : Math.max(0, Math.round((newer.number - older.number) * 1.5)); }
 
-  // --- Actions (preview: only in this page) ---
-  start(workflow: string, branch: string, actor = 'green'): Run {
-    const wf = WORKFLOWS.find(w => w.id === workflow) ?? WORKFLOWS[0];
-    const number = Math.max(...this.runs().map(r => r.number)) + 1, [commit, title] = COMMITS[number % COMMITS.length];
-    const base = wf.id === 'images-3' ? '3.0.0' : '2.6.5';
-    const run: Run = { id: 'run' + number, number, workflow: wf.name, repo: wf.repo, branch, commit, title, trigger: 'manual', actor, at: Date.now(), minutes: 0, status: 'queued', files: [], version: `${base}-dev.${number}` };
-    this.runs.update(rs => [run, ...rs]);
-    setTimeout(() => this.patchRun(run.id, { status: 'running' }), 1200);
-    return run;
+  private async act(demo: () => void, live: () => Promise<unknown>): Promise<boolean> {
+    try { if (this.live) { await live(); await this.load(); } else demo(); this.error.set(''); return true; }
+    catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); return false; }
+  }
+
+  // --- Actions ---
+  async start(workflow: string, branch: string): Promise<boolean> {
+    return this.act(() => {
+      const wf = WORKFLOWS.find(w => w.id === workflow) ?? WORKFLOWS[0];
+      const number = Math.max(...this.runs().map(r => r.number)) + 1, [commit, title] = COMMITS[number % COMMITS.length];
+      const base = wf.id === 'images-3' ? '3.0.0' : '2.6.5';
+      const run: Run = { id: 'run' + number, number, workflow: wf.name, repo: wf.repo, branch, commit, title, trigger: 'manual', actor: 'green', at: Date.now(), minutes: 0, status: 'queued', files: [], version: `${base}-dev.${number}` };
+      this.runs.update(rs => [run, ...rs]);
+      setTimeout(() => this.patchRun(run.id, { status: 'running' }), 1200);
+    }, async () => { await this.rs.call('POST', `/ci-workflows/${workflow}/dispatch`, { ref: branch, inputs: {} }); await this.rs.call('POST', '/ci-runs/refresh'); });
   }
   private patchRun(id: string, p: Partial<Run>): void { this.runs.update(rs => rs.map(r => r.id === id ? { ...r, ...p } : r)); }
-  pin(run: Run): void { this.patchRun(run.id, { pinned: !run.pinned }); }
+  pin(run: Run): Promise<boolean> {
+    return this.act(() => this.patchRun(run.id, { pinned: !run.pinned }), () => this.rs.call('POST', `/runs/${encodeURIComponent(run.id)}/pin`, { pinned: !run.pinned }));
+  }
+  move(run: Run, target: string | null): Promise<boolean> {
+    return this.act(() => this.patchRun(run.id, { target: target ?? undefined }), () => this.rs.call('POST', `/runs/${encodeURIComponent(run.id)}/target`, { targetId: target }));
+  }
 
-  /** Cut a stage: Igor builds the commit of [from] again, with the stage version written into the images */
-  cut(t: Target, kind: StageKind, from: Run, notes: string, overrideReason?: string): Stage {
+  /** Cut a stage: Igor builds the commit of [from] again, with the stage version written into the images. Returns the stage and what happens. */
+  async cut(t: Target, kind: StageKind, from: Run | undefined, notes: string, overrideReason?: string): Promise<{ id: string; message: string } | null> {
+    if (this.live) {
+      try {
+        const r = await this.rs.call<{ stage: ApiStage; started: boolean; message: string }>('POST', `/release-targets/${t.id}/stages`,
+          { kind: kind.toUpperCase(), fromRun: kind === 'final' ? null : from?.id, notes, overrideReason: overrideReason || null });
+        await this.load(); this.error.set('');
+        return { id: r.stage.id, message: r.message };
+      } catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); return null; }
+    }
+    if (!from) return null;
     const version = this.nextVersion(t, kind), n = kind === 'final' ? 0 : +version.replace(/.*\D/, '');
     const number = Math.max(...this.runs().map(r => r.number)) + 1, wf = WORKFLOWS.find(w => w.branches.includes(t.branch)) ?? WORKFLOWS[0];
     const id = 's' + Date.now();
@@ -279,28 +389,55 @@ export class FlowStore {
       if (kind === 'final') this.targets.update(ts => ts.map(x => x.id === t.id ? { ...x, state: 'released', releasedAt: Date.now() } : x));
     }, 2500);
     if (t.state === 'planned') this.targets.update(ts => ts.map(x => x.id === t.id ? { ...x, state: 'development' } : x));
-    return stage;
+    return { id, message: '' };
   }
-  withdraw(s: Stage): void { this.stages.update(ss => ss.map(x => x.id === s.id ? { ...x, state: 'withdrawn' } : x)); }
+  withdraw(s: Stage): Promise<boolean> {
+    return this.act(() => this.stages.update(ss => ss.map(x => x.id === s.id ? { ...x, state: 'withdrawn' } : x)),
+      () => this.rs.call('POST', `/release-targets/${s.target}/stages/${s.id}/withdraw`));
+  }
 
-  plan(version: string, title: string, branch: string, due: string): Target {
+  async plan(version: string, title: string, branch: string, due: string): Promise<string | null> {
+    if (this.live) {
+      try {
+        const t = await this.rs.call<ApiTarget>('POST', '/release-targets', { product: IMAGES, version, title, branch, dueDate: due || null });
+        await this.load(); this.error.set(''); return t.id;
+      } catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); return null; }
+    }
     const t: Target = { id: 't' + Date.now(), version, title, line: version.split('.').slice(0, 2).join('.'), branch, state: 'planned', due: due || undefined,
       notes: '', problems: { open: 0, blocking: 0, fixed: 0 }, fix: !/\.0$/.test(version) };
     this.targets.update(ts => [...ts, t]);
-    return t;
+    return t.id;
   }
-  saveNotes(t: Target, notes: string): void { this.targets.update(ts => ts.map(x => x.id === t.id ? { ...x, notes } : x)); }
+  saveNotes(t: Target, notes: string): Promise<boolean> {
+    return this.act(() => this.targets.update(ts => ts.map(x => x.id === t.id ? { ...x, notes } : x)), () => this.rs.call('PUT', `/release-targets/${t.id}`, { notes }));
+  }
+  remove(t: Target): Promise<boolean> {
+    return this.act(() => this.targets.update(ts => ts.filter(x => x.id !== t.id)), () => this.rs.call('DELETE', `/release-targets/${t.id}`));
+  }
 
-  saveRule(rule: RetentionRule): void {
-    this.rules.update(rs => rs.some(r => r.id === rule.id) ? rs.map(r => r.id === rule.id ? rule : r) : [...rs.filter(r => r.branch !== '*'), rule, ...rs.filter(r => r.branch === '*')]);
+  // Retention: changed here, then saved as a whole (live)
+  private persist(): Promise<boolean> {
+    return this.act(() => undefined, () => this.rs.call('PUT', '/run-retention', { keepStageRuns: this.keepStages(), keepPinnedRuns: this.keepPinned(),
+      rules: this.rules().map(r => ({ branch: r.branch, keepCount: r.keepCount, keepDays: r.keepDays, enabled: r.enabled })) }));
   }
-  removeRule(id: string): void { this.rules.update(rs => rs.filter(r => r.id !== id)); }
-  moveRule(id: string, by: number): void {
+  setKeepStages(on: boolean): Promise<boolean> { this.keepStages.set(on); return this.persist(); }
+  setKeepPinned(on: boolean): Promise<boolean> { this.keepPinned.set(on); return this.persist(); }
+  saveRule(rule: RetentionRule): Promise<boolean> {
+    this.rules.update(rs => rs.some(r => r.id === rule.id) ? rs.map(r => r.id === rule.id ? rule : r) : [...rs.filter(r => r.branch !== '*'), rule, ...rs.filter(r => r.branch === '*')]);
+    return this.persist();
+  }
+  /** The usual rules, for a start */
+  useSuggestion(): Promise<boolean> { this.rules.set(example(this.now).rules); return this.persist(); }
+  removeRule(id: string): Promise<boolean> { this.rules.update(rs => rs.filter(r => r.id !== id)); return this.persist(); }
+  moveRule(id: string, by: number): Promise<boolean> {
     this.rules.update(rs => {
       const i = rs.findIndex(r => r.id === id), j = i + by; if (i < 0 || j < 0 || j >= rs.length) return rs;
       const out = [...rs]; [out[i], out[j]] = [out[j], out[i]]; return out;
     });
+    return this.persist();
   }
+  /** Live: what goes tonight, now */
+  applyRetention(): Promise<boolean> { return this.act(() => this.runs.update(rs => rs.filter(r => this.keep().get(r.id)?.why !== 'tonight')), () => this.rs.call('POST', '/run-retention/apply')); }
 }
 
 export function ago(at: number, now: number, de: boolean): string {

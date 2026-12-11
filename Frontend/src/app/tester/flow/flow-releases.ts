@@ -4,7 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { TesterStore } from '../tester-store';
 import { markdown } from '../admin/release-store';
 import { FlowNav } from './flow-nav';
-import { FlowStore, Line, LineStatus, Stage, StageKind, Target, WORKFLOWS, ago } from './flow-store';
+import { FlowStore, Line, LineStatus, Stage, StageKind, Target, ago } from './flow-store';
 
 interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: Stage; testing?: Stage; }
 
@@ -19,6 +19,7 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
   template: `
     <main class="f-page">
       <app-flow-nav view="releases" />
+      @if (f.error()) { <p class="t-card t-no" role="alert">{{ f.error() }}</p> }
       <header class="f-bar"><span></span>
         <button type="button" class="t-btn t-primary" (click)="openPlan('')" [attr.aria-expanded]="planning() !== null"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('Plan a release', 'Release planen') }}</button></header>
       @if (planning() !== null) {
@@ -26,7 +27,7 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
           <label>{{ t.l('Version', 'Version') }}<input #v class="a-mono" [value]="suggest(planning()!)" required pattern="\\d+\\.\\d+\\.\\d+" />
             <small>{{ t.l('x.y.0: a new release with betas · x.y.z: a bugfix release', 'x.y.0: neues Release mit Betas · x.y.z: Bugfix-Release') }}</small></label>
           <label>{{ t.l('Name (optional)', 'Name (freiwillig)') }}<input #ti placeholder="Condor" /></label>
-          <label>{{ t.l('Built from branch', 'Gebaut aus Branch') }}<select #br>@for (b of allBranches; track b) { <option [value]="b" [selected]="b === planBranch()">{{ b }}</option> }</select></label>
+          <label>{{ t.l('Built from branch', 'Gebaut aus Branch') }}<select #br>@for (b of allBranches(); track b) { <option [value]="b" [selected]="b === planBranch()">{{ b }}</option> }</select></label>
           <label>{{ t.l('Planned for (optional)', 'Geplant für (freiwillig)') }}<input #due type="date" /></label>
           <p class="t-quiet a-wide">{{ t.l('Planning builds nothing. From now on runs of the branch count towards this release; cut a beta or release candidate when it is ready.',
             'Planen baut nichts. Ab jetzt zählen Läufe des Branches zu diesem Release; eine Beta oder einen Release-Kandidaten schneidet man, wenn es so weit ist.') }}</p>
@@ -68,10 +69,10 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
                     @for (k of ahead(x); track k) { <li class="f-ahead"><span>{{ kindName(k) }}</span></li> }
                   </ol>
                   <p class="f-facts">
-                    @if (current(x); as s) { <span><i class="bi bi-clipboard-check" aria-hidden="true"></i> <b class="a-mono">{{ s.version }}</b> {{ t.l('with testers', 'bei Testern') }} {{ ago(s.at) }} · {{ confirmed(s) }}/{{ s.confirmations.length }} {{ t.l('devices confirmed', 'Geräte bestätigt') }}</span> }
+                    @if (current(x); as s) { <span><i class="bi bi-clipboard-check" aria-hidden="true"></i> <b class="a-mono">{{ s.version }}</b> {{ t.l('with testers', 'bei Testern') }} {{ ago(s.at) }} · {{ confirmed(s) }}/{{ f.confirmations(s).length }} {{ t.l('devices confirmed', 'Geräte bestätigt') }}</span> }
                     @if (latestRun(x); as r) { <a class="t-textlink" routerLink="/test/team/next/runs"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle-fill f-green' : r.status === 'failed' ? 'bi-x-circle-fill f-red' : 'bi-arrow-repeat f-amber'" aria-hidden="true"></i> {{ runsOf(x) }} {{ t.l('runs', 'Läufe') }}, {{ t.l('newest', 'neuester') }} {{ ago(r.at) }}</a> }
                     @else { <span>{{ t.l('no runs yet', 'noch keine Läufe') }}</span> }
-                    <a class="t-textlink" routerLink="/test/team/problems"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ x.problems.open }} {{ t.l('open', 'offen') }}@if (x.problems.blocking) { , <b class="f-red">{{ x.problems.blocking }} {{ t.l('blocking', 'blockierend') }}</b> }</a>
+                    @if (x.problems; as p) { <a class="t-textlink" routerLink="/test/team/problems"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ p.open }} {{ t.l('open', 'offen') }}@if (p.blocking) { , <b class="f-red">{{ p.blocking }} {{ t.l('blocking', 'blockierend') }}</b> }</a> }
                   </p>
                   <div class="a-buttons f-left">
                     <a class="t-btn t-primary" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ cut: f.nextKind(x) }"><i class="bi" [class]="f.nextKind(x) === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(f.nextKind(x), x) }}</a>
@@ -117,7 +118,7 @@ export class FlowReleases {
   private readonly router = inject(Router);
   /** null: closed; '': no line chosen; else the line to plan in */
   readonly planning = signal<string | null>(null);
-  readonly allBranches = [...new Set(WORKFLOWS.flatMap(w => w.branches))];
+  readonly allBranches = computed(() => [...new Set([...this.f.lines().map(l => l.branch), ...this.f.workflows().flatMap(w => w.branches)].filter(Boolean))]);
   readonly all = signal(new Set<string>());
   readonly planBranch = computed(() => { const p = this.planning(); return p ? this.f.line(p).branch : 'dev-release'; });
 
@@ -168,7 +169,7 @@ export class FlowReleases {
     return k === 'final' ? this.t.l(`Release ${v}`, `${v} veröffentlichen`) : this.t.l(`Cut ${v}`, `${v} schneiden`);
   }
   current(x: Target): Stage | undefined { return this.f.stagesOf(x.id).filter(s => s.state === 'testing').at(-1); }
-  confirmed(s: Stage): number { return s.confirmations.filter(c => c.works >= 3 && !c.problems).length; }
+  confirmed(s: Stage): number { return this.f.confirmations(s).filter(c => this.f.confirmed(c)).length; }
   finalOf(x: Target): Stage | undefined { return this.f.stagesOf(x.id).find(s => s.kind === 'final'); }
   /** e.g. "RC 1 → Final" */
   path(x: Target): string { return this.f.stagesOf(x.id).map(s => this.short(s)).join(' → '); }
@@ -177,8 +178,10 @@ export class FlowReleases {
   files(s: Stage): number { return this.f.run(s.run)?.files.length ?? 0; }
   md(text: string): string { return markdown(text); }
   ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }
-  plan(e: Event, version: string, title: string, branch: string, due: string): void {
-    e.preventDefault(); const x = this.f.plan(version.trim(), title.trim(), branch, due); this.planning.set(null);
-    void this.router.navigate(['/test/team/next/r', x.id]);
+  async plan(e: Event, version: string, title: string, branch: string, due: string): Promise<void> {
+    e.preventDefault(); const id = await this.f.plan(version.trim(), title.trim(), branch, due);
+    if (!id) return;
+    this.planning.set(null);
+    void this.router.navigate(['/test/team/next/r', id]);
   }
 }

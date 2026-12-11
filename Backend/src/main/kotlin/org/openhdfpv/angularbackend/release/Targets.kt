@@ -93,9 +93,12 @@ interface RunRetentionRuleRepository : JpaRepository<RunRetentionRule, UUID> {
 enum class StageState { BUILDING, TESTING, OUT, WITHDRAWN }
 data class StageView(val id: UUID, val kind: StageKind, val number: Int, val version: String, val state: StageState, val commit: String?,
                      val fromRun: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val notes: String,
-                     val overrideReason: String?, val files: Int, val withdrawnAt: Instant?) {
+                     val overrideReason: String?, val files: Int, val withdrawnAt: Instant?,
+                     /** Run whose files it holds (GitHub run id) */
+                     val buildRun: String?) {
     constructor(r: Release) : this(r.id!!, r.stage!!, r.stageNumber, r.version, stateOf(r), r.commitId, r.fromRun, r.createdBy, r.createdAt,
-        r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt)
+        r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
+        r.files.filter { it.purgedAt == null }.mapNotNull { it.build }.maxOrNull()?.substringBefore('-'))
     companion object {
         fun stateOf(r: Release) = when {
             r.withdrawnAt != null -> StageState.WITHDRAWN

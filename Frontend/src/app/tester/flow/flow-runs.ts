@@ -2,7 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TesterStore } from '../tester-store';
 import { FlowNav } from './flow-nav';
-import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-store';
+import { DEVICE_NAMES, FlowStore, Keep, Run, ago, gb } from './flow-store';
 
 /** Every CI run, like the Actions tab on GitHub: not a release, kept by the retention rules, each with its target. */
 @Component({
@@ -12,6 +12,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
   template: `
     <main class="f-page">
       <app-flow-nav view="runs" />
+      @if (f.error()) { <p class="t-card t-no" role="alert">{{ f.error() }}</p> }
       <header class="f-bar">
         <p class="t-quiet f-sum"><i class="bi bi-hourglass-split" aria-hidden="true"></i> {{ summary() }}
           <a class="t-textlink" routerLink="/test/team/next/retention">{{ t.l('Change', 'Ändern') }}</a></p>
@@ -19,7 +20,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
       </header>
       @if (starting()) {
         <form class="t-card f-start" (submit)="start($event, wf.value, br.value)">
-          <label>Workflow<select #wf (change)="pickWf($any($event.target).value)">@for (w of workflows; track w.id) { <option [value]="w.id">{{ w.name }} · {{ w.repo }}</option> }</select></label>
+          <label>Workflow<select #wf (change)="pickWf($any($event.target).value)">@for (w of f.workflows(); track w.id) { <option [value]="w.id">{{ w.name }} · {{ w.repo }}</option> }</select></label>
           <label>Branch<select #br>@for (b of startBranches(); track b) { <option [value]="b">{{ b }}</option> }</select></label>
           <p class="t-quiet a-wide">{{ t.l('An ordinary run: it gets a dev version and counts for retention. Betas, release candidates and final versions are cut on the page of their release.',
             'Ein normaler Lauf: Er bekommt eine Dev-Version und zählt für die Aufbewahrung. Betas, Release-Kandidaten und finale Versionen schneidet man auf der Seite ihres Releases.') }}</p>
@@ -30,7 +31,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
       <div class="f-filters">
         <div class="t-chips" role="group" [attr.aria-label]="t.l('Workflow', 'Workflow')">
           <button type="button" class="t-pick" [attr.aria-pressed]="!wfFilter()" (click)="wfFilter.set('')">{{ t.l('All workflows', 'Alle Workflows') }}</button>
-          @for (w of workflows; track w.id) { <button type="button" class="t-pick" [attr.aria-pressed]="wfFilter() === w.name" (click)="wfFilter.set(w.name)">{{ w.name }}</button> }
+          @for (w of wfNames(); track w) { <button type="button" class="t-pick" [attr.aria-pressed]="wfFilter() === w" (click)="wfFilter.set(w)">{{ w }}</button> }
         </div>
         <label>{{ t.l('Release', 'Release') }}<select (change)="targetFilter.set($any($event.target).value)">
           <option value="">{{ t.l('all', 'alle') }}</option>@for (x of f.targets(); track x.id) { <option [value]="x.id">{{ x.version }}@if (x.title) { – {{ x.title }} }</option> }<option value="none">{{ t.l('without release', 'ohne Release') }}</option></select></label>
@@ -60,7 +61,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
             <button type="button" class="f-row" (click)="toggle(r.id)" [attr.aria-expanded]="open() === r.id">
               <i class="bi f-state" [class]="icon(r)" aria-hidden="true"></i>
               <span class="f-main"><strong>{{ r.title }}</strong>
-                <small>{{ r.workflow }} #{{ r.number }} · <span class="a-mono">{{ r.commit }}</span> · {{ trigger(r) }}</small></span>
+                <small>{{ r.workflow }}@if (r.number) { #{{ r.number }} }@if (r.commit) { · <span class="a-mono">{{ r.commit }}</span> } · {{ trigger(r) }}</small></span>
               <span class="f-meta"><span class="f-target">@if (f.targetOf(r); as a) { @if (a.target && (mode() !== 'release' || a.how === 'stage' || a.how === 'hand')) { <span class="f-chip" [class.f-chip-stage]="a.how === 'stage'" [title]="how(a.how, r)"><i class="bi" [class]="a.how === 'stage' ? 'bi-tag-fill' : 'bi-bullseye'" aria-hidden="true"></i> {{ r.stage ? r.version : a.target.version }}</span> } @else if (!a.target && mode() !== 'release') { <span class="f-chip f-none" [title]="how('none', r)">{{ t.l('no release', 'kein Release') }}</span> } }</span>
               <span class="a-mono f-branch">{{ r.branch }}</span>
               <span class="f-when"><span>{{ ago(r.at) }}</span><small>{{ r.status === 'running' || r.status === 'queued' ? t.l('running', 'läuft') : r.minutes + ' min' }}</small></span>
@@ -79,11 +80,11 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
                 }
                 <div class="a-buttons f-left">
                   @if (!r.stage && r.status === 'ok' && f.targetOf(r).target; as x) { @if (x.state !== 'released') { <a class="t-btn t-primary" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ cut: f.nextKind(x), from: r.id }"><i class="bi bi-scissors" aria-hidden="true"></i> {{ t.l('Cut a stage from it', 'Daraus eine Stufe schneiden') }}</a> } }
-                  @if (!r.stage) { <button type="button" class="t-btn t-second" (click)="f.pin(r)"><i class="bi" [class]="r.pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle'" aria-hidden="true"></i> {{ r.pinned ? t.l('Unpin', 'Nicht mehr anheften') : t.l('Pin: keep it', 'Anheften: behalten') }}</button>
+                  @if (!r.stage && r.files.length) { <button type="button" class="t-btn t-second" (click)="pin(r)"><i class="bi" [class]="r.pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle'" aria-hidden="true"></i> {{ r.pinned ? t.l('Unpin', 'Nicht mehr anheften') : t.l('Pin: keep it', 'Anheften: behalten') }}</button>
                     <label class="f-move">{{ t.l('Move to', 'Zuordnen zu') }}<select (change)="move(r, $any($event.target).value)">
                       <option value="" [selected]="!r.target">{{ t.l('automatic', 'automatisch') }}</option>
                       @for (x of f.targets(); track x.id) { @if (x.state !== 'released') { <option [value]="x.id" [selected]="r.target === x.id">{{ x.version }}</option> } }</select></label> }
-                  <a class="t-btn t-second" href="https://github.com/OpenHD/OpenHD-ImageBuilder/actions" target="_blank" rel="noopener">GitHub <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
+                  @if (githubOf(r); as url) { <a class="t-btn t-second" [href]="url" target="_blank" rel="noopener">GitHub <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a> }
                 </div>
               </div>
             }
@@ -98,9 +99,10 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, WORKFLOWS, ago, gb } from './flow-s
 })
 export class FlowRuns {
   readonly t = inject(TesterStore); readonly f = inject(FlowStore);
-  readonly workflows = WORKFLOWS; readonly gb = gb;
-  readonly starting = signal(false); readonly startWf = signal(WORKFLOWS[0].id);
-  readonly startBranches = computed(() => WORKFLOWS.find(w => w.id === this.startWf())?.branches ?? []);
+  readonly gb = gb;
+  readonly starting = signal(false); readonly startWf = signal('');
+  readonly startBranches = computed(() => { const all = this.f.workflows(); return (all.find(w => w.id === this.startWf()) ?? all[0])?.branches ?? []; });
+  readonly wfNames = computed(() => [...new Set(this.f.runs().map(r => r.workflow))].sort());
   readonly wfFilter = signal(''); readonly branchFilter = signal(''); readonly statusFilter = signal(''); readonly targetFilter = signal('');
   readonly open = signal('');
   readonly branches = computed(() => [...new Set(this.f.runs().map(r => r.branch))].sort());
@@ -139,14 +141,17 @@ export class FlowRuns {
   });
 
   pickWf(id: string): void { this.startWf.set(id); }
-  start(e: Event, wf: string, branch: string): void { e.preventDefault(); const r = this.f.start(wf, branch); this.starting.set(false); this.open.set(r.id); }
+  async start(e: Event, wf: string, branch: string): Promise<void> { e.preventDefault(); if (await this.f.start(wf, branch)) this.starting.set(false); }
+  githubOf(r: Run): string { return r.url ?? (r.repo ? `https://github.com/${r.repo}/actions` : ''); }
   toggle(id: string): void { this.open.set(this.open() === id ? '' : id); }
-  move(r: Run, id: string): void { this.f.move(r, id || null); }
+  move(r: Run, id: string): void { void this.f.move(r, id || null); }
   keepOf(r: Run): Keep { return this.f.keep().get(r.id) ?? { why: 'newest', n: Infinity }; }
   ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }
   deviceName(d: string): string { return DEVICE_NAMES[d] ?? d; }
   icon(r: Run): string { return { ok: 'bi-check-circle-fill', failed: 'bi-x-circle-fill', running: 'bi-arrow-repeat', queued: 'bi-hourglass', cancelled: 'bi-slash-circle' }[r.status]; }
+  pin(r: Run): void { void this.f.pin(r); }
   trigger(r: Run): string {
+    if (r.trigger === 'upload') return this.t.l('uploaded', 'hochgeladen');
     return { push: this.t.l('pushed by', 'Push von'), manual: this.t.l('started by', 'gestartet von'), igor: this.t.l('started in Igor by', 'in Igor gestartet von'), pr: this.t.l('pull request by', 'Pull Request von') }[r.trigger] + ' ' + r.actor;
   }
   how(how: string, r: Run): string {
@@ -166,6 +171,8 @@ export class FlowRuns {
       case 'young': return this.t.l('until', 'bis') + ' ' + new Date(k.until).toISOString().slice(5, 10).split('-').reverse().join('.') + '.';
       case 'running': return '';
       case 'tonight': return this.t.l('goes tonight', 'geht heute Nacht');
+      case 'removed': return this.t.l('removed', 'entfernt');
+      case 'nothing': return this.t.l('no files', 'keine Dateien');
     }
   }
 }

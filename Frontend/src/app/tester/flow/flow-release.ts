@@ -6,7 +6,7 @@ import { TesterStore } from '../tester-store';
 import { markdown } from '../admin/release-store';
 import { TeamHere } from '../team/team-here';
 import { FlowNav } from './flow-nav';
-import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from './flow-store';
+import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } from './flow-store';
 
 /** One release as a target: its stages, cutting the next one from a run, the gate before the final version, its runs. */
 @Component({
@@ -26,11 +26,14 @@ import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from '
           <p class="t-quiet">{{ x.fix ? t.l('Bugfix release', 'Bugfix-Release') : t.l('Release', 'Release') }} · {{ t.l('line', 'Linie') }} {{ x.line }} · {{ t.l('built from', 'gebaut aus') }} <span class="a-mono">{{ x.branch }}</span>
             @if (x.due) { · {{ t.l('planned for', 'geplant für') }} {{ x.due | date: 'dd.MM.yyyy' }} }
             @if (x.releasedAt) { · {{ t.l('released', 'veröffentlicht') }} {{ x.releasedAt | date: 'dd.MM.yyyy' }} }
-            · <a class="t-textlink" routerLink="/test/team/problems">{{ x.problems.open }} {{ t.l('problems open', 'Probleme offen') }}@if (x.problems.blocking) { , {{ x.problems.blocking }} {{ t.l('blocking', 'blockierend') }} }, {{ x.problems.fixed }} {{ t.l('fixed', 'behoben') }}</a></p>
+            @if (x.problems; as p) { · <a class="t-textlink" routerLink="/test/team/problems">{{ p.open }} {{ t.l('problems open', 'Probleme offen') }}@if (p.blocking) { , {{ p.blocking }} {{ t.l('blocking', 'blockierend') }} }, {{ p.fixed }} {{ t.l('fixed', 'behoben') }}</a> }</p>
+          @if (told()) { <p class="t-card f-told" role="status"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ told() }}</p> }
+          @if (f.error()) { <p class="t-card t-no" role="alert">{{ f.error() }}</p> }
           @if (x.state !== 'released' && !cutKind()) {
             <div class="a-buttons f-left">
               @for (k of kinds(); track k) { <a class="t-btn" [class.t-primary]="k === f.nextKind(x)" [class.t-second]="k !== f.nextKind(x)" [routerLink]="[]" [queryParams]="{ cut: k }">
                 <i class="bi" [class]="k === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(k) }}</a> }
+              @if (x.state === 'planned' && !stages().length) { <button type="button" class="t-btn t-second t-danger" (click)="remove()">{{ sure() === 'remove' ? t.l('Really drop the plan?', 'Plan wirklich verwerfen?') : t.l('Drop the plan', 'Plan verwerfen') }}</button> }
             </div>
           }
         </section>
@@ -45,8 +48,8 @@ import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from '
               <fieldset class="f-pickrun"><legend>{{ t.l('From which run?', 'Aus welchem Lauf?') }}</legend>
                 @for (r of candidates().slice(0, showAll() ? 99 : 5); track r.id) {
                   <label [class.f-chosen]="r.id === from()?.id"><input type="radio" name="from" [checked]="r.id === from()?.id" (change)="pickFrom(r.id)" />
-                    <span><strong>#{{ r.number }} {{ r.title }}</strong><small><span class="a-mono">{{ r.commit }}</span> · {{ ago(r.at) }} · {{ r.actor }}
-                      @if (lastStage(); as ls) { · {{ commitsSince(r) }} {{ t.l('commits since', 'Commits seit') }} {{ ls.version }} }
+                    <span><strong>@if (r.number) { #{{ r.number }} }{{ r.title }}</strong><small><span class="a-mono">{{ r.commit }}</span>@if (r.branch !== x.branch) { · <span class="a-mono">{{ r.branch }}</span> } · {{ ago(r.at) }} · {{ r.actor }}
+                      @if (lastStage(); as ls) { @if (commitsSince(r) >= 0) { · {{ commitsSince(r) }} {{ t.l('commits since', 'Commits seit') }} {{ ls.version }} } }
                       @if (f.devRun().get(r.branch)?.id === r.id) { · <i class="bi bi-broadcast" aria-hidden="true"></i> {{ t.l('testers on development have it', 'Tester auf Entwicklung haben ihn') }} }</small></span></label>
                 } @empty { <p class="t-quiet">{{ t.l('No successful run on', 'Kein erfolgreicher Lauf auf') }} <span class="a-mono">{{ x.branch }}</span>. <a class="t-textlink" routerLink="/test/team/next/runs">{{ t.l('Start one', 'Einen starten') }}</a></p> }
                 @if (candidates().length > 5 && !showAll()) { <button type="button" class="t-textlink" (click)="showAll.set(true)">{{ t.l('Older runs', 'Ältere Läufe') }} ({{ candidates().length - 5 }})</button> }
@@ -55,13 +58,13 @@ import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from '
               @if (rc(); as last) {
                 <p class="f-same"><i class="bi bi-shield-check" aria-hidden="true"></i> {{ t.l('Built from', 'Gebaut aus') }} <span class="a-mono">{{ last.commit }}</span>, {{ t.l('the commit of', 'dem Commit von') }} <strong>{{ last.version }}</strong>.
                   {{ t.l('Testers checked exactly these sources; only the version in the images changes.', 'Tester haben genau diese Quellen geprüft; nur die Version in den Images ändert sich.') }}
-                  @if (newerCommits()) { <br /><span class="f-amber"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ x.branch }} {{ t.l('is', 'ist') }} {{ newerCommits() }} {{ t.l('commits further. They are not in it – for them, cut another release candidate.', 'Commits weiter. Die kommen nicht mit – dafür noch einen Release-Kandidaten schneiden.') }}</span> }</p>
+                  @if (newerCommits() > 0) { <br /><span class="f-amber"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ x.branch }} {{ t.l('is', 'ist') }} {{ newerCommits() }} {{ f.live ? t.l('runs further', 'Läufe weiter') : t.l('commits further', 'Commits weiter') }}. {{ t.l('They are not in it – for them, cut another release candidate.', 'Die kommen nicht mit – dafür noch einen Release-Kandidaten schneiden.') }}</span> }</p>
                 <div class="f-gate">
                   <h3>{{ t.l('What testers say about', 'Was Tester sagen zu') }} {{ last.version }}</h3>
                   <table class="t-matrix"><tbody>
-                    @for (c of last.confirmations; track c.device) {
-                      <tr><td>{{ deviceName(c.device) }}</td><td [class]="c.works >= 3 && !c.problems ? 'f-green' : c.problems ? 'f-red' : 'f-amber'">
-                        <i class="bi" [class]="c.works >= 3 && !c.problems ? 'bi-check-circle-fill' : c.problems ? 'bi-x-circle-fill' : 'bi-hourglass'" aria-hidden="true"></i>
+                    @for (c of f.confirmations(last); track c.device) {
+                      <tr><td>{{ deviceName(c.device) }}</td><td [class]="tone(c)">
+                        <i class="bi" [class]="toneIcon(c)" aria-hidden="true"></i>
                         {{ c.works }}× {{ t.l('works', 'läuft') }}@if (c.problems) { · {{ c.problems }} {{ t.l('problem', 'Problem') }} }</td></tr>
                     }
                   </tbody></table>
@@ -85,11 +88,11 @@ import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from '
               <li [class]="'f-s-' + s.state" [class.f-focus]="focus() === s.id">
                 <header><strong class="a-mono">{{ s.version }}</strong> <span class="f-badge" [class]="'f-b-' + s.state">{{ stateName(s) }}</span>
                   <small>{{ s.at | date: 'dd.MM.yyyy HH:mm' }} · {{ s.by }} · {{ t.l('commit', 'Commit') }} <span class="a-mono">{{ s.commit }}</span>
-                    @if (f.run(s.from); as r) { · {{ t.l('from run', 'aus Lauf') }} #{{ r.number }} }
-                    @if (f.run(s.run); as b) { · {{ t.l('built by run', 'gebaut von Lauf') }} #{{ b.number }} }</small></header>
+                    @if (s.from) { · {{ t.l('from run', 'aus Lauf') }} #{{ f.run(s.from)?.number || s.from }} }
+                    @if (s.run && s.run !== s.from) { · {{ t.l('built by run', 'gebaut von Lauf') }} #{{ f.run(s.run)?.number || s.run }} }</small></header>
                 @if (s.kind !== 'final' && s.state === 'testing') {
-                  <p class="f-conf">@for (c of s.confirmations; track c.device) { <span [class]="c.works >= 3 && !c.problems ? 'f-green' : c.problems ? 'f-red' : 'f-amber'" [title]="deviceName(c.device)">
-                    <i class="bi" [class]="c.works >= 3 && !c.problems ? 'bi-check-circle-fill' : c.problems ? 'bi-x-circle-fill' : 'bi-hourglass'" aria-hidden="true"></i> {{ deviceName(c.device) }}</span> }</p>
+                  <p class="f-conf">@for (c of f.confirmations(s); track c.device) { <span [class]="tone(c)" [title]="deviceName(c.device)">
+                    <i class="bi" [class]="toneIcon(c)" aria-hidden="true"></i> {{ deviceName(c.device) }}</span> }</p>
                 }
                 @if (s.overrideReason) { <p class="f-amber">{{ t.l('Released without every confirmation:', 'Ohne alle Bestätigungen veröffentlicht:') }} „{{ s.overrideReason }}“</p> }
                 <details [open]="focus() === s.id"><summary>{{ t.l('Text and files', 'Text und Dateien') }}</summary>
@@ -104,7 +107,7 @@ import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from '
         <section class="a-group">
           <h2>{{ t.l('Release text', 'Release-Text') }} <small>{{ x.state === 'released' ? t.l('visible to everyone', 'für alle sichtbar') : t.l('draft, goes out with the final version', 'Entwurf, erscheint mit der finalen Version') }}</small></h2>
           <textarea class="a-mono f-draft" rows="5" [value]="draft()" (input)="draft.set($any($event.target).value)" [attr.aria-label]="t.l('Release text', 'Release-Text')"></textarea>
-          <div class="a-buttons"><button type="button" class="t-btn t-second" [disabled]="draft() === x.notes" (click)="f.saveNotes(x, draft())">{{ t.l('Save text', 'Text speichern') }}</button></div>
+          <div class="a-buttons"><button type="button" class="t-btn t-second" [disabled]="draft() === x.notes" (click)="saveNotes()">{{ t.l('Save text', 'Text speichern') }}</button></div>
         </section>
 
         <section class="a-group">
@@ -114,11 +117,12 @@ import { DEVICE_NAMES, FlowStore, Run, Stage, StageKind, WORKFLOWS, ago } from '
             <ul class="a-list a-runs">
               @for (r of g.runs.slice(0, 4); track r.id) {
                 <li [class]="'a-' + (r.status === 'queued' ? 'waiting' : r.status)"><span class="a-name"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle' : r.status === 'failed' ? 'bi-x-octagon' : r.status === 'cancelled' ? 'bi-slash-circle' : 'bi-arrow-repeat'" aria-hidden="true"></i>
-                  <span><strong>#{{ r.number }} {{ r.title }}</strong><small><span class="a-mono">{{ r.branch }}</span> · {{ ago(r.at) }} · <span class="a-mono">{{ r.version }}</span></small></span></span></li>
+                  <span><strong>@if (r.number) { #{{ r.number }} }{{ r.title }}</strong><small><span class="a-mono">{{ r.branch }}</span> · {{ ago(r.at) }} · <span class="a-mono">{{ r.version }}</span></small></span></span></li>
               }
             </ul>
           } @empty { <p class="t-quiet">{{ t.l('No runs yet.', 'Noch keine Läufe.') }}</p> }
         </section>
+      } @else if (!f.loaded()) { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p>
       } @else { <p class="t-quiet">{{ t.l('No such release.', 'Dieses Release gibt es nicht.') }} <a class="t-textlink" routerLink="/test/team/next">Releases</a></p> }
     </main>`,
 })
@@ -149,11 +153,15 @@ export class FlowRelease {
   readonly lastStage = computed(() => this.stages().filter(s => s.state !== 'withdrawn').at(-1));
   readonly rc = computed(() => this.stages().filter(s => s.kind === 'rc' && s.state === 'testing').at(-1));
   readonly reason = signal(''); readonly sure = signal('');
-  readonly gateOk = computed(() => this.rc()?.confirmations.every(c => c.works >= 3 && !c.problems) ?? false);
+  readonly gateOk = computed(() => { const rc = this.rc(); return !!rc && this.f.confirmations(rc).every(c => this.f.confirmed(c)); });
+  /** How far the branch moved on since the release candidate: commits (demo), or newer runs with another commit (live) */
   readonly newerCommits = computed(() => {
     const rc = this.rc(), base = rc && this.f.run(rc.from), newest = this.candidates()[0];
+    if (this.f.live) return rc ? this.candidates().filter(r => r.at > (base?.at ?? rc.at) && r.commit !== rc.commit).length : 0;
     return base && newest ? this.f.commitsBetween(base, newest) : 0;
   });
+  /** What Igor answered on the last cut */
+  readonly told = signal('');
   readonly notes = linkedSignal(() => this.suggestNotes(this.cutKind()));
   readonly draft = linkedSignal(() => this.target()?.notes ?? '');
   readonly ready = computed(() => {
@@ -186,7 +194,7 @@ export class FlowRelease {
     return { building: this.t.l('being built', 'wird gebaut'), testing: this.t.l('with testers', 'bei Testern'), out: this.t.l('released', 'veröffentlicht'), withdrawn: this.t.l('withdrawn', 'zurückgezogen') }[s.state];
   }
   what(k: StageKind): string {
-    const x = this.target(), wf = WORKFLOWS.find(w => w.branches.includes(x?.branch ?? ''))?.name ?? 'Images';
+    const x = this.target(), wf = this.f.workflows().find(w => w.branches.includes(x?.branch ?? ''))?.name ?? this.t.l('the workflow of the run', 'den Workflow des Laufs');
     const v = x ? this.f.nextVersion(x, k) : '', commit = k === 'final' ? this.rc()?.commit : this.from()?.commit;
     return k === 'final'
       ? this.t.l(`Igor starts ${wf} on commit ${commit ?? '…'} with version ${v}. Once the images are checked, ${v} goes out to everyone and becomes “Latest”.`,
@@ -198,20 +206,31 @@ export class FlowRelease {
     const x = this.target(); if (!k || !x) return '';
     if (k === 'final') return [x.notes, ...this.stages().filter(s => s.state !== 'withdrawn').map(s => s.notes.replace(/^###.*\n+/, ''))].filter(Boolean).join('\n\n');
     const since = this.lastStage()?.version;
-    return `### ${since ? this.t.l('What changed since', 'Was seit') + ' ' + since + this.t.l('', ' neu ist') : this.t.l('What is new', 'Was ist neu')}\n\n- Pi 5: hardware encoder for 1080p60 (#1366, @raphael)\n- Mesh: second ground station joins (#1364, @consti)`;
+    const head = `### ${since ? this.t.l('What changed since', 'Was seit') + ' ' + since + this.t.l('', ' neu ist') : this.t.l('What is new', 'Was ist neu')}\n\n`;
+    return head + (this.f.live ? '- ' : '- Pi 5: hardware encoder for 1080p60 (#1366, @raphael)\n- Mesh: second ground station joins (#1364, @consti)');
   }
   commitsSince(r: Run): number { const ls = this.lastStage(), base = ls && this.f.run(ls.from); return base ? this.f.commitsBetween(base, r) : 0; }
   pickFrom(id: string): void { this.from.set(this.candidates().find(r => r.id === id)); }
   deviceName(d: string): string { return DEVICE_NAMES[d] ?? d; }
   md(text: string): string { return markdown(text); }
   ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }
-  withdraw(s: Stage): void { if (this.sure() !== s.id) { this.sure.set(s.id); return; } this.sure.set(''); this.f.withdraw(s); }
-  cut(e: Event): void {
+  tone(c: Confirmation): string { return this.f.confirmed(c) ? 'f-green' : c.problems ? 'f-red' : 'f-amber'; }
+  toneIcon(c: Confirmation): string { return this.f.confirmed(c) ? 'bi-check-circle-fill' : c.problems ? 'bi-x-circle-fill' : 'bi-hourglass'; }
+  withdraw(s: Stage): void { if (this.sure() !== s.id) { this.sure.set(s.id); return; } this.sure.set(''); void this.f.withdraw(s); }
+  saveNotes(): void { const x = this.target(); if (x) void this.f.saveNotes(x, this.draft()); }
+  async remove(): Promise<void> {
+    const x = this.target(); if (!x) return;
+    if (this.sure() !== 'remove') { this.sure.set('remove'); return; }
+    this.sure.set('');
+    if (await this.f.remove(x)) void this.router.navigate(['/test/team/next']);
+  }
+  async cut(e: Event): Promise<void> {
     e.preventDefault();
     const x = this.target(), k = this.cutKind(); if (!x || !k || !this.ready()) return;
-    const src = k === 'final' ? this.f.run(this.rc()!.from)! : this.from()!;
-    const s = this.f.cut(x, k, src, this.notes(), k === 'final' && !this.gateOk() ? this.reason().trim() : undefined);
-    this.reason.set('');
+    const src = k === 'final' ? this.f.run(this.rc()!.from) ?? this.from() : this.from();
+    const s = await this.f.cut(x, k, src, this.notes(), k === 'final' && !this.gateOk() ? this.reason().trim() : undefined);
+    if (!s) return;
+    this.reason.set(''); this.told.set(s.message);
     void this.router.navigate([], { relativeTo: this.route, queryParams: { stage: s.id } });
   }
 }
