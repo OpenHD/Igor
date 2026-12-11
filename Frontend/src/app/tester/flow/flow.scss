@@ -1,6 +1,6 @@
 // Preview of the new release flow: runs apart from releases, releases with stages
 :host { display: block; }
-.f-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; max-width: 76rem; }
+.f-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; max-width: 160rem; }
 small { display: block; color: var(--soft); }
 .f-green { color: var(--green); } .f-red { color: var(--red); } .f-amber { color: var(--amber); }
 .f-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
@@ -121,3 +121,47 @@ small { display: block; color: var(--soft); }
   .f-groupcount { margin-left: auto; display: flex; gap: .7rem; font-size: .85rem; i { margin-right: .2rem; } } }
 .f-h3 { margin: .8rem 0 .3rem; font-size: .95rem; color: var(--soft); font-weight: 600; }
 .f-told { margin: .6rem 0 0; color: var(--cy); i { margin-right: .3rem; } }
+
+// Wide screens: the room is used (container "page" is the content column)
+.f-lines { display: grid; gap: 0 2.5rem; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.f-split { display: grid; gap: 1rem 2rem; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.f-col { display: grid; gap: .2rem; min-width: 0; align-content: start; }
+.f-aside { min-width: 0; }
+.f-runlayout { display: grid; gap: .6rem 2rem; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.f-list { min-width: 0; }
+.f-side { display: grid; gap: .4rem; min-width: 0; }
+.f-filtertoggle { justify-self: start; margin-top: .6rem; }
+@container page (max-width: 55.99rem) {
+  .f-side:not(.open) .f-filters { display: none; }
+  .f-filters { margin-top: .2rem; label { flex: 1 1 9rem; select { min-width: 0; width: 100%; } } }
+}
+@container page (min-width: 56rem) { .f-filtertoggle { display: none; } }
+@container page (min-width: 95rem) {
+  .f-lines { grid-template-columns: repeat(auto-fill, minmax(44rem, 1fr)); }
+  .f-split { grid-template-columns: minmax(0, 1.7fr) minmax(26rem, 1fr); }
+  .f-aside.a-plan { position: sticky; top: 1rem; }
+  .f-runlayout { grid-template-columns: 16rem minmax(0, 1fr); }
+  .f-side { position: sticky; top: 1rem; }
+  .f-side .f-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; margin: .9rem 0 0;
+    .t-chips { display: grid; gap: .3rem; .t-pick { width: 100%; justify-content: flex-start; text-align: left; } }
+    label select { min-width: 0; width: 100%; } }
+}
+
+// Phones: compact cards, the ladder scrolls instead of breaking, details stacked
+@container page (max-width: 40rem) {
+  .f-ladder { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; li { flex: none; } li > :is(a, span) { padding: .15rem .55rem; } }
+  .f-targets > li { padding: .8rem; gap: .55rem; }
+  .f-targets .f-facts { flex-direction: column; gap: .25rem; }
+  .f-detail { padding: .3rem .8rem .9rem; dl > div { grid-template-columns: 1fr; gap: 0; } }
+  .f-stages > li { padding: .8rem; }
+  .f-bar > .t-btn { flex: 1 1 auto; justify-content: center; }
+  .f-linehead .f-lineinfo { flex-basis: 100%; }
+}
+
+// The release text: a real editor, with its preview
+.f-notes { display: grid; gap: .6rem; border-left: 4px solid var(--cy); h2 { margin: 0; } h2 .t-tabs { font-size: .9rem; } }
+.f-editor { width: 100%; min-height: 16rem; resize: vertical; line-height: 1.5; }
+.f-cut .f-editor { min-height: 11rem; }
+.f-notesview { max-height: 28rem; overflow: auto; padding: .2rem .1rem; }
+.f-unsaved { align-self: center; font-size: .85rem; }
+.f-stages > li .a-buttons { justify-content: flex-start; }

@@ -36,6 +36,7 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
         </form>
       }
 
+      <div class="f-lines">
       @for (g of groups(); track g.line.slug) {
         <section class="f-line" [class]="'f-line f-line-' + g.line.status">
           <header class="f-linehead">
@@ -112,6 +113,7 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
           }
         </section>
       }
+      </div>
     </main>`,
 })
 export class FlowReleases {

@@ -16,6 +16,7 @@ import { FlowStore, RetentionRule, branchFits, gb } from './flow-store';
       <p class="t-quiet">{{ t.l('Per branch, the newest runs stay, and all younger than the given days. The first rule that fits a branch counts; * fits all, release/* all that start with release/. What goes is removed from storage every night; the run stays listed on GitHub.',
         'Je Branch bleiben die neuesten Läufe und alle, die jünger als die angegebenen Tage sind. Es zählt die erste Regel, die zu einem Branch passt; * passt auf alle, release/* auf alle, die mit release/ beginnen. Was geht, wird jede Nacht aus dem Speicher entfernt; auf GitHub bleibt der Lauf sichtbar.') }}</p>
 
+      <div class="f-split"><div class="f-col">
       <section class="a-group">
         <h2>{{ t.l('Always kept', 'Immer behalten') }}</h2>
         <ul class="a-list">
@@ -53,7 +54,8 @@ import { FlowStore, RetentionRule, branchFits, gb } from './flow-store';
         </ol>
       </section>
 
-      <section class="t-card a-group a-plan">
+      </div>
+      <section class="t-card a-group a-plan f-aside">
         <h2>{{ t.l('Tonight', 'Heute Nacht') }}</h2>
         <p>@if (f.goingTonight().length) { {{ f.goingTonight().length }} {{ t.l('runs go', 'Läufe gehen') }}, {{ gb(freed()) }} {{ t.l('freed', 'werden frei') }}. } @else { {{ t.l('Nothing goes.', 'Nichts geht.') }} }
           <a class="t-textlink" routerLink="/test/team/releases/runs">{{ t.l('See them in the runs', 'In den Läufen ansehen') }}</a></p>
@@ -63,6 +65,7 @@ import { FlowStore, RetentionRule, branchFits, gb } from './flow-store';
           <p class="t-quiet">{{ t.l('Files go to the trash first and can be brought back from there for a while.', 'Dateien kommen zuerst in den Papierkorb und lassen sich von dort eine Weile zurückholen.') }}</p>
         }
       </section>
+      </div>
     </main>`,
 })
 export class FlowRetention {

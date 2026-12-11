@@ -3,7 +3,7 @@ import { Component, computed, effect, inject, linkedSignal, signal, untracked } 
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { TesterStore } from '../tester-store';
-import { markdown } from '../admin/release-store';
+import { ReleaseStore, markdown } from '../admin/release-store';
 import { TeamHere } from '../team/team-here';
 import { FlowNav } from './flow-nav';
 import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } from './flow-store';
@@ -38,6 +38,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
           }
         </section>
 
+        <div class="f-split"><div class="f-col">
         @if (cutKind(); as k) {
           <form class="t-card f-cut" (submit)="cut($event)">
             <h2><i class="bi" [class]="k === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(k) }}</h2>
@@ -73,13 +74,32 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
               } @else { <p class="t-error">{{ t.l('A final version is built from a release candidate. Cut one first.', 'Eine finale Version wird aus einem Release-Kandidaten gebaut. Zuerst einen schneiden.') }}</p> }
             }
             <label>{{ k === 'final' ? t.l('Release text (for everyone)', 'Release-Text (für alle)') : t.l('What is new in it (for testers)', 'Was ist neu (für Tester)') }}
-              <textarea class="a-mono" rows="7" [value]="notes()" (input)="notes.set($any($event.target).value)"></textarea>
+              <textarea class="a-mono f-editor" rows="12" [value]="notes()" (input)="notes.set($any($event.target).value)"></textarea>
               <small>{{ k === 'final' ? t.l('From the text of the release, plus all stages.', 'Aus dem Text des Releases und allen Stufen.') : t.l('Suggested from the pull requests since the last stage.', 'Vorschlag aus den Pull Requests seit der letzten Stufe.') }}</small></label>
             <p class="a-nobuild"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ what(k) }}</p>
             <div class="a-buttons"><a class="t-btn t-second" [routerLink]="[]" [queryParams]="{ cut: null, from: null }">{{ t.l('Cancel', 'Abbrechen') }}</a>
               <button type="submit" class="t-btn t-primary" [disabled]="!ready()"><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Build', 'Bauen') }} {{ f.nextVersion(x, k) }}</button></div>
           </form>
         }
+
+        <section class="t-card f-notes" id="text">
+          <h2 class="f-h2"><i class="bi bi-journal-text" aria-hidden="true"></i> {{ t.l('Release text', 'Release-Text') }}
+            <small>{{ x.state === 'released' ? t.l('visible to everyone', 'für alle sichtbar') : t.l('draft, goes out with the final version', 'Entwurf, erscheint mit der finalen Version') }}</small>
+            <span class="t-tabs f-h2link" role="group" [attr.aria-label]="t.l('Release text', 'Release-Text')">
+              <button type="button" [attr.aria-pressed]="editing()" (click)="editing.set(true)"><i class="bi bi-pencil" aria-hidden="true"></i> {{ t.l('Write', 'Schreiben') }}</button>
+              <button type="button" [attr.aria-pressed]="!editing()" (click)="editing.set(false)"><i class="bi bi-eye" aria-hidden="true"></i> {{ t.l('Preview', 'Vorschau') }}</button></span></h2>
+          @if (editing()) {
+            <textarea class="a-mono f-editor" rows="16" [value]="draft()" (input)="draft.set($any($event.target).value)" [attr.aria-label]="t.l('Release text in Markdown', 'Release-Text in Markdown')" placeholder="## {{ x.version }}{{ x.title ? ' – ' + x.title : '' }}&#10;&#10;- …"></textarea>
+            <small>Markdown · {{ t.l('the betas and release candidates add their own “what is new” when they are cut', 'Betas und Release-Kandidaten bekommen beim Schneiden ihr eigenes „Was ist neu“') }}</small>
+          } @else if (draft().trim()) { <div class="a-md f-notesview" [innerHTML]="md(draft())"></div> }
+          @else { <p class="t-quiet">{{ t.l('No text yet.', 'Noch kein Text.') }}</p> }
+          <div class="a-buttons f-left">
+            <button type="button" class="t-btn t-primary" [disabled]="draft() === x.notes" (click)="saveNotes()">{{ t.l('Save text', 'Text speichern') }}</button>
+            <button type="button" class="t-btn t-second" [disabled]="drafting()" (click)="suggest()"><i class="bi bi-magic" aria-hidden="true"></i> {{ drafting() ? t.l('Collecting …', 'Sammle …') : t.l('Suggest a text', 'Text vorschlagen') }}</button>
+            @if (draft() !== x.notes) { <span class="f-amber f-unsaved">{{ t.l('not saved', 'nicht gespeichert') }}</span> }
+          </div>
+          @if (sources()) { <p class="t-quiet">{{ sources() }}</p> }
+        </section>
 
         <section class="a-group">
           <h2>{{ t.l('Stages', 'Stufen') }} <b class="t-count">{{ stages().length }}</b></h2>
@@ -104,13 +124,9 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
           </ul>
         </section>
 
-        <section class="a-group">
-          <h2>{{ t.l('Release text', 'Release-Text') }} <small>{{ x.state === 'released' ? t.l('visible to everyone', 'für alle sichtbar') : t.l('draft, goes out with the final version', 'Entwurf, erscheint mit der finalen Version') }}</small></h2>
-          <textarea class="a-mono f-draft" rows="5" [value]="draft()" (input)="draft.set($any($event.target).value)" [attr.aria-label]="t.l('Release text', 'Release-Text')"></textarea>
-          <div class="a-buttons"><button type="button" class="t-btn t-second" [disabled]="draft() === x.notes" (click)="saveNotes()">{{ t.l('Save text', 'Text speichern') }}</button></div>
-        </section>
 
-        <section class="a-group">
+        </div>
+        <section class="a-group f-aside">
           <h2 class="f-h2">{{ t.l('Runs', 'Läufe') }} <b class="t-count">{{ runs().length }}</b> <a class="t-textlink f-h2link" routerLink="/test/team/releases/runs">{{ t.l('All runs', 'Alle Läufe') }} →</a></h2>
           @for (g of runGroups(); track g.key) {
             <h3 class="f-h3">{{ g.label }} <b class="t-count">{{ g.runs.length }}</b></h3>
@@ -122,12 +138,13 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
             </ul>
           } @empty { <p class="t-quiet">{{ t.l('No runs yet.', 'Noch keine Läufe.') }}</p> }
         </section>
+        </div>
       } @else if (!f.loaded()) { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p>
       } @else { <p class="t-quiet">{{ t.l('No such release.', 'Dieses Release gibt es nicht.') }} <a class="t-textlink" routerLink="/test/team/releases">Releases</a></p> }
     </main>`,
 })
 export class FlowRelease {
-  readonly t = inject(TesterStore); readonly f = inject(FlowStore);
+  readonly t = inject(TesterStore); readonly f = inject(FlowStore); private readonly rs = inject(ReleaseStore);
   private readonly route = inject(ActivatedRoute); private readonly router = inject(Router); private readonly here = inject(TeamHere);
   private readonly params = toSignal(this.route.paramMap, { initialValue: this.route.snapshot.paramMap });
   private readonly query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
@@ -164,6 +181,9 @@ export class FlowRelease {
   readonly told = signal('');
   readonly notes = linkedSignal(() => this.suggestNotes(this.cutKind()));
   readonly draft = linkedSignal(() => this.target()?.notes ?? '');
+  /** Writing when there is no text yet, else the text as it will look */
+  readonly editing = linkedSignal(() => !(this.target()?.notes ?? '').trim());
+  readonly drafting = signal(false); readonly sources = signal('');
   readonly ready = computed(() => {
     const k = this.cutKind(); if (!k) return false;
     if (k === 'final') return !!this.rc() && (this.gateOk() || !!this.reason().trim());
@@ -217,6 +237,20 @@ export class FlowRelease {
   tone(c: Confirmation): string { return this.f.confirmed(c) ? 'f-green' : c.problems ? 'f-red' : 'f-amber'; }
   toneIcon(c: Confirmation): string { return this.f.confirmed(c) ? 'bi-check-circle-fill' : c.problems ? 'bi-x-circle-fill' : 'bi-hourglass'; }
   withdraw(s: Stage): void { if (this.sure() !== s.id) { this.sure.set(s.id); return; } this.sure.set(''); void this.f.withdraw(s); }
+  /** Pull requests merged since the last version, from Igor (by the newest stage), under what is written already */
+  async suggest(): Promise<void> {
+    const x = this.target(); if (!x) return;
+    const stage = this.lastStage();
+    if (this.f.live && !stage) { this.sources.set(this.t.l('Suggestions come with the first stage: cut a beta or release candidate first.', 'Vorschläge gibt es ab der ersten Stufe: zuerst eine Beta oder einen Release-Kandidaten schneiden.')); return; }
+    this.drafting.set(true);
+    const from = await this.rs.notesDraft(stage?.id ?? x.id);
+    this.drafting.set(false);
+    if (!from) return;
+    const head = this.draft().trim() || `## OpenHD ${x.version}${x.title ? ' – ' + x.title : ''}`;
+    this.draft.set(`${head}\n\n### ${this.t.l('Changes', 'Änderungen')}\n\n${from.markdown.replace(/^### /gm, '#### ')}\n`);
+    this.editing.set(true);
+    this.sources.set(from.sources.length ? `${this.t.l('From', 'Aus')} ${from.sources.join(', ')}` : '');
+  }
   saveNotes(): void { const x = this.target(); if (x) void this.f.saveNotes(x, this.draft()); }
   async remove(): Promise<void> {
     const x = this.target(); if (!x) return;

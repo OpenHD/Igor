@@ -28,6 +28,9 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, ago, gb } from './flow-store';
         </form>
       }
 
+      <div class="f-runlayout">
+      <aside class="f-side" [class.open]="filtersOpen()">
+      <button type="button" class="t-btn t-second f-filtertoggle" (click)="filtersOpen.set(!filtersOpen())" [attr.aria-expanded]="filtersOpen()"><i class="bi bi-funnel" aria-hidden="true"></i> {{ t.l('Filter', 'Filter') }}@if (filtered()) { <b class="t-count">{{ filtered() }}</b> }</button>
       <div class="f-filters">
         <div class="t-chips" role="group" [attr.aria-label]="t.l('Workflow', 'Workflow')">
           <button type="button" class="t-pick" [attr.aria-pressed]="!wfFilter()" (click)="wfFilter.set('')">{{ t.l('All workflows', 'Alle Workflows') }}</button>
@@ -40,6 +43,8 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, ago, gb } from './flow-store';
           <option value="ok">{{ t.l('succeeded', 'erfolgreich') }}</option><option value="failed">{{ t.l('failed', 'fehlgeschlagen') }}</option><option value="running">{{ t.l('running', 'läuft') }}</option><option value="tonight">{{ t.l('deleted tonight', 'heute Nacht gelöscht') }}</option></select></label>
       </div>
 
+      </aside>
+      <div class="f-list">
       <div class="f-countbar"><p class="t-quiet f-count">{{ shown().length }} {{ t.l('runs', 'Läufe') }}</p>
         <div class="t-tabs" role="group" [attr.aria-label]="t.l('Group by', 'Gruppieren nach')">
           @for (m of modes; track m.id) { <button type="button" [attr.aria-pressed]="mode() === m.id" (click)="mode.set(m.id)">{{ t.t(m.label) }}</button> }</div></div>
@@ -95,6 +100,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, ago, gb } from './flow-store';
         }
       </section>
       } @empty { <p class="t-quiet f-empty">{{ t.l('No run fits.', 'Kein Lauf passt.') }}</p> }
+      </div></div>
     </main>`,
 })
 export class FlowRuns {
@@ -105,6 +111,9 @@ export class FlowRuns {
   readonly wfNames = computed(() => [...new Set(this.f.runs().map(r => r.workflow))].sort());
   readonly wfFilter = signal(''); readonly branchFilter = signal(''); readonly statusFilter = signal(''); readonly targetFilter = signal('');
   readonly open = signal('');
+  readonly filtersOpen = signal(false);
+  /** Filters in use, shown on the folded filter button */
+  readonly filtered = computed(() => [this.wfFilter(), this.branchFilter(), this.statusFilter(), this.targetFilter()].filter(Boolean).length);
   readonly branches = computed(() => [...new Set(this.f.runs().map(r => r.branch))].sort());
   readonly shown = computed(() => this.f.runs().filter(r =>
     (!this.wfFilter() || r.workflow === this.wfFilter()) && (!this.branchFilter() || r.branch === this.branchFilter()) &&
