@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
 import { ModuleStore } from '../modules';
+import { FlowStore } from '../flow/flow-store';
 import { TeamHere } from '../team/team-here';
 import { ReleasesNav } from './releases-nav';
 import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, compareVersions, productOf } from './release-store';
@@ -134,6 +135,7 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
   `],
 })
 export class AdminLines {
+  private readonly flow = inject(FlowStore);
   readonly t = inject(TesterStore); readonly r = inject(ReleaseStore); readonly m = inject(ModuleStore);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -162,7 +164,7 @@ export class AdminLines {
     effect(() => {
       const l = this.line(); if (!l) return;
       const name = this.r.product(l.product).name;
-      untracked(() => this.here.set(`/test/team/lines/${l.id}`, [{ label: 'Releases', link: '/test/team/releases', query: { product: l.product } },
+      untracked(() => this.here.set(`/test/team/lines/${l.id}`, [{ label: this.t.l('Lines', 'Linien'), link: '/test/team/lines', query: { product: l.product } },
         { label: this.t.l('Release lines', 'Release-Linien'), link: '/test/team/lines', query: { product: l.product } }], l.product === IMAGES ? l.name : `${name} ${l.name}`));
     });
   }
@@ -199,7 +201,12 @@ export class AdminLines {
   icon(x: Release): string { return x.channel === 'RELEASE' ? 'bi-rocket-takeoff' : x.channel === 'TESTING' ? 'bi-clipboard-check' : 'bi-moon-stars'; }
   channelName(x: Release): string { return { RELEASE: this.t.l('released', 'veröffentlicht'), TESTING: this.t.l('test version', 'Testversion'), NIGHTLY: this.t.l('dev build', 'Dev-Build') }[x.channel]; }
 
-  next(l: ReleaseLine): string { return this.r.nextVersion(l); }
+  /** Images: the next release of the line (x.y.z, its betas come later); apps: the next version */
+  next(l: ReleaseLine): string {
+    if (l.product !== IMAGES) return this.r.nextVersion(l);
+    const top = this.flow.targets().filter(x => x.line === l.slug).map(x => x.version.split('.').map(Number)).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
+    return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : `${l.slug}.0`;
+  }
   /** Opens the form on the releases page, filled in for this line: nothing is made before it is sent */
   planNext(l: ReleaseLine): void { void this.router.navigate(['/test/team/releases'], { queryParams: { product: l.product, plan: '1', line: l.slug } }); }
 

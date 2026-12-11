@@ -3,10 +3,12 @@ import { Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AdminStore } from '../admin/admin-store';
 import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from '../admin/release-store';
-import { buildStamp, testerVersion } from '../tester-data';
 import { LIVE } from '../tester-live';
+import { FlowStore } from '../flow/flow-store';
 import { TesterStore } from '../tester-store';
 import { ModuleOff, ModuleStore } from '../modules';
+
+interface WorkItem { id: string; link: string[]; query?: Record<string, string>; name: string; line: string; stage: string; gate: string; gateQuery?: Record<string, string>; }
 
 /** The situation at a glance: what blocks, what is with testers, what is building, what testers were asked. Every line leads to its page. */
 @Component({
@@ -31,9 +33,9 @@ import { ModuleOff, ModuleStore } from '../modules';
           <h2><i class="bi bi-box-seam" aria-hidden="true"></i> {{ t.l('Releases in the works', 'Releases in Arbeit') }} <a routerLink="/test/team/releases">{{ t.l('All', 'Alle') }} →</a></h2>
           @if (r.error() && !r.releases().length) { <p class="t-error" role="alert">{{ r.error() }} <button type="button" class="t-btn t-second" (click)="r.load()">{{ t.l('Try again', 'Nochmal versuchen') }}</button></p> }
           <ul>@for (x of working(); track x.id) {
-            <li><a [routerLink]="['/test/team/releases', x.id]"><strong>{{ name(x) }}</strong>
-              <small>{{ stage(x) }}@if (lineName(x); as l) { · {{ l }} }</small></a>
-              @if (gate(x); as g) { <a class="w-chip" [routerLink]="['/test/team/releases', x.id]" [queryParams]="{ tab: 'gate' }" [title]="t.l('devices confirmed', 'Geräte bestätigt')"><i class="bi bi-shield-check" aria-hidden="true"></i> {{ g }}</a> }</li>
+            <li><a [routerLink]="x.link" [queryParams]="x.query"><strong>{{ x.name }}</strong>
+              <small>{{ x.stage }}@if (x.line) { · {{ x.line }} }</small></a>
+              @if (x.gate) { <a class="w-chip" [routerLink]="x.link" [queryParams]="x.gateQuery" [title]="t.l('devices confirmed', 'Geräte bestätigt')"><i class="bi bi-shield-check" aria-hidden="true"></i> {{ x.gate }}</a> }</li>
           } @empty { @if (r.loaded()) { <li class="w-empty">{{ t.l('Nothing planned.', 'Nichts geplant.') }} <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1' }">{{ t.l('Plan a release', 'Release planen') }}</a></li> } }</ul>
         </section>
       }
@@ -73,13 +75,28 @@ export class TeamOverview {
   readonly r = inject(ReleaseStore);
   private readonly a = inject(AdminStore);
   readonly admin = computed(() => !LIVE || this.a.signedIn());
-  constructor() { if (this.admin()) void this.r.load(); }
+  private readonly f = inject(FlowStore);
+  constructor() { if (this.admin()) { void this.r.load(); void this.f.load(); } }
 
   readonly todo = computed(() => this.t.all().filter(p => this.t.queue(p) === 'todo').length);
   readonly blockers = computed(() => this.t.all().filter(p => p.block && this.t.queue(p) !== 'done'));
-  /** Planned or with testers, images first */
-  readonly inWork = computed(() => this.r.releases().filter(x => x.channel === 'TESTING' || (x.status === 'DRAFT' && x.channel !== 'NIGHTLY'))
-    .sort((a, b) => Number(productOf(a) !== IMAGES) - Number(productOf(b) !== IMAGES) || b.createdAt.localeCompare(a.createdAt)));
+  /** Images: releases not out yet, with their stage; then apps: versions planned or with testers */
+  readonly inWork = computed<WorkItem[]>(() => [
+    ...this.f.targets().filter(x => x.state !== 'released')
+      .sort((a, b) => Number(a.state === 'planned') - Number(b.state === 'planned') || a.version.localeCompare(b.version, undefined, { numeric: true }))
+      .map(x => {
+        const ss = this.f.stagesOf(x.id).filter(s => s.state !== 'withdrawn'), last = ss.at(-1), testing = ss.filter(s => s.state === 'testing').at(-1);
+        const rows = testing && this.m.tester() ? this.f.confirmations(testing) : [];
+        const l = this.t.l.bind(this.t);
+        return { id: x.id, link: ['/test/team/targets', x.id], name: `${x.version}${x.title ? ' – ' + x.title : ''}`, line: this.f.line(x.line).name,
+          stage: !last ? (x.state === 'planned' ? l('planned', 'geplant') : l('in development', 'in Entwicklung'))
+            : last.state === 'building' ? `${last.version} ${l('being built', 'wird gebaut')}` : `${last.version} ${this.m.tester() ? l('with testers', 'bei Testern') : l('in testing', 'im Testing')}`,
+          gate: rows.length ? `${rows.filter(c => this.f.confirmed(c)).length}/${rows.length}` : '', gateQuery: testing ? { stage: testing.id } : undefined };
+      }),
+    ...this.r.releases().filter(x => productOf(x) !== IMAGES && (x.channel === 'TESTING' || (x.status === 'DRAFT' && x.channel !== 'NIGHTLY')))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(x => ({ id: x.id, link: ['/test/team/releases', x.id], name: this.name(x), line: this.lineName(x), stage: this.stage(x), gate: '' })),
+  ]);
   /** The first of them, for the panel; the number above counts all */
   readonly working = computed(() => this.inWork().slice(0, 6));
   readonly running = computed(() => this.r.runs().filter(x => ['running', 'waiting'].includes(runState(x))));
@@ -96,12 +113,6 @@ export class TeamOverview {
       return this.t.l('planned, nothing built yet', 'geplant, noch nichts gebaut');
     }
     return this.m.tester() ? this.t.l('with testers', 'bei Testern') : this.t.l('in testing', 'im Testing');
-  }
-  /** Devices confirmed, for images with testers */
-  gate(x: Release): string {
-    if (!this.m.tester() || productOf(x) !== IMAGES || x.status !== 'PUBLISHED' || x.channel !== 'TESTING') return '';
-    const rows = this.t.readiness(testerVersion(x.version), buildStamp(x.files));
-    return `${rows.filter(r => r.ready).length}/${rows.length}`;
   }
   releaseOf(run: Run): Release | undefined { return run.releaseId ? this.r.release(run.releaseId) : undefined; }
   runIcon(run: Run): string { return { running: 'bi-arrow-repeat', waiting: 'bi-hourglass', ok: 'bi-check-circle', failed: 'bi-x-octagon', cancelled: 'bi-slash-circle' }[runState(run)]; }

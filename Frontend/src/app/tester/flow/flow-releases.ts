@@ -1,6 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { IMAGES } from '../admin/release-store';
 import { TesterStore } from '../tester-store';
 import { markdown } from '../admin/release-store';
 import { FlowNav } from './flow-nav';
@@ -50,14 +51,14 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
 
           @if (g.line.status === 'ended') {
             <details class="f-folded"><summary>{{ g.released.length }} {{ g.released.length === 1 ? 'Release' : 'Releases' }}, {{ t.l('no more fixes', 'keine Fixes mehr') }}</summary>
-              <ul class="f-outs">@for (x of g.released; track x.id) { <li class="f-outrow"><a [routerLink]="['/test/team/next/r', x.id]" class="a-mono">{{ x.version }}</a> <small>{{ x.releasedAt | date: 'dd.MM.yyyy' }}</small></li> }</ul>
+              <ul class="f-outs">@for (x of g.released; track x.id) { <li class="f-outrow"><a [routerLink]="['/test/team/targets', x.id]" class="a-mono">{{ x.version }}</a> <small>{{ x.releasedAt | date: 'dd.MM.yyyy' }}</small></li> }</ul>
             </details>
           } @else {
             <ul class="f-targets">
               @for (x of g.open; track x.id) {
                 <li [class.f-planned]="x.state === 'planned'">
                   <header>
-                    <a [routerLink]="['/test/team/next/r', x.id]"><strong>{{ x.version }}@if (x.title) { <span> {{ x.title }}</span> }</strong></a>
+                    <a [routerLink]="['/test/team/targets', x.id]"><strong>{{ x.version }}@if (x.title) { <span> {{ x.title }}</span> }</strong></a>
                     @if (x.fix) { <span class="t-tag">{{ t.l('bugfix', 'Bugfix') }}</span> }
                     @if (x.state === 'planned') { <span class="t-tag a-draft">{{ t.l('planned', 'geplant') }}</span> }
                     @if (x.branch !== g.line.branch) { <small class="a-mono">{{ x.branch }}</small> }
@@ -65,18 +66,18 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
                   </header>
                   <ol class="f-ladder" [attr.aria-label]="t.l('Stages', 'Stufen')">
                     <li class="on"><span>{{ t.l('Development', 'Entwicklung') }}</span></li>
-                    @for (s of f.stagesOf(x.id); track s.id) { <li [class]="'on f-s-' + s.state"><a [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ stage: s.id }">{{ short(s) }}</a></li> }
+                    @for (s of f.stagesOf(x.id); track s.id) { <li [class]="'on f-s-' + s.state"><a [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ stage: s.id }">{{ short(s) }}</a></li> }
                     @for (k of ahead(x); track k) { <li class="f-ahead"><span>{{ kindName(k) }}</span></li> }
                   </ol>
                   <p class="f-facts">
                     @if (current(x); as s) { <span><i class="bi bi-clipboard-check" aria-hidden="true"></i> <b class="a-mono">{{ s.version }}</b> {{ t.l('with testers', 'bei Testern') }} {{ ago(s.at) }} · {{ confirmed(s) }}/{{ f.confirmations(s).length }} {{ t.l('devices confirmed', 'Geräte bestätigt') }}</span> }
-                    @if (latestRun(x); as r) { <a class="t-textlink" routerLink="/test/team/next/runs"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle-fill f-green' : r.status === 'failed' ? 'bi-x-circle-fill f-red' : 'bi-arrow-repeat f-amber'" aria-hidden="true"></i> {{ runsOf(x) }} {{ t.l('runs', 'Läufe') }}, {{ t.l('newest', 'neuester') }} {{ ago(r.at) }}</a> }
+                    @if (latestRun(x); as r) { <a class="t-textlink" routerLink="/test/team/releases/runs"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle-fill f-green' : r.status === 'failed' ? 'bi-x-circle-fill f-red' : 'bi-arrow-repeat f-amber'" aria-hidden="true"></i> {{ runsOf(x) }} {{ t.l('runs', 'Läufe') }}, {{ t.l('newest', 'neuester') }} {{ ago(r.at) }}</a> }
                     @else { <span>{{ t.l('no runs yet', 'noch keine Läufe') }}</span> }
                     @if (x.problems; as p) { <a class="t-textlink" routerLink="/test/team/problems"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ p.open }} {{ t.l('open', 'offen') }}@if (p.blocking) { , <b class="f-red">{{ p.blocking }} {{ t.l('blocking', 'blockierend') }}</b> }</a> }
                   </p>
                   <div class="a-buttons f-left">
-                    <a class="t-btn t-primary" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ cut: f.nextKind(x) }"><i class="bi" [class]="f.nextKind(x) === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(f.nextKind(x), x) }}</a>
-                    <a class="t-btn t-second" [routerLink]="['/test/team/next/r', x.id]">{{ t.l('Open', 'Öffnen') }}</a>
+                    <a class="t-btn t-primary" [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ cut: f.nextKind(x) }"><i class="bi" [class]="f.nextKind(x) === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(f.nextKind(x), x) }}</a>
+                    <a class="t-btn t-second" [routerLink]="['/test/team/targets', x.id]">{{ t.l('Open', 'Öffnen') }}</a>
                   </div>
                 </li>
               }
@@ -96,7 +97,7 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
                         @if (finalOf(x); as s) { <div class="a-md f-notes" [innerHTML]="md(s.notes)"></div> }
                         <ol class="f-stagelist">
                           @for (s of f.stagesOf(x.id); track s.id) {
-                            <li><a class="a-mono" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ stage: s.id }">{{ s.version }}</a>
+                            <li><a class="a-mono" [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ stage: s.id }">{{ s.version }}</a>
                               <small>{{ s.at | date: 'dd.MM.yyyy' }} · {{ t.l('commit', 'Commit') }} <span class="a-mono">{{ s.commit }}</span> · {{ files(s) }} {{ t.l('files', 'Dateien') }}</small></li>
                           }
                         </ol>
@@ -118,6 +119,12 @@ export class FlowReleases {
   private readonly router = inject(Router);
   /** null: closed; '': no line chosen; else the line to plan in */
   readonly planning = signal<string | null>(null);
+  constructor() {
+    const q = inject(ActivatedRoute).snapshot.queryParamMap, product = q.get('product');
+    // Apps have versions only; old links to their releases
+    if (product && product !== IMAGES) void this.router.navigate(['/test/team/versions'], { queryParamsHandling: 'preserve', replaceUrl: true });
+    else if (q.get('plan') === '1') this.planning.set(q.get('line') ?? '');
+  }
   readonly allBranches = computed(() => [...new Set([...this.f.lines().map(l => l.branch), ...this.f.workflows().flatMap(w => w.branches)].filter(Boolean))]);
   readonly all = signal(new Set<string>());
   readonly planBranch = computed(() => { const p = this.planning(); return p ? this.f.line(p).branch : 'dev-release'; });
@@ -188,6 +195,6 @@ export class FlowReleases {
     e.preventDefault(); const id = await this.f.plan(version.trim(), title.trim(), branch, due);
     if (!id) return;
     this.planning.set(null);
-    void this.router.navigate(['/test/team/next/r', id]);
+    void this.router.navigate(['/test/team/targets', id]);
   }
 }

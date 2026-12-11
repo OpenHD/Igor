@@ -15,7 +15,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, ago, gb } from './flow-store';
       @if (f.error()) { <p class="t-card t-no" role="alert">{{ f.error() }}</p> }
       <header class="f-bar">
         <p class="t-quiet f-sum"><i class="bi bi-hourglass-split" aria-hidden="true"></i> {{ summary() }}
-          <a class="t-textlink" routerLink="/test/team/next/retention">{{ t.l('Change', 'Ändern') }}</a></p>
+          <a class="t-textlink" routerLink="/test/team/releases/retention">{{ t.l('Change', 'Ändern') }}</a></p>
         <button type="button" class="t-btn t-primary" (click)="starting.set(!starting())" [attr.aria-expanded]="starting()"><i class="bi bi-play-fill" aria-hidden="true"></i> {{ t.l('Run workflow', 'Workflow starten') }} <i class="bi bi-caret-down-fill" aria-hidden="true"></i></button>
       </header>
       @if (starting()) {
@@ -71,7 +71,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, ago, gb } from './flow-store';
               <div class="f-detail">
                 <dl>
                   <div><dt>{{ t.l('Version in the images', 'Version in den Images') }}</dt><dd class="a-mono">{{ r.version }}</dd></div>
-                  <div><dt>{{ t.l('Belongs to', 'Gehört zu') }}</dt><dd>@if (f.targetOf(r).target; as x) { <a class="t-textlink" [routerLink]="['/test/team/next/r', x.id]">{{ x.version }}@if (x.title) { – {{ x.title }} }</a> } @else { – } <small>{{ how(f.targetOf(r).how, r) }}</small></dd></div>
+                  <div><dt>{{ t.l('Belongs to', 'Gehört zu') }}</dt><dd>@if (f.targetOf(r).target; as x) { <a class="t-textlink" [routerLink]="['/test/team/targets', x.id]">{{ x.version }}@if (x.title) { – {{ x.title }} }</a> } @else { – } <small>{{ how(f.targetOf(r).how, r) }}</small></dd></div>
                   @if (f.devRun().get(r.branch)?.id === r.id) { <div><dt>{{ t.l('Testers', 'Tester') }}</dt><dd><i class="bi bi-broadcast" aria-hidden="true"></i> {{ t.l('Testers on “development” get this run', 'Tester auf „Entwicklung“ bekommen diesen Lauf') }}</dd></div> }
                   @if (r.failedJob) { <div><dt>{{ t.l('Failed', 'Fehlgeschlagen') }}</dt><dd class="f-red">{{ r.failedJob }}</dd></div> }
                 </dl>
@@ -79,7 +79,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, ago, gb } from './flow-store';
                   <ul class="f-files">@for (x of r.files; track x.file) { <li><i class="bi bi-file-earmark-zip" aria-hidden="true"></i> <span>{{ deviceName(x.device) }}</span> <small class="a-mono">{{ x.file }} · {{ gb(x.size) }}</small></li> }</ul>
                 }
                 <div class="a-buttons f-left">
-                  @if (!r.stage && r.status === 'ok' && f.targetOf(r).target; as x) { @if (x.state !== 'released') { <a class="t-btn t-primary" [routerLink]="['/test/team/next/r', x.id]" [queryParams]="{ cut: f.nextKind(x), from: r.id }"><i class="bi bi-scissors" aria-hidden="true"></i> {{ t.l('Cut a stage from it', 'Daraus eine Stufe schneiden') }}</a> } }
+                  @if (!r.stage && r.status === 'ok' && f.targetOf(r).target; as x) { @if (x.state !== 'released') { <a class="t-btn t-primary" [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ cut: f.nextKind(x), from: r.id }"><i class="bi bi-scissors" aria-hidden="true"></i> {{ t.l('Cut a stage from it', 'Daraus eine Stufe schneiden') }}</a> } }
                   @if (!r.stage && r.files.length) { <button type="button" class="t-btn t-second" (click)="pin(r)"><i class="bi" [class]="r.pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle'" aria-hidden="true"></i> {{ r.pinned ? t.l('Unpin', 'Nicht mehr anheften') : t.l('Pin: keep it', 'Anheften: behalten') }}</button>
                     <label class="f-move">{{ t.l('Move to', 'Zuordnen zu') }}<select (change)="move(r, $any($event.target).value)">
                       <option value="" [selected]="!r.target">{{ t.l('automatic', 'automatisch') }}</option>

@@ -60,13 +60,18 @@ export const testerRoutes: Routes = [{
     { path: 'measure', component: TesterMeasure, canActivate: [moduleGuard('tester'), joinedGuard] },
     // The team: by things, like GitHub
     { path: 'team', pathMatch: 'full', component: TeamOverview, canActivate: [teamGuard] },
-    { path: 'team/releases', component: AdminReleases, canActivate: [adminGuard] },
+    // Releases with their stages, runs apart from them; every single version (and the apps) under versions
+    { path: 'team/releases', component: FlowReleases, canActivate: [adminGuard] },
+    { path: 'team/releases/runs', component: FlowRuns, canActivate: [adminGuard] },
+    { path: 'team/releases/retention', component: FlowRetention, canActivate: [adminGuard] },
     { path: 'team/releases/:id', component: AdminRelease, canActivate: [adminGuard] },
+    { path: 'team/targets/:id', component: FlowRelease, canActivate: [adminGuard] },
+    { path: 'team/versions', component: AdminReleases, canActivate: [adminGuard] },
     // Preview of the new release flow (invented data)
-    { path: 'team/next', component: FlowReleases, canActivate: [adminGuard] },
-    { path: 'team/next/runs', component: FlowRuns, canActivate: [adminGuard] },
-    { path: 'team/next/retention', component: FlowRetention, canActivate: [adminGuard] },
-    { path: 'team/next/r/:id', component: FlowRelease, canActivate: [adminGuard] },
+    { path: 'team/next', redirectTo: 'team/releases' },
+    { path: 'team/next/runs', redirectTo: 'team/releases/runs' },
+    { path: 'team/next/retention', redirectTo: 'team/releases/retention' },
+    { path: 'team/next/r/:id', redirectTo: 'team/targets/:id' },
     { path: 'team/lines', component: AdminLines, canActivate: [adminGuard] },
     { path: 'team/lines/:id', component: AdminLines, canActivate: [adminGuard] },
     { path: 'team/downloads', component: AdminCatalog, canActivate: [adminGuard] },

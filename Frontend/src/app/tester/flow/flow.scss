@@ -1,6 +1,6 @@
 // Preview of the new release flow: runs apart from releases, releases with stages
 :host { display: block; }
-.f-page { display: grid; gap: .2rem; max-width: 76rem; }
+.f-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; max-width: 76rem; }
 small { display: block; color: var(--soft); }
 .f-green { color: var(--green); } .f-red { color: var(--red); } .f-amber { color: var(--amber); }
 .f-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }

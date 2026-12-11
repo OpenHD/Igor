@@ -6,6 +6,7 @@ import { map } from 'rxjs';
 import { WORKS_NEEDED, buildStamp, testerVersion } from '../tester-data';
 import { TesterStore } from '../tester-store';
 import { ModuleOff, ModuleStore } from '../modules';
+import { FlowStore } from '../flow/flow-store';
 import { TeamHere } from '../team/team-here';
 import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, ReleaseFile, ReleaseStore, Run, runState } from './release-store';
 
@@ -181,11 +182,12 @@ import { Form, FormInput, Job, IMAGES, markdown, osIcon, productOf, Release, Rel
           </section>
         }
         }
-      } @else if (r.loaded()) { <p class="t-quiet">{{ t.l('This release does not exist (any more).', 'Dieses Release gibt es nicht (mehr).') }} <a routerLink="/test/team/releases">{{ t.l('All releases', 'Alle Releases') }}</a></p>
+      } @else if (r.loaded()) { <p class="t-quiet">{{ t.l('This release does not exist (any more).', 'Dieses Release gibt es nicht (mehr).') }} <a routerLink="/test/team/versions">{{ t.l('All releases', 'Alle Releases') }}</a></p>
       } @else if (!r.error()) { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p> }
     </main>`,
 })
 export class AdminRelease {
+  private readonly flow = inject(FlowStore);
   readonly t = inject(TesterStore); readonly r = inject(ReleaseStore); readonly m = inject(ModuleStore);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
@@ -201,13 +203,17 @@ export class AdminRelease {
   readonly needed = WORKS_NEEDED;
 
   constructor() {
-    void this.r.load();
+    void this.r.load(); if (!this.flow.loaded()) void this.flow.load();
     // Releases / 3.0 Albatros / 3.0.0 – Albatros
     effect(() => {
       const x = this.release(); if (!x) return;
       const l = this.lineInfo(), info = this.info(), q = { product: info.slug };
-      untracked(() => this.here.set(`/test/team/releases/${x.id}`, [{ label: 'Releases', link: '/test/team/releases', query: q },
-        ...(l ? [{ label: l.name, link: `/test/team/lines/${l.id}` }] : this.app() ? [{ label: info.name, link: '/test/team/releases', query: q }] : [])],
+      // A stage of a release: under that release; any other version: under the versions
+      const stage = this.flow.stages().find(s => s.id === x.id), target = stage && this.flow.target(stage.target);
+      untracked(() => this.here.set(`/test/team/releases/${x.id}`, target
+        ? [{ label: 'Releases', link: '/test/team/releases' }, { label: `${target.version}${target.title ? ' – ' + target.title : ''}`, link: `/test/team/targets/${target.id}` }]
+        : [{ label: this.t.l('Versions', 'Versionen'), link: '/test/team/versions', query: q },
+          ...(l ? [{ label: l.name, link: `/test/team/lines/${l.id}` }] : this.app() ? [{ label: info.name, link: '/test/team/versions', query: q }] : [])],
         `${this.app() && !l ? '' : this.app() ? info.name + ' ' : ''}${x.version}${x.title ? ' – ' + x.title : ''}`));
     });
     // The text follows the release, but never over what someone typed meanwhile (e.g. while a save was on its way)

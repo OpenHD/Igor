@@ -23,9 +23,9 @@ const api=async(jwt,method,p,body)=>{const r=await fetch(U+'/api'+p,{method,head
  const shot=n=>S&&p.screenshot({path:`${S}/live-flow-${n}.png`,fullPage:true});
  const vis=l=>l.first().waitFor().then(()=>true,()=>false);
  try {
-  await p.goto(U+'/test/admin/login?next=/test/team/next&live',{waitUntil:'networkidle'});
+  await p.goto(U+'/test/admin/login?next=/test/team/releases&live',{waitUntil:'networkidle'});
   await p.getByLabel('Username').fill('admin'); await p.getByLabel('Password').fill(PW); await p.getByRole('button',{name:'Sign in',exact:true}).click();
-  await p.waitForURL('**/test/team/next'); ok(await vis(p.getByText('with Igor’s data')),'live banner');
+  await p.waitForURL('**/test/team/releases'); ok(await vis(p.locator('.w-subtabs a',{hasText:'Runs'})),'releases with their tabs');
   // Plan the release on its own test branch, then a run of that branch arrives
   const branch='flow-live-'+minor;
   await p.getByRole('button',{name:'Plan a release'}).click();
@@ -35,7 +35,7 @@ const api=async(jwt,method,p,body)=>{const r=await fetch(U+'/api'+p,{method,head
   const t=await api(jwt,'POST','/release-targets',{version:v,title:'Live',branch});
   ok(t&&t.state==='PLANNED','planned '+v);
   publish(run,`${v}-dev.${run}`,'nightly',branch,'aaaa111'+run);
-  await p.goto(U+'/test/team/next/runs',{waitUntil:'networkidle'});
+  await p.goto(U+'/test/team/releases/runs',{waitUntil:'networkidle'});
   const group=p.locator('.f-rungroup',{hasText:v+' – Live'});
   ok(await vis(group),'the run is under its release');
   await group.locator('.f-row').first().click();
@@ -59,12 +59,12 @@ const api=async(jwt,method,p,body)=>{const r=await fetch(U+'/api'+p,{method,head
   ok(await vis(stage.locator('.f-badge',{hasText:'withdrawn'})),'beta1 withdrawn');
   ok(await vis(p.getByRole('link',{name:'Cut '+v+'-beta2'})),'next is beta2');
   // Releases list: in its line
-  await p.goto(U+'/test/team/next',{waitUntil:'networkidle'});
+  await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'});
   ok(await vis(p.locator('.f-targets > li',{hasText:v})),'listed as being worked on');
   await shot('releases');
   // Retention: save a rule, see it after reload, take it away again
   const before=await api(jwt,'GET','/run-retention');
-  await p.goto(U+'/test/team/next/retention',{waitUntil:'networkidle'});
+  await p.goto(U+'/test/team/releases/retention',{waitUntil:'networkidle'});
   await p.getByRole('button',{name:'New rule'}).click(); await p.locator('.a-edit input').first().fill(branch); await p.getByRole('button',{name:'Save',exact:true}).click();
   await p.waitForTimeout(800); await p.reload({waitUntil:'networkidle'});
   ok(await vis(p.locator('.f-rules li',{hasText:branch})),'rule saved');

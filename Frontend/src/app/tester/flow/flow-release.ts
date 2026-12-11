@@ -51,7 +51,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
                     <span><strong>@if (r.number) { #{{ r.number }} }{{ r.title }}</strong><small><span class="a-mono">{{ r.commit }}</span>@if (r.branch !== x.branch) { · <span class="a-mono">{{ r.branch }}</span> } · {{ ago(r.at) }} · {{ r.actor }}
                       @if (lastStage(); as ls) { @if (commitsSince(r) >= 0) { · {{ commitsSince(r) }} {{ t.l('commits since', 'Commits seit') }} {{ ls.version }} } }
                       @if (f.devRun().get(r.branch)?.id === r.id) { · <i class="bi bi-broadcast" aria-hidden="true"></i> {{ t.l('testers on development have it', 'Tester auf Entwicklung haben ihn') }} }</small></span></label>
-                } @empty { <p class="t-quiet">{{ t.l('No successful run on', 'Kein erfolgreicher Lauf auf') }} <span class="a-mono">{{ x.branch }}</span>. <a class="t-textlink" routerLink="/test/team/next/runs">{{ t.l('Start one', 'Einen starten') }}</a></p> }
+                } @empty { <p class="t-quiet">{{ t.l('No successful run on', 'Kein erfolgreicher Lauf auf') }} <span class="a-mono">{{ x.branch }}</span>. <a class="t-textlink" routerLink="/test/team/releases/runs">{{ t.l('Start one', 'Einen starten') }}</a></p> }
                 @if (candidates().length > 5 && !showAll()) { <button type="button" class="t-textlink" (click)="showAll.set(true)">{{ t.l('Older runs', 'Ältere Läufe') }} ({{ candidates().length - 5 }})</button> }
               </fieldset>
             } @else {
@@ -111,7 +111,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
         </section>
 
         <section class="a-group">
-          <h2 class="f-h2">{{ t.l('Runs', 'Läufe') }} <b class="t-count">{{ runs().length }}</b> <a class="t-textlink f-h2link" routerLink="/test/team/next/runs">{{ t.l('All runs', 'Alle Läufe') }} →</a></h2>
+          <h2 class="f-h2">{{ t.l('Runs', 'Läufe') }} <b class="t-count">{{ runs().length }}</b> <a class="t-textlink f-h2link" routerLink="/test/team/releases/runs">{{ t.l('All runs', 'Alle Läufe') }} →</a></h2>
           @for (g of runGroups(); track g.key) {
             <h3 class="f-h3">{{ g.label }} <b class="t-count">{{ g.runs.length }}</b></h3>
             <ul class="a-list a-runs">
@@ -123,7 +123,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
           } @empty { <p class="t-quiet">{{ t.l('No runs yet.', 'Noch keine Läufe.') }}</p> }
         </section>
       } @else if (!f.loaded()) { <p class="t-quiet">{{ t.l('Loading …', 'Lädt …') }}</p>
-      } @else { <p class="t-quiet">{{ t.l('No such release.', 'Dieses Release gibt es nicht.') }} <a class="t-textlink" routerLink="/test/team/next">Releases</a></p> }
+      } @else { <p class="t-quiet">{{ t.l('No such release.', 'Dieses Release gibt es nicht.') }} <a class="t-textlink" routerLink="/test/team/releases">Releases</a></p> }
     </main>`,
 })
 export class FlowRelease {
@@ -173,7 +173,7 @@ export class FlowRelease {
   constructor() {
     effect(() => {
       const x = this.target(); if (!x) return;
-      untracked(() => this.here.set(`/test/team/next/r/${x.id}`, [{ label: 'Releases', link: '/test/team/next' }], `${x.version}${x.title ? ' – ' + x.title : ''}`));
+      untracked(() => this.here.set(`/test/team/targets/${x.id}`, [{ label: 'Releases', link: '/test/team/releases' }], `${x.version}${x.title ? ' – ' + x.title : ''}`));
     });
   }
 
@@ -222,7 +222,7 @@ export class FlowRelease {
     const x = this.target(); if (!x) return;
     if (this.sure() !== 'remove') { this.sure.set('remove'); return; }
     this.sure.set('');
-    if (await this.f.remove(x)) void this.router.navigate(['/test/team/next']);
+    if (await this.f.remove(x)) void this.router.navigate(['/test/team/releases']);
   }
   async cut(e: Event): Promise<void> {
     e.preventDefault();

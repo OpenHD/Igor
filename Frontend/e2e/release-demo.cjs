@@ -12,22 +12,17 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   const until=async f=>{for(let i=0;i<40;i++){if(await f())return true;await p.waitForTimeout(100)}return false};
   const shot=async n=>{if(S)await p.screenshot({path:`${S}/${kind}-${n}.png`,fullPage:true})};
 
-  await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'});
-  ok(await vis(p.locator('.a-group h2',{hasText:'3.0 Albatros'})),kind+' releases grouped by line');
+  await p.goto(U+'/test/team/versions',{waitUntil:'networkidle'});
+  ok(await vis(p.locator('.a-group h2',{hasText:'3.0 Albatros'})),kind+' versions grouped by line');
   ok(await vis(p.locator('.a-group',{hasText:'3.0 Albatros'}).getByText('3.0.0-dev.20261208.mesh')),kind+' dev builds of a feature branch in their line');
   ok(await vis(p.locator('.a-group',{hasText:/^\s*2\.6/}).getByText('2.6.5')),kind+' a fix of the stable line next to the next release');
   ok(await vis(p.getByText('building').first()),kind+' shows a running build'); await noScroll('releases'); await shot('releases');
-
-  // Plan the next one
-  await btn('Plan the next release').click();
-  ok(await p.getByLabel('Release line').inputValue()==='3.0',kind+' planning starts in the line in development');
-  ok(await p.getByLabel('Version').inputValue()==='3.0.0-beta1',kind+' suggests the next version of the line');
-  await p.getByLabel('Release line').selectOption('2.6'); ok(await until(async()=>await p.getByLabel('Version').inputValue()==='2.6.6'),kind+' another line, its next free version');
-  await p.getByLabel('Release line').selectOption('3.0'); await p.getByLabel('Title (optional)').fill('Condor');
-  ok(await vis(p.getByText(/Planning builds nothing/)),kind+' says that planning builds nothing');
-  await btn('Plan').click();
-  await p.waitForURL('**/test/team/releases/r*'); ok(await vis(p.locator('.t-where h1',{hasText:/3\.0\.0-beta1/})),kind+' opens the planned release');
-  ok(await vis(p.locator('.t-crumbs a',{hasText:'3.0 Albatros'})),kind+' the path names its line');
+  // Image releases are planned with their stages under Releases; a single version is still opened here
+  ok(!(await btn('Plan the next release').count()),kind+' no planning of image versions here');
+  ok(await vis(p.locator('.t-head').getByRole('link',{name:'Releases'})),kind+' points to the releases');
+  await p.goto(U+'/test/team/releases/r2',{waitUntil:'networkidle'});
+  ok(await vis(p.locator('.t-where h1',{hasText:/2\.6\.5/})),kind+' opens a planned version');
+  ok(await vis(p.locator('.t-crumbs a',{hasText:/^2\.6$/})),kind+' the path names its line');
   ok(await vis(p.locator('.a-steps .now',{hasText:'Planned'})),kind+' stage: planned');
   ok(await vis(p.locator('.a-next',{hasText:'nothing is built'})),kind+' next step: nothing is built yet');
   // Text
@@ -41,7 +36,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   // Build
   await p.locator('.w-subtabs a',{hasText:'Builds'}).click();
   ok(await vis(p.getByLabel('Image set to build')),kind+' build form from the workflow inputs');
-  ok(await p.getByRole('textbox',{name:'version filled in by Igor'}).inputValue()==='3.0.0-beta1',kind+' Igor fills in the version');
+  ok(await p.getByRole('textbox',{name:'version filled in by Igor'}).inputValue()==='2.6.5',kind+' Igor fills in the version');
   await p.getByLabel('Image set to build').selectOption('openhd-hardware'); await btn('Start build').click();
   ok(await vis(p.locator('.a-runs li',{hasText:'openhd-hardware'})),kind+' the build shows up'); await noScroll('release'); await shot('release');
 
@@ -94,9 +89,8 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   await p.getByRole('button',{name:/Plan the next version/}).click();
   ok(await until(async()=>await p.getByLabel('Version').inputValue()==='2.6.6'),kind+' the form opens with the next free fix of 2.6 (2.6.5 is planned already)');
   await btn('Plan').click();
-  await p.waitForURL('**/test/team/releases/r*');
-  ok(await vis(p.locator('.t-where h1',{hasText:/^2\.6\.6$/})),kind+' plans it');
-  ok(await vis(p.locator('.t-crumbs a',{hasText:/^2\.6$/})),kind+' the release names its line');
+  await p.waitForURL('**/test/team/targets/*');
+  ok(await vis(p.locator('.t-where h1',{hasText:/^2\.6\.6$/})),kind+' plans it as a release');
 
   // Backports in the team view
   await p.goto(U+'/test/team/problems',{waitUntil:'networkidle'});

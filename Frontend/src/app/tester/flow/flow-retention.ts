@@ -56,7 +56,7 @@ import { FlowStore, RetentionRule, branchFits, gb } from './flow-store';
       <section class="t-card a-group a-plan">
         <h2>{{ t.l('Tonight', 'Heute Nacht') }}</h2>
         <p>@if (f.goingTonight().length) { {{ f.goingTonight().length }} {{ t.l('runs go', 'Läufe gehen') }}, {{ gb(freed()) }} {{ t.l('freed', 'werden frei') }}. } @else { {{ t.l('Nothing goes.', 'Nichts geht.') }} }
-          <a class="t-textlink" routerLink="/test/team/next/runs">{{ t.l('See them in the runs', 'In den Läufen ansehen') }}</a></p>
+          <a class="t-textlink" routerLink="/test/team/releases/runs">{{ t.l('See them in the runs', 'In den Läufen ansehen') }}</a></p>
         <ul class="a-list">@for (r of f.goingTonight(); track r.id) { <li><span class="a-name"><i class="bi bi-trash" aria-hidden="true"></i><span><strong>@if (r.number) { #{{ r.number }} }{{ r.title }}</strong><small class="a-mono">{{ r.branch }} · {{ r.version }}</small></span></span></li> }</ul>
         @if (f.goingTonight().length) {
           <div class="a-buttons f-left"><button type="button" class="t-btn t-second t-danger" (click)="applyNow()">{{ sure() === 'now' ? t.l('Really remove them now?', 'Wirklich jetzt entfernen?') : t.l('Remove now', 'Jetzt entfernen') }}</button></div>
