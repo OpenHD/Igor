@@ -1,0 +1,332 @@
+package org.openhdfpv.angularbackend.release
+
+import jakarta.persistence.*
+import org.openhdfpv.angularbackend.catalog.CatalogService
+import org.openhdfpv.angularbackend.catalog.Versions
+import org.openhdfpv.angularbackend.ci.CiService
+import org.openhdfpv.angularbackend.ci.CiWorkflowRepository
+import org.openhdfpv.angularbackend.ci.Dispatch
+import org.openhdfpv.angularbackend.ci.ReleaseSettings
+import org.openhdfpv.angularbackend.ci.ReleaseSettingsRepository
+import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
+import org.springframework.core.annotation.Order
+import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.http.HttpStatus
+import org.springframework.stereotype.Component
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ResponseStatusException
+import java.security.Principal
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+
+/** PLANNED: nothing cut yet. DEVELOPMENT: stages are being cut. RELEASED: the final version is out. */
+enum class TargetState { PLANNED, DEVELOPMENT, RELEASED }
+
+/**
+ * A release as the team thinks of it, e.g. 3.0.0 Albatros or the bugfix release 2.6.5: what runs work towards, with its
+ * stages (3.0.0-beta1 … 3.0.0-rc2, 3.0.0), each of which is a [Release] of its own with files, as before.
+ */
+@Entity
+@Table(name = "release_target", uniqueConstraints = [UniqueConstraint(columnNames = ["product", "version"])])
+class ReleaseTarget(
+    /** IMAGES, or the slug of an app */
+    @Column(nullable = false, length = 60) var product: String,
+    /** x.y.z; its stages are called x.y.z-betaN, x.y.z-rcN and x.y.z */
+    @Column(nullable = false, length = 60) var version: String,
+    @Column(nullable = false) var title: String = "",
+    /** Slug of its release line */
+    @Column(name = "release_line", length = 60) var line: String? = null,
+    /** Runs of this branch count towards it */
+    var branch: String? = null,
+    @Enumerated(EnumType.STRING) @Column(nullable = false, columnDefinition = "varchar(20)") var state: TargetState = TargetState.PLANNED,
+    var dueDate: LocalDate? = null,
+    /** Text of the final version, written while the stages are cut */
+    @Column(nullable = false, columnDefinition = "text default '' not null") var notes: String = "",
+    var releasedAt: Instant? = null,
+    @Column(nullable = false) var createdBy: String,
+    @Column(nullable = false) var createdAt: Instant = Instant.now(),
+    @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
+) {
+    /** A bugfix release: x.y.z with z > 0, no betas expected */
+    val fix get() = !version.endsWith(".0")
+}
+
+/** What the team said about a run: keep it, or it belongs to another release than Igor would think */
+@Entity
+@Table(name = "run_mark")
+class RunMark(
+    /** GitHub run id, or the build name of an upload */
+    @Id @Column(length = 100) var runKey: String,
+    @Column(nullable = false) var pinned: Boolean = false,
+    var targetId: UUID? = null
+)
+
+/** How many runs of a branch stay; the first rule (by position) that fits a branch counts */
+@Entity
+@Table(name = "run_retention_rule")
+class RunRetentionRule(
+    @Column(nullable = false) var position: Int,
+    /** dev-release, a prefix ending in a star (release/ then star: all that start with release/), or a star alone (all) */
+    @Column(nullable = false, length = 200) var branch: String,
+    @Column(nullable = false) var keepCount: Int,
+    @Column(nullable = false) var keepDays: Int,
+    @Column(nullable = false) var enabled: Boolean = true,
+    @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
+) {
+    fun fits(b: String) = branch == "*" || (branch.endsWith("*") && b.startsWith(branch.dropLast(1))) || branch == b
+}
+
+interface ReleaseTargetRepository : JpaRepository<ReleaseTarget, UUID> {
+    fun findByProductAndVersion(product: String, version: String): ReleaseTarget?
+    fun findByProduct(product: String): List<ReleaseTarget>
+}
+interface RunMarkRepository : JpaRepository<RunMark, String>
+interface RunRetentionRuleRepository : JpaRepository<RunRetentionRule, UUID> {
+    fun findAllByOrderByPositionAsc(): List<RunRetentionRule>
+}
+
+enum class StageState { BUILDING, TESTING, OUT, WITHDRAWN }
+data class StageView(val id: UUID, val kind: StageKind, val number: Int, val version: String, val state: StageState, val commit: String?,
+                     val fromRun: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val notes: String,
+                     val overrideReason: String?, val files: Int, val withdrawnAt: Instant?) {
+    constructor(r: Release) : this(r.id!!, r.stage!!, r.stageNumber, r.version, stateOf(r), r.commitId, r.fromRun, r.createdBy, r.createdAt,
+        r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt)
+    companion object {
+        fun stateOf(r: Release) = when {
+            r.withdrawnAt != null -> StageState.WITHDRAWN
+            r.status == ReleaseStatus.DRAFT -> StageState.BUILDING
+            r.stage == StageKind.FINAL -> StageState.OUT
+            else -> StageState.TESTING
+        }
+    }
+}
+data class TargetView(val id: UUID, val product: String, val version: String, val title: String, val line: String?, val branch: String?,
+                      val state: TargetState, val dueDate: LocalDate?, val notes: String, val releasedAt: Instant?, val createdAt: Instant,
+                      val fix: Boolean, val stages: List<StageView>)
+data class TargetInput(val product: String = IMAGES, val version: String? = null, val title: String? = null, val branch: String? = null,
+                       val dueDate: LocalDate? = null, val notes: String? = null,
+                       /** Only on change: clears the due date */
+                       val clearDue: Boolean = false)
+data class CutInput(val kind: StageKind = StageKind.BETA,
+                    /** Run whose commit is built; not for the final version, which takes the commit of the last release candidate */
+                    val fromRun: String? = null,
+                    /** Workflow that builds it; default: the one of the run */
+                    val workflowId: UUID? = null,
+                    val notes: String = "", val overrideReason: String? = null)
+data class CutResult(val stage: StageView, val started: Boolean, val message: String)
+
+/** Gives versions their place among the stages of a release; used by ReleaseService whenever a version appears or goes out */
+@Component
+class Stages(private val targets: ReleaseTargetRepository, private val lines: ReleaseLines) {
+    /**
+     * A version that looks like a stage (3.0.0-beta2, 3.0.0-rc1, 3.0.0 as release) joins its release, which is made if
+     * there is none: CI may build stages without Igor. Test builds named like the final version (as before stages) are
+     * kept as release candidate 0.
+     */
+    fun attach(r: Release) {
+        if (r.targetId != null || r.channel == Channel.NIGHTLY || r.status == ReleaseStatus.DELETED) return
+        val m = STAGE.matchEntire(r.version)
+        val (base, kind, n) = when {
+            m != null && r.channel == Channel.TESTING -> Triple(m.groupValues[1], if (m.groupValues[2].lowercase() == "rc") StageKind.RC else StageKind.BETA, m.groupValues[3].toInt())
+            r.channel == Channel.RELEASE -> Triple(r.version, StageKind.FINAL, 0)
+            else -> Triple(r.version, StageKind.RC, 0)
+        }
+        val target = targets.findByProductAndVersion(r.product, base)
+            ?: targets.save(ReleaseTarget(r.product, base, r.title, r.line ?: lines.lineFor(r.product, base, r.branch, lines.all(r.product))?.slug, r.branch,
+                TargetState.DEVELOPMENT, createdBy = r.createdBy, createdAt = r.createdAt))
+        r.targetId = target.id; r.stage = kind; r.stageNumber = n
+    }
+
+    /** A stage went out: the release is in development, or released with its final version */
+    fun published(r: Release) {
+        val target = r.targetId?.let { targets.findById(it).orElse(null) } ?: return
+        if (r.stage == StageKind.FINAL) { target.state = TargetState.RELEASED; target.releasedAt = r.publishedAt ?: Instant.now() }
+        else if (target.state == TargetState.PLANNED) target.state = TargetState.DEVELOPMENT
+        targets.save(target)
+    }
+
+    companion object {
+        val STAGE = Regex("(\\d+\\.\\d+\\.\\d+)[-.](beta|rc|BETA|RC)\\.?(\\d+)")
+        val SEMVER = Regex("\\d+\\.\\d+\\.\\d+")
+    }
+}
+
+@Service
+@Transactional
+class TargetService(
+    private val targets: ReleaseTargetRepository,
+    private val releases: ReleaseRepository,
+    private val lines: ReleaseLines,
+    private val stages: Stages,
+    private val runs: RunService,
+    private val ci: CiService,
+    private val workflows: CiWorkflowRepository,
+    private val catalog: CatalogService,
+    private val apps: AppRepository
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
+    private fun check(ok: Boolean, message: String) = if (!ok) fail(HttpStatus.BAD_REQUEST, message) else Unit
+
+    fun get(id: UUID): ReleaseTarget = targets.findById(id).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No such release") }
+    fun stagesOf(t: ReleaseTarget): List<Release> = releases.findByTargetIdAndStatusNot(t.id!!, ReleaseStatus.DELETED)
+        .sortedWith(compareBy<Release> { it.stage?.ordinal ?: 0 }.thenBy { it.stageNumber }.thenBy { it.createdAt })
+    fun view(t: ReleaseTarget) = TargetView(t.id!!, t.product, t.version, t.title, t.line, t.branch, t.state, t.dueDate, t.notes, t.releasedAt,
+        t.createdAt, t.fix, stagesOf(t).map { StageView(it) })
+
+    fun list(product: String?): List<TargetView> = (if (product == null) targets.findAll() else targets.findByProduct(product))
+        .sortedWith(compareBy<ReleaseTarget, String>(Versions) { it.version }.reversed()).map { view(it) }
+
+    fun plan(input: TargetInput, user: String): ReleaseTarget {
+        val product = input.product.trim().ifEmpty { IMAGES }
+        check(product == IMAGES || apps.findBySlug(product) != null, "There is no app $product")
+        val version = input.version?.trim() ?: fail(HttpStatus.BAD_REQUEST, "version is required")
+        check(Stages.SEMVER.matches(version), "version must look like 3.1.0 (a new release) or 2.6.6 (a bugfix release)")
+        targets.findByProductAndVersion(product, version)?.let { fail(HttpStatus.CONFLICT, "$version already exists") }
+        val line = lines.lineFor(product, version, input.branch?.trim()?.ifEmpty { null }, lines.all(product))
+        val t = ReleaseTarget(product, version, createdBy = user, line = line?.slug, branch = line?.branch)
+        texts(t, input)
+        return targets.save(t)
+    }
+
+    fun edit(id: UUID, input: TargetInput): ReleaseTarget = get(id).also { texts(it, input); targets.save(it) }
+
+    private fun texts(t: ReleaseTarget, input: TargetInput) {
+        input.title?.let { check(it.length <= 255, "the title may have 255 characters"); t.title = it.trim() }
+        input.notes?.let { check(it.length <= ReleaseService.MAX_NOTES, "the text may have ${ReleaseService.MAX_NOTES} characters"); t.notes = it }
+        input.branch?.let { check(it.isEmpty() || ReleaseService.BRANCH.matches(it), "branch is not a branch name"); t.branch = it.trim().ifEmpty { null } }
+        input.dueDate?.let { t.dueDate = it }
+        if (input.clearDue) t.dueDate = null
+    }
+
+    fun delete(id: UUID) {
+        val t = get(id)
+        if (stagesOf(t).isNotEmpty()) fail(HttpStatus.CONFLICT, "${t.version} has stages already")
+        targets.delete(t)
+    }
+
+    /** 3.0.0-beta3, 3.0.0-rc1 or 3.0.0 */
+    fun nextVersion(t: ReleaseTarget, kind: StageKind): String {
+        if (kind == StageKind.FINAL) return t.version
+        val n = (stagesOf(t).filter { it.stage == kind }.maxOfOrNull { it.stageNumber } ?: 0) + 1
+        return "${t.version}-${kind.suffix}$n"
+    }
+
+    /**
+     * Cuts the next stage: a release of its own, built by the workflow of the run from that run's commit with the stage
+     * version written in. The final version is built from the commit of the last release candidate testers had.
+     */
+    fun cut(id: UUID, input: CutInput, user: String): CutResult {
+        val t = get(id)
+        if (t.state == TargetState.RELEASED) fail(HttpStatus.CONFLICT, "${t.version} is released; plan a bugfix release")
+        val existing = stagesOf(t)
+        existing.firstOrNull { it.status == ReleaseStatus.DRAFT && it.withdrawnAt == null }
+            ?.let { fail(HttpStatus.CONFLICT, "${it.version} is still being built; wait for it or withdraw it") }
+        check((input.overrideReason ?: "").length <= 500, "the reason may have 500 characters")
+        check(input.notes.length <= ReleaseService.MAX_NOTES, "the text may have ${ReleaseService.MAX_NOTES} characters")
+        val (from, commit) = if (input.kind == StageKind.FINAL) {
+            val rc = existing.filter { it.stage == StageKind.RC && it.status == ReleaseStatus.PUBLISHED && it.withdrawnAt == null }
+                .maxByOrNull { it.stageNumber * 1_000_000_000L + it.createdAt.epochSecond }
+                ?: fail(HttpStatus.CONFLICT, "The final version is built from a release candidate; cut one first")
+            (rc.fromRun ?: runs.keyOfBuild(rc)) to (rc.commitId ?: fail(HttpStatus.CONFLICT, "${rc.version} does not say which commit it was built from"))
+        } else {
+            val key = input.fromRun?.trim()?.ifEmpty { null } ?: fail(HttpStatus.BAD_REQUEST, "fromRun is required: the run whose commit is built")
+            key to (runs.commitOf(key) ?: fail(HttpStatus.BAD_REQUEST, "Igor does not know the commit of run $key"))
+        }
+        val version = nextVersion(t, input.kind)
+        releases.findByProductAndChannelAndVersionAndStatusNot(t.product, input.kind.channel, version, ReleaseStatus.DELETED)
+            ?.let { fail(HttpStatus.CONFLICT, "$version already exists") }
+        val run = from?.let { runs.ciRun(it) }
+        val stage = Release(version, input.kind.channel, commit, null, user, branch = run?.branch ?: t.branch, planned = true, product = t.product,
+            line = t.line, title = t.title, notes = input.notes, targetId = t.id, stage = input.kind,
+            stageNumber = if (input.kind == StageKind.FINAL) 0 else version.substringAfterLast(input.kind.suffix).toInt(), fromRun = from,
+            overrideReason = input.overrideReason?.trim()?.ifEmpty { null })
+        releases.saveAndFlush(stage)
+        if (t.state == TargetState.PLANNED) { t.state = TargetState.DEVELOPMENT; targets.save(t) }
+        val workflow = (input.workflowId ?: run?.workflowId)?.let { workflows.findById(it).orElse(null) }
+        if (workflow == null || !workflow.dispatchable || !workflow.present) {
+            log.info("{} cut {} without starting a build", user, version)
+            return CutResult(StageView(stage), false, if (workflow == null) "No workflow is known for this run: a CI build with version $version fills it."
+                else "${workflow.name} may not be started from Igor: a CI build with version $version fills it.")
+        }
+        // If GitHub refuses, nothing is kept: the whole cut is one transaction
+        ci.dispatch(workflow.id!!, Dispatch(stage.branch ?: workflow.defaultRef, emptyMap(), stage.id), user)
+        log.info("{} cut {} from {} ({})", user, version, from, commit)
+        return CutResult(StageView(stage), true, "${workflow.name} builds $version from $commit.")
+    }
+
+    /** Testers stop getting it: its files go into the trash */
+    fun withdraw(id: UUID, stageId: UUID): StageView {
+        val stage = releases.findById(stageId).filter { it.targetId == id && it.status != ReleaseStatus.DELETED }
+            .orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No such stage") }
+        if (stage.stage == StageKind.FINAL && stage.status == ReleaseStatus.PUBLISHED) fail(HttpStatus.CONFLICT, "A released version is not withdrawn; release a bugfix")
+        if (stage.withdrawnAt != null) return StageView(stage)
+        stage.withdrawnAt = Instant.now()
+        stage.files.filter { it.trashedAt == null && it.purgedAt == null }.forEach { catalog.trash(it) }
+        return StageView(releases.save(stage))
+    }
+}
+
+/**
+ * Once, for installations from before stages: every version that went to testers or out joins its release (3.0.0-beta2 → 3.0.0),
+ * planned versions without files become planned releases. Nightlies stay as they are: they are runs.
+ */
+@Component
+class DefaultTargets(private val releases: ReleaseRepository, private val targets: ReleaseTargetRepository, private val stages: Stages,
+                     private val lines: ReleaseLines, private val settings: ReleaseSettingsRepository) {
+    @EventListener(ApplicationReadyEvent::class)
+    @Order(300)
+    @Transactional
+    fun create() {
+        val done = settings.findById(1).orElseGet { ReleaseSettings() }
+        if (done.targetsCreated) return
+        done.targetsCreated = true
+        settings.save(done)
+        val all = releases.findAll().filter { it.status != ReleaseStatus.DELETED && it.channel != Channel.NIGHTLY && it.targetId == null }
+            .sortedBy { it.createdAt }
+        for (r in all) {
+            if (r.status == ReleaseStatus.DRAFT && r.planned && r.files.isEmpty() && r.channel == Channel.TESTING && Stages.SEMVER.matches(r.version)
+                && targets.findByProductAndVersion(r.product, r.version) == null) {
+                targets.save(ReleaseTarget(r.product, r.version, r.title, r.line ?: lines.lineFor(r.product, r.version, r.branch, lines.all(r.product))?.slug, r.branch,
+                    TargetState.PLANNED, notes = r.notes, createdBy = r.createdBy, createdAt = r.createdAt))
+                r.status = ReleaseStatus.DELETED
+            } else {
+                stages.attach(r)
+                if (r.status == ReleaseStatus.PUBLISHED) stages.published(r)
+            }
+            releases.save(r)
+        }
+    }
+}
+
+/** For admins, see SecurityConfig */
+@RestController
+@RequestMapping("/api/release-targets")
+class TargetController(private val service: TargetService) {
+    @GetMapping
+    fun list(@RequestParam(required = false) product: String?) = service.list(product)
+
+    @GetMapping("/{id}")
+    fun get(@PathVariable id: UUID) = service.view(service.get(id))
+
+    @PostMapping
+    fun plan(@RequestBody input: TargetInput, user: Principal) = service.view(service.plan(input, user.name))
+
+    @PutMapping("/{id}")
+    fun edit(@PathVariable id: UUID, @RequestBody input: TargetInput) = service.view(service.edit(id, input))
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun delete(@PathVariable id: UUID) = service.delete(id)
+
+    @PostMapping("/{id}/stages")
+    fun cut(@PathVariable id: UUID, @RequestBody input: CutInput, user: Principal) = service.cut(id, input, user.name)
+
+    @PostMapping("/{id}/stages/{stage}/withdraw")
+    fun withdraw(@PathVariable id: UUID, @PathVariable stage: UUID) = service.withdraw(id, stage)
+}

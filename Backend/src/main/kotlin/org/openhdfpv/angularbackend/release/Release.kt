@@ -13,6 +13,9 @@ enum class Channel(val endpoint: String) {
 
 enum class ReleaseStatus { DRAFT, PUBLISHED, DELETED }
 
+/** Stages of a release: betas and release candidates go to testers, the final version to everyone */
+enum class StageKind(val channel: Channel, val suffix: String) { BETA(Channel.TESTING, "beta"), RC(Channel.TESTING, "rc"), FINAL(Channel.RELEASE, "") }
+
 /** IMAGE: written to a card by the ImageWriter. UPDATE: an update package for a running system. APP: an installer of one of the apps. */
 enum class FileKind { IMAGE, UPDATE, APP }
 
@@ -49,6 +52,16 @@ class Release(
     @ColumnDefault("'openhd'") @Column(nullable = false, length = 60) var product: String = IMAGES,
     /** Slug of the ReleaseLine of the product it belongs to, e.g. 3.0; null: none fits */
     @Column(name = "release_line", length = 60) var line: String? = null,
+    /** The release (target) this version is a stage of, e.g. 3.0.0 for 3.0.0-beta2; null for runs (nightlies) */
+    var targetId: UUID? = null,
+    /** BETA, RC or FINAL when it is a stage */
+    @Enumerated(EnumType.STRING) @Column(columnDefinition = "varchar(10)") var stage: StageKind? = null,
+    /** 2 for beta2; 0 for the final version and for test builds from before stages */
+    @Column(columnDefinition = "integer default 0 not null") var stageNumber: Int = 0,
+    /** Key of the run (GitHub run id) whose commit the stage was cut from */
+    @Column(length = 100) var fromRun: String? = null,
+    /** Taken back: testers no longer get it */
+    var withdrawnAt: Instant? = null,
     @OneToMany(mappedBy = "release", cascade = [CascadeType.ALL], orphanRemoval = true, fetch = FetchType.EAGER)
     var files: MutableList<ReleaseFile> = mutableListOf(),
     /** Two simultaneous changes: the second one fails */
@@ -100,4 +113,5 @@ interface ReleaseRepository : JpaRepository<Release, UUID> {
     fun findByProductAndChannelAndVersionAndStatusNot(product: String, channel: Channel, version: String, status: ReleaseStatus): Release?
     fun findByStatusNotOrderByCreatedAtDesc(status: ReleaseStatus): List<Release>
     fun findByProductAndChannelAndStatusOrderByPublishedAtDesc(product: String, channel: Channel, status: ReleaseStatus): List<Release>
+    fun findByTargetIdAndStatusNot(targetId: UUID, status: ReleaseStatus): List<Release>
 }

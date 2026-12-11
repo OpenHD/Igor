@@ -97,6 +97,7 @@ class SecurityConfig(
                     .requestMatchers("/api/stats", "/api/stats/**", "/api/releases", "/api/releases/**", "/api/ci-tokens", "/api/ci-tokens/**",
                         "/api/storage", "/api/storage/**", "/api/catalog/**",
                         "/api/ci-workflows", "/api/ci-workflows/**", "/api/ci-runs", "/api/ci-runs/**", "/api/release-settings", "/api/release-lines", "/api/release-lines/**",
+                        "/api/release-targets", "/api/release-targets/**", "/api/runs", "/api/runs/**", "/api/run-retention", "/api/run-retention/**",
                         "/api/integrations", "/api/integrations/**",
                         "/api/tester-team/**")
                     .hasAnyAuthority("ADMIN", "OWNER")

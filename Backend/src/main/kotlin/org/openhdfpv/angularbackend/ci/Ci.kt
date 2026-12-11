@@ -84,6 +84,8 @@ class CiRun(
     /** Started from Igor for this release */
     var releaseId: UUID? = null,
     var requestId: UUID? = null,
+    /** For runs of a pull request: the branch it goes into, which decides the release the run belongs to */
+    var baseBranch: String? = null,
     @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
 )
 
@@ -114,6 +116,12 @@ class ReleaseSettings(
     @Column(columnDefinition = "boolean default false not null") var linesCreated: Boolean = false,
     /** Watched workflows and release text sources became connected repositories (Integrations); not again */
     @Column(columnDefinition = "boolean default false not null") var reposAdopted: Boolean = false,
+    /** Releases became targets with stages (Targets); not again */
+    @Column(columnDefinition = "boolean default false not null") var targetsCreated: Boolean = false,
+    /** Retention of runs: runs a stage was cut from or built by always stay */
+    @Column(columnDefinition = "boolean default true not null") var keepStageRuns: Boolean = true,
+    /** Retention of runs: pinned runs always stay */
+    @Column(columnDefinition = "boolean default true not null") var keepPinnedRuns: Boolean = true,
     @Id var id: Int = 1
 ) {
     companion object {
@@ -265,7 +273,7 @@ class CiService(
         val appToken = app.token()
         val token = appToken ?: accounts.token(user) ?: fail(HttpStatus.CONFLICT, "Sign in with GitHub to start builds: GitHub then shows who started it")
         val release = d.releaseId?.let { releases.findById(it).filter { r -> r.status != ReleaseStatus.DELETED }.orElse(null) ?: fail(HttpStatus.NOT_FOUND, "No such release") }
-        if (release != null && release.channel == Channel.RELEASE) fail(HttpStatus.CONFLICT, "${release.version} is released; plan a new version")
+        if (release != null && release.channel == Channel.RELEASE && release.status != ReleaseStatus.DRAFT) fail(HttpStatus.CONFLICT, "${release.version} is released; plan a new version")
         val declared = asking {
             val content = github.get("/repos/${w.repo}/contents/.github/workflows/${GithubApi.enc(w.file)}?ref=${GithubApi.enc(d.ref)}", token)
             inputsOf(String(Base64.getMimeDecoder().decode(content.path("content").asString("")), UTF_8))
@@ -274,7 +282,9 @@ class CiService(
         // What Igor knows, for workflows that ask for it
         val known = mapOf(
             "version" to release?.version, "channel" to release?.channel?.name?.lowercase(),
-            "igor_release" to release?.id?.toString(), "igor_request" to request.id.toString(), "branch" to d.ref
+            "igor_release" to release?.id?.toString(), "igor_request" to request.id.toString(), "branch" to d.ref,
+            // A stage is built from the commit it was cut from
+            "commit" to release?.takeIf { it.stage != null }?.commitId, "stage" to release?.stage?.name?.lowercase()
         )
         val inputs = linkedMapOf<String, String>()
         for ((name, value) in d.inputs) {
@@ -369,6 +379,7 @@ class CiService(
             val before = run.status to run.conclusion
             run.title = r.path("display_title").asString(r.path("name").asString("")).take(255)
             run.branch = r.path("head_branch").asString(null)
+            r.path("pull_requests").toList().firstOrNull()?.path("base")?.path("ref")?.asString(null)?.let { run.baseBranch = it }
             run.sha = r.path("head_sha").asString(null)
             run.event = r.path("event").asString(null)
             run.actor = r.path("triggering_actor").path("login").asString(r.path("actor").path("login").asString(null))

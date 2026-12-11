@@ -45,7 +45,8 @@ class ReleaseService(
     private val legacy: LegacyImages,
     private val catalog: CatalogService,
     private val apps: AppRepository,
-    private val lines: ReleaseLines
+    private val lines: ReleaseLines,
+    private val stages: Stages
 ) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private fun check(ok: Boolean, message: String) = if (!ok) fail(HttpStatus.BAD_REQUEST, message) else Unit
@@ -89,6 +90,8 @@ class ReleaseService(
         val release = Release(new.version, channel, new.commit, new.buildUrl, createdBy, branch = new.branch, product = new.product)
         lines.assign(release)
         lines.requireOpen(release)
+        // 3.0.0-beta2 built by CI without Igor still joins 3.0.0
+        stages.attach(release)
         return releases.save(release)
     }
 
@@ -162,7 +165,7 @@ class ReleaseService(
         check(NAME.matches(version), "version may only contain letters, digits and . _ -")
         check(releaseDate == null || !releaseDate.isAfter(java.time.LocalDate.now(java.time.ZoneOffset.UTC)), "the release date may not be in the future")
         val release = releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED)
-            ?: releases.save(Release(version, channel, null, null, createdBy, autoPublish = true, product = product).also { lines.assign(it) })
+            ?: releases.save(Release(version, channel, null, null, createdBy, autoPublish = true, product = product).also { lines.assign(it); stages.attach(it) })
         // An admin who uploads into a planned release wants it out once the files are checked
         if (release.status == ReleaseStatus.DRAFT) release.autoPublish = true
         // Kept until it is published; publish() takes it instead of the current time
@@ -268,6 +271,7 @@ class ReleaseService(
             release.status = ReleaseStatus.PUBLISHED
             // An older image taken over keeps the day it was released
             release.publishedAt = release.publishedAt ?: Instant.now()
+            stages.published(release)
         }
         // Files offered before are not offered twice
         (if (again) waiting else release.files).forEach { activate(it) }
@@ -305,6 +309,9 @@ class ReleaseService(
             ?.let { fail(HttpStatus.CONFLICT, "${release.version} already exists in this channel") }
         release.files.forEach { legacy.move(it, release.channel, channel) }
         release.channel = channel
+        // A test build moved out as it is (the way before stages) is the final version of its release
+        if (channel == Channel.RELEASE && release.stage != null) { release.stage = StageKind.FINAL; release.stageNumber = 0; stages.published(release) }
+        else stages.attach(release)
         return releases.save(release)
     }
 

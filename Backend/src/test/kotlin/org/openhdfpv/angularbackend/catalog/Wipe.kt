@@ -21,7 +21,10 @@ class Wipe(
     private val images: BuildImagesRepository,
     private val lists: ImagesListRepository,
     private val buckets: Buckets,
-    private val lines: org.openhdfpv.angularbackend.release.ReleaseLineRepository
+    private val lines: org.openhdfpv.angularbackend.release.ReleaseLineRepository,
+    private val targets: org.openhdfpv.angularbackend.release.ReleaseTargetRepository,
+    private val marks: org.openhdfpv.angularbackend.release.RunMarkRepository,
+    private val runRules: org.openhdfpv.angularbackend.release.RunRetentionRuleRepository
 ) {
     @Transactional
     fun all() {
@@ -29,6 +32,9 @@ class Wipe(
         parts.deleteAll()
         releases.deleteAll()
         lines.deleteAll()
+        targets.deleteAll()
+        marks.deleteAll()
+        runRules.deleteAll()
         lists.findAll().forEach { it.imageEntities.clear(); lists.save(it) }
         images.findAll().forEach { it.isDeleted = true; images.save(it) }
         rules.deleteAll()

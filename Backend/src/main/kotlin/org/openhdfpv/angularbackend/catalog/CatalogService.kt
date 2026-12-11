@@ -41,6 +41,7 @@ class CatalogService(
     private val copies: FileCopyRepository,
     private val parts: UploadPartRepository,
     private val rules: RetentionRuleRepository,
+    private val runRules: RunRetentionRuleRepository,
     private val storage: StorageService,
     private val legacy: LegacyImages,
     @Value("\${igor.catalog.trash-days:14}") private val trashDays: Long
@@ -179,7 +180,9 @@ class CatalogService(
     /** What the rules would put into the trash now. Pinned files and files in the trash are left alone. */
     fun plan(now: Instant): List<PlannedRemoval> {
         val active = rules.findAll().filter { it.enabled }
-        val candidates = present().filter { it.offered && !it.pinned }
+        // Once runs have retention rules of their own, nightly files of a run follow those (RunService)
+        val byRuns = runRules.count() > 0
+        val candidates = present().filter { it.offered && !it.pinned && !(byRuns && it.release.channel == Channel.NIGHTLY && it.build != null) }
             // Files from before devices existed: by their category. Each branch and each release line keeps its own builds,
             // so that a run of 3.0 nightlies does not push out the last fix of 2.6.
             .groupBy { Group(it.release.channel, it.device, if (it.device == null) it.category else "", it.release.branch ?: "", it.release.line ?: "") }
