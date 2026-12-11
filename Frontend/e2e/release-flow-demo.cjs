@@ -39,6 +39,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-badge',{hasText:'being built'}).waitFor({timeout:2000}).then(()=>true,()=>false),kind+' rc1 being built');
  await p.waitForTimeout(3000);
  ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-badge',{hasText:'with testers'}).isVisible(),kind+' rc1 with testers');
+ ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-pinned').isVisible(),kind+' rc1 built with the packages as tested');
  await p.locator('.f-head').getByRole('link',{name:/Release 3.0.0/}).click();
  ok(await p.locator('.f-same').waitFor({timeout:3000}).then(()=>true,()=>false),kind+' final from the rc commit');
  ok(await p.getByRole('button',{name:'Build 3.0.0'}).isDisabled(),kind+' gate blocks without reason');

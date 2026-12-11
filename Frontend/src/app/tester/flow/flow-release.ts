@@ -109,7 +109,9 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
                 <header><strong class="a-mono">{{ s.version }}</strong> <span class="f-badge" [class]="'f-b-' + s.state">{{ stateName(s) }}</span>
                   <small>{{ s.at | date: 'dd.MM.yyyy HH:mm' }} · {{ s.by }} · {{ t.l('commit', 'Commit') }} <span class="a-mono">{{ s.commit }}</span>
                     @if (s.from) { · {{ t.l('from run', 'aus Lauf') }} #{{ f.run(s.from)?.number || s.from }} }
-                    @if (s.run && s.run !== s.from) { · {{ t.l('built by run', 'gebaut von Lauf') }} #{{ f.run(s.run)?.number || s.run }} }</small></header>
+                    @if (s.run && s.run !== s.from) { · {{ t.l('built by run', 'gebaut von Lauf') }} #{{ f.run(s.run)?.number || s.run }} }
+                    @if (s.pinned) { · <span class="f-pinned" [title]="t.l('Same OpenHD packages as the run it was cut from', 'Dieselben OpenHD-Pakete wie im Lauf, aus dem sie geschnitten wurde')"><i class="bi bi-lock" aria-hidden="true"></i> {{ t.l('packages as tested', 'Pakete wie getestet') }}</span> }
+                    @else if (s.from) { · <span class="f-amber">{{ t.l('newest packages', 'neueste Pakete') }}</span> }</small></header>
                 @if (s.kind !== 'final' && s.state === 'testing') {
                   <p class="f-conf">@for (c of f.confirmations(s); track c.device) { <span [class]="tone(c)" [title]="deviceName(c.device)">
                     <i class="bi" [class]="toneIcon(c)" aria-hidden="true"></i> {{ deviceName(c.device) }}</span> }</p>

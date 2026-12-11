@@ -33,6 +33,8 @@ export interface Stage {
   /** Run whose commit it was cut from, and the run that built it */
   from: string; run: string; commit: string; at: number; by: string; notes: string;
   confirmations: Confirmation[]; overrideReason?: string;
+  /** Built with the exact packages of its run (image-manifest), not the newest ones */
+  pinned?: boolean;
 }
 export interface Target {
   id: string; version: string; title: string; line: string; branch: string; state: TargetState;
@@ -117,9 +119,9 @@ function example(now: number) {
   const ok = (works: number, problems = 0) => DEVICES.map((d, i) => ({ device: d, works: Math.max(0, works - (i % 3)), problems: i === 2 ? problems : 0 }));
   const stages: Stage[] = [
     { id: 's-b2', target: 't-300', kind: 'beta', n: 2, version: '3.0.0-beta2', state: 'testing', from: beta2from.id, run: beta2run.id, commit: beta2run.commit, at: now - 25 * H, by: 'green',
-      notes: '### What changed since beta1\n\n- Telemetry over USB (#1361, @green)\n- X20 starts faster (#1358, @raphael)\n- Rock 5B records to the SD card (#1355, @consti)', confirmations: ok(3, 1) },
+      notes: '### What changed since beta1\n\n- Telemetry over USB (#1361, @green)\n- X20 starts faster (#1358, @raphael)\n- Rock 5B records to the SD card (#1355, @consti)', confirmations: ok(3, 1), pinned: true },
     { id: 's-b1', target: 't-300', kind: 'beta', n: 1, version: '3.0.0-beta1', state: 'testing', from: beta1from.id, run: beta1run.id, commit: beta1run.commit, at: now - 15 * D, by: 'green',
-      notes: '### First beta of Albatros\n\n- New ground station stack\n- QOpenHD 3.0\n- Diagnostics to Igor', confirmations: ok(5) },
+      notes: '### First beta of Albatros\n\n- New ground station stack\n- QOpenHD 3.0\n- Diagnostics to Igor', confirmations: ok(5), pinned: true },
     { id: 's-264', target: 't-264', kind: 'final', n: 0, version: '2.6.4', state: 'out', from: r264rc.id, run: r264.id, commit: r264.commit, at: now - 370 * D, by: 'green',
       notes: '### Fixes\n\n- Zero 3W WiFi card detection\n- Lower latency on the Pi 4', confirmations: ok(4) },
     { id: 's-264rc', target: 't-264', kind: 'rc', n: 1, version: '2.6.4-rc1', state: 'out', from: r264rc.id, run: r264rc.id, commit: r264rc.commit, at: now - 384 * D, by: 'green',
@@ -170,7 +172,7 @@ interface ApiRun { key: string; runId: number | null; workflow: string | null; r
   pinned: boolean; targetId: string | null; assignedBy: 'STAGE' | 'HAND' | 'BRANCH' | 'BASE' | 'NONE'; stageId: string | null; stageVersion: string | null;
   keep: { why: string; n: number | null; until: string | null; stage: string | null }; }
 interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'BUILDING' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
-  fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; }
+  fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean; }
 interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
   dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[]; }
 interface ApiRetention { keepStageRuns: boolean; keepPinnedRuns: boolean; rules: { id: string | null; branch: string; keepCount: number; keepDays: number; enabled: boolean }[]; }
@@ -223,7 +225,7 @@ export class FlowStore {
         state: t.state.toLowerCase() as TargetState, due: t.dueDate ?? undefined, releasedAt: t.releasedAt ? Date.parse(t.releasedAt) : undefined, notes: t.notes, fix: t.fix })));
       this.stages.set(targets.flatMap(t => t.stages.map(s => ({ id: s.id, target: t.id, kind: s.kind.toLowerCase() as StageKind, n: s.number, version: s.version,
         state: s.state.toLowerCase() as StageState, from: s.fromRun ?? '', run: s.buildRun ?? '', commit: (s.commit ?? '').slice(0, 7), at: Date.parse(s.publishedAt ?? s.createdAt),
-        by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined }))));
+        by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined, pinned: !!s.pinned }))));
       this.keepStages.set(retention.keepStageRuns); this.keepPinned.set(retention.keepPinnedRuns);
       this.rules.set(retention.rules.map((r, i) => ({ id: r.id ?? 'k' + i, branch: r.branch, keepCount: r.keepCount, keepDays: r.keepDays, enabled: r.enabled })));
       this.error.set(''); this.loaded.set(true);
@@ -362,7 +364,7 @@ export class FlowStore {
     return this.act(() => this.patchRun(run.id, { target: target ?? undefined }), () => this.rs.call('POST', `/runs/${encodeURIComponent(run.id)}/target`, { targetId: target }));
   }
 
-  /** Cut a stage: Igor builds the commit of [from] again, with the stage version written into the images. Returns the stage and what happens. */
+  /** Cut a stage: Igor builds the images again with the exact packages of [from] (the final one: of the last release candidate), with the stage version written in. Returns the stage and what happens. */
   async cut(t: Target, kind: StageKind, from: Run | undefined, notes: string, overrideReason?: string): Promise<{ id: string; message: string } | null> {
     if (this.live) {
       try {
@@ -379,7 +381,7 @@ export class FlowStore {
     const run: Run = { id: 'run' + number, number, workflow: wf.name, repo: wf.repo, branch: from.branch, commit: from.commit, title: from.title, trigger: 'igor', actor: 'green',
       at: Date.now(), minutes: 0, status: 'running', files: [], version, stage: id };
     const stage: Stage = { id, target: t.id, kind, n, version, state: 'building', from: from.id, run: run.id, commit: from.commit, at: Date.now(), by: 'green', notes,
-      confirmations: DEVICES.map(d => ({ device: d, works: 0, problems: 0 })), overrideReason };
+      confirmations: DEVICES.map(d => ({ device: d, works: 0, problems: 0 })), overrideReason, pinned: true };
     this.runs.update(rs => [run, ...rs]);
     this.stages.update(ss => [...ss, stage]);
     // The demo build takes a few seconds
