@@ -136,6 +136,8 @@ class Stages(private val targets: ReleaseTargetRepository, private val lines: Re
         val m = STAGE.matchEntire(r.version)
         val (base, kind, n) = when {
             m != null && r.channel == Channel.TESTING -> Triple(m.groupValues[1], if (m.groupValues[2].lowercase() == "rc") StageKind.RC else StageKind.BETA, m.groupValues[3].toInt())
+            // Only x.y.z versions are releases with stages; any other stays a version of its own, as before
+            !SEMVER.matches(r.version) -> return
             r.channel == Channel.RELEASE -> Triple(r.version, StageKind.FINAL, 0)
             else -> Triple(r.version, StageKind.RC, 0)
         }

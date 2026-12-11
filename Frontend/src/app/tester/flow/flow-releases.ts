@@ -127,7 +127,13 @@ export class FlowReleases {
     const targets = this.f.targets(), stages = this.f.stages();
     const vs = (a: Target, b: Target) => b.version.localeCompare(a.version, undefined, { numeric: true });
     const busy = (g: { open: Target[] }) => g.open.some(x => x.state === 'development') ? 0 : 1;
-    return this.f.lines().map(line => {
+    // Releases of a line Igor does not know yet still show, under their own heading
+    const known = new Set(this.f.lines().map(l => l.slug));
+    const other = [...new Set(targets.map(x => x.line).filter(l => !known.has(l)))].map(slug => {
+      const own = targets.filter(x => x.line === slug);
+      return { slug, name: slug, status: (own.every(x => x.state === 'released') ? 'stable' : 'development') as LineStatus, branch: own.find(x => x.branch)?.branch ?? '' };
+    });
+    return [...this.f.lines(), ...other].map(line => {
       const own = targets.filter(x => x.line === line.slug), ownStages = stages.filter(s => own.some(x => x.id === s.target));
       return {
         line,

@@ -185,7 +185,8 @@ class FlowTests : ApiTest() {
         val beta = Release("3.0.0-beta4", Channel.TESTING, "ghi", null, "green", status = ReleaseStatus.PUBLISHED)
         val planned = Release("2.6.5", Channel.TESTING, null, null, "green", title = "Fixes", notes = "n", planned = true)
         val nightly = Release("3.0.0-dev.9", Channel.NIGHTLY, null, null, "ci", status = ReleaseStatus.PUBLISHED)
-        releases.saveAll(listOf(old, test, beta, planned, nightly))
+        val odd = Release("2.5.3-evo", Channel.RELEASE, null, null, "green", status = ReleaseStatus.PUBLISHED)
+        releases.saveAll(listOf(old, test, beta, planned, nightly, odd))
         settings.save(settings.findById(1).get().also { it.targetsCreated = false })
         defaults.create()
         val byVersion = targets.findAll().associateBy { it.version }
@@ -202,6 +203,7 @@ class FlowTests : ApiTest() {
         assertEquals(4, all["3.0.0-beta4"]!!.stageNumber)
         assertEquals(ReleaseStatus.DELETED, all["2.6.5"]!!.status)
         assertNull(all["3.0.0-dev.9"]!!.targetId)
+        assertNull(all["2.5.3-evo"]!!.targetId)
         // Not again
         targets.deleteAll()
         defaults.create()
