@@ -65,6 +65,8 @@ class FlowTests : ApiTest() {
         assertEquals("BRANCH", r12["assignedBy"].asText())
         assertEquals("3.0.0-dev.12", r12["version"].asText())
         assertEquals(1, r12["files"].size())
+        // An upload has no workflow that builds images, so no package list is expected
+        assertTrue(r12["packages"].isNull)
 
         // The final version needs a release candidate
         assertEquals(409, cut(t, "FINAL").first)

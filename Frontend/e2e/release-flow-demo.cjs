@@ -35,6 +35,18 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.locator('.f-targets > li',{hasText:'Albatros'}).getByRole('link',{name:/Cut 3.0.0-rc1/}).click();
  ok(await p.locator('.f-cut h2',{hasText:'3.0.0-rc1'}).isVisible(),kind+' cut dialog for rc1');
  await shot('cut-rc');
+ // A run without a package list: the images would get the newest packages, so Igor asks why
+ ok(await p.getByLabel(/newest packages anyway/).count()===0,kind+' no reason asked for a run with a package list');
+ const older=p.getByRole('button',{name:/Older runs/}); if(await older.count()) await older.click();
+ const bare=p.locator('.f-pickrun label',{hasText:'no package list'}).first();
+ ok(await bare.count()===1,kind+' a run without a package list is marked');
+ await bare.locator('input').check();
+ ok(await p.locator('.f-cut .f-amber',{hasText:'no package list of this run'}).waitFor({timeout:2000}).then(()=>true,()=>false),kind+' warns that the packages are not the run\'s');
+ await p.getByLabel(/newest packages anyway/).waitFor({timeout:2000}).catch(()=>{}); ok(await p.getByRole('button',{name:'Build 3.0.0-rc1'}).isDisabled(),kind+' no list blocks without reason');
+ await p.getByLabel(/newest packages anyway/).fill('Pi 5 fix only'); ok(await p.getByRole('button',{name:'Build 3.0.0-rc1'}).isEnabled(),kind+' a reason unblocks it');
+ await shot('cut-no-packages');
+ await p.locator('.f-pickrun input').first().check();
+ ok(await p.getByLabel(/newest packages anyway/).waitFor({state:'detached',timeout:2000}).then(()=>true,()=>false),kind+' back on a run with a list');
  await p.getByRole('button',{name:'Build 3.0.0-rc1'}).click();
  ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-badge',{hasText:'being built'}).waitFor({timeout:2000}).then(()=>true,()=>false),kind+' rc1 being built');
  await p.waitForTimeout(3000);

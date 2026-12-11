@@ -26,6 +26,8 @@ export interface Run {
   failedJob?: string;
   /** On GitHub */
   url?: string;
+  /** Image runs: whether Igor has their exact package list (image-manifest); false means a stage cut from it gets the newest packages */
+  packages?: boolean;
 }
 export interface Confirmation { device: string; works: number; problems: number; ready?: boolean; }
 export interface Stage {
@@ -91,7 +93,7 @@ function example(now: number) {
     const version = r.version ?? `${base}-dev.${number}`;
     const run: Run = { id: 'run' + number, number, workflow: wf.name, repo: wf.repo, branch: r.branch, commit, title, trigger: r.trigger ?? 'push', actor: r.actor ?? actor,
       at: r.at, minutes: r.minutes ?? 38 + (number % 9), status, files: status === 'ok' ? files(version, wf.id === 'images-3' ? DEVICES : ['raspberry-pi-2-4', 'x86', 'zero3w']) : [], version,
-      pinned: r.pinned, stage: r.stage, base: r.base, failedJob: status === 'failed' ? (r.failedJob ?? 'build (rock5b)') : undefined };
+      pinned: r.pinned, stage: r.stage, base: r.base, packages: r.packages ?? status === 'ok', failedJob: status === 'failed' ? (r.failedJob ?? 'build (rock5b)') : undefined };
     runs.push(run); return run;
   };
   add({ branch: 'dev-release', at: now - 6 * 60_000, c: 0, status: 'running', minutes: 0 });
@@ -101,7 +103,7 @@ function example(now: number) {
   const beta2run = add({ branch: 'dev-release', at: now - 26 * H, c: 3, trigger: 'igor', actor: 'green', version: '3.0.0-beta2', stage: 's-b2' });
   const beta2from = add({ branch: 'dev-release', at: now - 30 * H, c: 3 });
   add({ branch: 'master', at: now - 2 * D, c: 6 });
-  add({ branch: 'feature/mesh', base: 'dev-release', at: now - 3 * D, c: 1, trigger: 'manual', actor: 'consti', pinned: true });
+  add({ branch: 'feature/mesh', base: 'dev-release', at: now - 3 * D, c: 1, trigger: 'manual', actor: 'consti', pinned: true, packages: false });
   add({ branch: 'dev-release', at: now - 3.5 * D, c: 4 });
   add({ branch: 'dev-release', at: now - 4 * D, c: 5, status: 'cancelled' });
   add({ branch: 'feature/mesh', base: 'dev-release', at: now - 6 * D, c: 7 });
@@ -170,7 +172,7 @@ interface ApiRun { key: string; runId: number | null; workflow: string | null; r
   sha: string | null; event: string | null; actor: string | null; status: string; conclusion: string | null; url: string | null; createdAt: string; updatedAt: string;
   product: string; version: string | null; releaseId: string | null; files: { id: string; device: string | null; filename: string; size: number; trashed: boolean }[];
   pinned: boolean; targetId: string | null; assignedBy: 'STAGE' | 'HAND' | 'BRANCH' | 'BASE' | 'NONE'; stageId: string | null; stageVersion: string | null;
-  keep: { why: string; n: number | null; until: string | null; stage: string | null }; }
+  keep: { why: string; n: number | null; until: string | null; stage: string | null }; packages?: boolean | null; }
 interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'BUILDING' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
   fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean; }
 interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
@@ -236,7 +238,7 @@ export class FlowStore {
     return { id: r.key, number: r.runId ?? NaN, workflow: r.workflow ?? this.ts.l('Upload', 'Upload'), repo: r.repo ?? '', branch: r.branch ?? '', commit: (r.sha ?? '').slice(0, 7),
       title: r.title, trigger: !r.event ? 'upload' : r.event === 'push' ? 'push' : r.event.startsWith('pull_request') ? 'pr' : r.stageId ? 'igor' : 'manual', actor: r.actor ?? '',
       at: created, minutes: status === 'running' || status === 'queued' ? 0 : Math.max(0, Math.round((Date.parse(r.updatedAt) - created) / 60_000)), status,
-      files: r.files.filter(f => !f.trashed).map(f => ({ device: f.device ?? '', file: f.filename, size: f.size })), version: r.version ?? '', pinned: r.pinned,
+      files: r.files.filter(f => !f.trashed).map(f => ({ device: f.device ?? '', file: f.filename, size: f.size })), version: r.version ?? '', pinned: r.pinned, packages: r.packages ?? undefined,
       base: r.base ?? undefined, target: r.assignedBy === 'HAND' ? r.targetId ?? undefined : undefined, stage: r.stageId ?? undefined, url: r.url ?? undefined };
   }
   private toKeep(k: ApiRun['keep']): Keep {

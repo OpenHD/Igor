@@ -33,7 +33,9 @@ data class RunView(
     val version: String?, val releaseId: UUID?, val files: List<RunFileView>, val pinned: Boolean,
     val targetId: UUID?, val assignedBy: AssignedBy,
     /** The stage it built, if Igor started it for one */
-    val stageId: UUID?, val stageVersion: String?, val keep: Keep
+    val stageId: UUID?, val stageVersion: String?, val keep: Keep,
+    /** Whether Igor has its package list (image-manifest); null if its workflow builds no images */
+    val packages: Boolean? = null
 )
 data class RetentionRuleView(val id: UUID?, val branch: String, val keepCount: Int, val keepDays: Int, val enabled: Boolean)
 data class RetentionView(val keepStageRuns: Boolean, val keepPinnedRuns: Boolean, val rules: List<RetentionRuleView>)
@@ -54,7 +56,8 @@ class RunService(
     private val marks: RunMarkRepository,
     private val rules: RunRetentionRuleRepository,
     private val settings: ReleaseSettingsRepository,
-    private val catalog: CatalogService
+    private val catalog: CatalogService,
+    private val manifests: RunManifestRepository
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
@@ -90,6 +93,7 @@ class RunService(
         val stages = releases.findByStatusNotOrderByCreatedAtDesc(ReleaseStatus.DELETED).filter { it.stage != null }
         val markOf = marks.findAll().associateBy { it.runKey }
         val keep = keep(raws, stages, markOf)
+        val listed = manifests.runIds().toSet()
         return raws.map { r ->
             val w = r.run?.let { wf[it.workflowId] }
             val built = stages.firstOrNull { s -> (r.run?.releaseId == s.id) || r.files.any { it.release.id == s.id } }
@@ -107,7 +111,8 @@ class RunService(
                 r.run?.conclusion ?: (if (r.files.isNotEmpty()) "success" else null), r.run?.url ?: c?.buildUrl, r.createdAt,
                 r.run?.updatedAt ?: r.createdAt, productOf, c?.version, c?.id,
                 r.files.map { RunFileView(it.id!!, it.device, it.filename, it.size, it.trashedAt != null) }, mark?.pinned == true,
-                target?.id, if (target == null) AssignedBy.NONE else by, built?.id, built?.version, keep[r.key] ?: Keep(KeepReason.NOTHING))
+                target?.id, if (target == null) AssignedBy.NONE else by, built?.id, built?.version, keep[r.key] ?: Keep(KeepReason.NOTHING),
+                if (w?.buildsImages == true) r.run!!.runId in listed else null)
         }.filter { product == null || it.product == product }.take(limit)
     }
 

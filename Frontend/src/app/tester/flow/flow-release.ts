@@ -51,6 +51,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
                   <label [class.f-chosen]="r.id === from()?.id"><input type="radio" name="from" [checked]="r.id === from()?.id" (change)="pickFrom(r.id)" />
                     <span><strong>@if (r.number) { #{{ r.number }} }{{ r.title }}</strong><small><span class="a-mono">{{ r.commit }}</span>@if (r.branch !== x.branch) { · <span class="a-mono">{{ r.branch }}</span> } · {{ ago(r.at) }} · {{ r.actor }}
                       @if (lastStage(); as ls) { @if (commitsSince(r) >= 0) { · {{ commitsSince(r) }} {{ t.l('commits since', 'Commits seit') }} {{ ls.version }} } }
+                      @if (r.packages === false) { · <span class="f-amber" [title]="t.l('Igor has no package list of this run', 'Igor hat keine Stückliste dieses Laufs')"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ t.l('no package list', 'keine Stückliste') }}</span> }
                       @if (f.devRun().get(r.branch)?.id === r.id) { · <i class="bi bi-broadcast" aria-hidden="true"></i> {{ t.l('testers on development have it', 'Tester auf Entwicklung haben ihn') }} }</small></span></label>
                 } @empty { <p class="t-quiet">{{ t.l('No successful run on', 'Kein erfolgreicher Lauf auf') }} <span class="a-mono">{{ x.branch }}</span>. <a class="t-textlink" routerLink="/test/team/releases/runs">{{ t.l('Start one', 'Einen starten') }}</a></p> }
                 @if (candidates().length > 5 && !showAll()) { <button type="button" class="t-textlink" (click)="showAll.set(true)">{{ t.l('Older runs', 'Ältere Läufe') }} ({{ candidates().length - 5 }})</button> }
@@ -69,10 +70,13 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
                         {{ c.works }}× {{ t.l('works', 'läuft') }}@if (c.problems) { · {{ c.problems }} {{ t.l('problem', 'Problem') }} }</td></tr>
                     }
                   </tbody></table>
-                  @if (!gateOk()) { <label>{{ t.l('Not every device is confirmed. Why release anyway?', 'Nicht jedes Gerät ist bestätigt. Warum trotzdem veröffentlichen?') }}<input [value]="reason()" (input)="reason.set($any($event.target).value)" required /></label> }
                 </div>
               } @else { <p class="t-error">{{ t.l('A final version is built from a release candidate. Cut one first.', 'Eine finale Version wird aus einem Release-Kandidaten gebaut. Zuerst einen schneiden.') }}</p> }
             }
+            @if (noPackages()) { <p class="f-amber"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ k === 'final'
+              ? t.l('The release candidate was built without a package list, so the final version gets the newest OpenHD packages, not the tested ones.', 'Der Release-Kandidat wurde ohne Stückliste gebaut, die finale Version bekommt also die neuesten OpenHD-Pakete, nicht die getesteten.')
+              : t.l('Igor has no package list of this run, so the images get the newest OpenHD packages, not the ones of the run.', 'Igor hat keine Stückliste dieses Laufs, die Images bekommen also die neuesten OpenHD-Pakete, nicht die des Laufs.') }}</p> }
+            @if (needsReason()) { <label>{{ reasonLabel() }}<input [value]="reason()" (input)="reason.set($any($event.target).value)" required maxlength="500" /></label> }
             <label>{{ k === 'final' ? t.l('Release text (for everyone)', 'Release-Text (für alle)') : t.l('What is new in it (for testers)', 'Was ist neu (für Tester)') }}
               <textarea class="a-mono f-editor" rows="12" [value]="notes()" (input)="notes.set($any($event.target).value)"></textarea>
               <small>{{ k === 'final' ? t.l('From the text of the release, plus all stages.', 'Aus dem Text des Releases und allen Stufen.') : t.l('Suggested from the pull requests since the last stage.', 'Vorschlag aus den Pull Requests seit der letzten Stufe.') }}</small></label>
@@ -186,10 +190,19 @@ export class FlowRelease {
   /** Writing when there is no text yet, else the text as it will look */
   readonly editing = linkedSignal(() => !(this.target()?.notes ?? '').trim());
   readonly drafting = signal(false); readonly sources = signal('');
+  /** The stage would not get the tested packages: Igor has no package list of its run (the final version: the release candidate was built without one) */
+  readonly noPackages = computed(() => this.cutKind() === 'final' ? this.rc()?.pinned === false : this.from()?.packages === false);
+  readonly needsReason = computed(() => this.noPackages() || (this.cutKind() === 'final' && !!this.rc() && !this.gateOk()));
+  readonly reasonLabel = computed(() => {
+    const gate = this.cutKind() === 'final' && !this.gateOk();
+    if (gate && this.noPackages()) return this.t.l('Not every device is confirmed, and the packages are not the tested ones. Why release anyway?', 'Nicht jedes Gerät ist bestätigt, und die Pakete sind nicht die getesteten. Warum trotzdem veröffentlichen?');
+    if (gate) return this.t.l('Not every device is confirmed. Why release anyway?', 'Nicht jedes Gerät ist bestätigt. Warum trotzdem veröffentlichen?');
+    return this.t.l('Why build it with the newest packages anyway?', 'Warum trotzdem mit den neuesten Paketen bauen?');
+  });
   readonly ready = computed(() => {
     const k = this.cutKind(); if (!k) return false;
-    if (k === 'final') return !!this.rc() && (this.gateOk() || !!this.reason().trim());
-    return !!this.from();
+    if (k === 'final' ? !this.rc() : !this.from()) return false;
+    return !this.needsReason() || !!this.reason().trim();
   });
 
   constructor() {
@@ -264,7 +277,7 @@ export class FlowRelease {
     e.preventDefault();
     const x = this.target(), k = this.cutKind(); if (!x || !k || !this.ready()) return;
     const src = k === 'final' ? this.f.run(this.rc()!.from) ?? this.from() : this.from();
-    const s = await this.f.cut(x, k, src, this.notes(), k === 'final' && !this.gateOk() ? this.reason().trim() : undefined);
+    const s = await this.f.cut(x, k, src, this.notes(), this.needsReason() ? this.reason().trim() : undefined);
     if (!s) return;
     this.reason.set(''); this.told.set(s.message);
     void this.router.navigate([], { relativeTo: this.route, queryParams: { stage: s.id } });

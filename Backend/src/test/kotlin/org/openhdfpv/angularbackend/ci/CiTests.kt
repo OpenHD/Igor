@@ -222,6 +222,10 @@ class CiTests : ApiTest() {
         assertEquals("openhd-x20=1:4.2.366", packages["images"]["x20"].single().asText())
         assertEquals(404, send("GET", "/api/runs/101/packages", gh).first)
         assertEquals(403, send("GET", "/api/runs/100/packages", user).first)
+        // The run list says which runs have their package list, so a cut without one asks for a reason
+        val runs = send("GET", "/api/runs", gh).second.associateBy { it["key"].asText() }
+        assertTrue(runs.getValue("100")["packages"].asBoolean())
+        assertTrue(!runs.getValue("101")["packages"].asBoolean())
     }
 
     @Test

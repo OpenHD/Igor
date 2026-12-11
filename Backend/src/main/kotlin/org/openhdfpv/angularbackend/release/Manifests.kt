@@ -31,7 +31,10 @@ class RunManifest(
     @Column(nullable = false) var fetchedAt: Instant = Instant.now()
 )
 
-interface RunManifestRepository : JpaRepository<RunManifest, Long>
+interface RunManifestRepository : JpaRepository<RunManifest, Long> {
+    @org.springframework.data.jpa.repository.Query("select m.runId from RunManifest m")
+    fun runIds(): List<Long>
+}
 
 /** What Igor shows of a package list */
 data class ManifestView(val runId: Long, val version: String, val imagebuilderCommit: String, val images: Map<String, List<String>>)
