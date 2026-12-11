@@ -40,7 +40,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.waitForTimeout(3000);
  ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-badge',{hasText:'with testers'}).isVisible(),kind+' rc1 with testers');
  await p.locator('.f-head').getByRole('link',{name:/Release 3.0.0/}).click();
- ok(await p.locator('.f-same').isVisible(),kind+' final from the rc commit');
+ ok(await p.locator('.f-same').waitFor({timeout:3000}).then(()=>true,()=>false),kind+' final from the rc commit');
  ok(await p.getByRole('button',{name:'Build 3.0.0'}).isDisabled(),kind+' gate blocks without reason');
  await p.getByLabel(/Why release anyway/).fill('Rock 5B is checked by Raphael'); await shot('cut-final');
  await p.getByRole('button',{name:'Build 3.0.0'}).click(); await p.waitForTimeout(3000);
