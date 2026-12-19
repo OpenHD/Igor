@@ -34,17 +34,13 @@ import { ReleaseStore } from './release-store';
             </ul>
           }
           @if (!app.configured || setup()) {
-            <form class="i-setup" (submit)="save($event, id.value, key.value, secret.value)" autocomplete="off">
-              <p class="t-quiet">{{ t.l('From the app settings on GitHub (Settings → Developer settings → GitHub Apps → the app). Key and secret are stored encrypted and never shown again.', 'Aus den App-Einstellungen auf GitHub (Settings → Developer settings → GitHub Apps → die App). Key und Secret werden verschlüsselt gespeichert und nie wieder angezeigt.') }}</p>
+            <form class="i-setup" (submit)="save($event, id.value, key.value)" autocomplete="off">
+              <p class="t-quiet">{{ t.l('From the app settings on GitHub (Settings → Developer settings → GitHub Apps → the app). The key is stored encrypted and never shown again.', 'Aus den App-Einstellungen auf GitHub (Settings → Developer settings → GitHub Apps → die App). Der Key wird verschlüsselt gespeichert und nie wieder angezeigt.') }}</p>
               <label>App ID<input #id class="a-mono" [value]="app.appId" inputmode="numeric" required /></label>
               <label>{{ t.l('Private key (.pem)', 'Private Key (.pem)') }}
                 <textarea #key class="a-mono" rows="3" [placeholder]="app.keyStored ? t.l('stored – leave empty to keep it', 'hinterlegt – leer lassen, um ihn zu behalten') : '-----BEGIN RSA PRIVATE KEY-----'"></textarea></label>
               <input type="file" accept=".pem" (change)="readKey($event, key)" [attr.aria-label]="t.l('Load .pem file', '.pem-Datei laden')" />
-              <label>{{ t.l('Webhook secret', 'Webhook-Secret') }}
-                <span class="i-row"><input #secret class="a-mono" type="password" [placeholder]="app.secretStored ? t.l('stored – leave empty to keep it', 'hinterlegt – leer lassen, um es zu behalten') : ''" autocomplete="new-password" />
-                  <button type="button" class="t-btn t-second" (click)="makeSecret(secret)">{{ t.l('Make one', 'Erzeugen') }}</button></span></label>
-              @if (made()) { <p class="i-made" role="status">{{ t.l('Enter the same secret in the app settings on GitHub, with this webhook URL:', 'Dasselbe Secret in den App-Einstellungen auf GitHub eintragen, mit dieser Webhook-URL:') }}<br /><code>{{ app.webhookUrl }}</code></p> }
-              <p class="t-quiet">{{ t.l('Webhook URL:', 'Webhook-URL:') }} <code>{{ app.webhookUrl }}</code> · {{ t.l('Events: Workflow run, Push, Repository; permissions: Actions read & write, Contents read.', 'Events: Workflow run, Push, Repository; Rechte: Actions lesen & schreiben, Contents lesen.') }}</p>
+              <p class="t-quiet">{{ t.l('Under Webhook tick Active and enter', 'Unter Webhook „Active“ anhaken und eintragen:') }} <code>{{ app.webhookUrl }}</code>. {{ t.l('Igor sets the secret itself afterwards. Events: Workflow run, Push, Repository; permissions: Actions read & write, Contents read.', 'Das Secret setzt Igor danach selbst. Events: Workflow run, Push, Repository; Rechte: Actions lesen & schreiben, Contents lesen.') }}</p>
               <div class="a-buttons">@if (app.configured) { <button type="button" class="t-btn t-second" (click)="setup.set(false)">{{ t.l('Cancel', 'Abbrechen') }}</button> }
                 <button type="submit" class="t-btn t-primary" [disabled]="s.busy() || (s.live && !a.isOwner())">{{ t.l('Save', 'Speichern') }}</button></div>
               @if (s.live && !a.isOwner()) { <small class="t-no">{{ t.l('Only owners can change this.', 'Das dürfen nur Owner ändern.') }}</small> }
@@ -52,6 +48,10 @@ import { ReleaseStore } from './release-store';
           } @else {
             <p class="t-quiet">{{ t.l('Sign-in with GitHub:', 'Anmeldung mit GitHub:') }} <a class="t-textlink" routerLink="/test/admin/github">{{ t.l('who may sign in, who becomes admin', 'wer sich anmelden darf, wer Admin wird') }}</a>
               · <button type="button" class="t-textlink i-link" (click)="setup.set(true)">{{ t.l('Change app access', 'App-Zugang ändern') }}</button></p>
+            @if (!s.live || a.isOwner()) {
+              <p class="t-quiet"><button type="button" class="t-btn" [class]="app.secretStored ? 't-second' : 't-primary'" [disabled]="s.busy()" (click)="s.setUpWebhook()"><i class="bi bi-broadcast" aria-hidden="true"></i> {{ app.secretStored ? t.l('Set up webhook again', 'Webhook neu einrichten') : t.l('Set up webhook', 'Webhook einrichten') }}</button>
+                {{ t.l('Igor makes a secret and enters it at GitHub with its address. Nothing to copy.', 'Igor erzeugt ein Secret und trägt es mit seiner Adresse bei GitHub ein. Nichts zu kopieren.') }}</p>
+            }
           }
         </section>
       } @else if (!s.error()) { <p class="t-quiet">{{ t.l('Loading …', 'Lade …') }}</p> }
@@ -138,7 +138,7 @@ import { ReleaseStore } from './release-store';
 })
 export class AdminIntegrations {
   readonly t = inject(TesterStore); readonly s = inject(IntegrationsStore); readonly r = inject(ReleaseStore); readonly a = inject(AdminStore);
-  readonly allOthers = signal(false); readonly find = signal(''); readonly setup = signal(false); readonly made = signal('');
+  readonly allOthers = signal(false); readonly find = signal(''); readonly setup = signal(false);
   readonly filter = signal<'all' | 'problems' | 'published'>('all');
   readonly filters = [
     { id: 'all' as const, label: { en: 'All', de: 'Alle' } },
@@ -164,12 +164,8 @@ export class AdminIntegrations {
     const f = (event.target as HTMLInputElement).files?.[0]; if (!f) return;
     void f.text().then(text => { into.value = text; });
   }
-  makeSecret(into: HTMLInputElement): void {
-    const bytes = crypto.getRandomValues(new Uint8Array(24));
-    into.value = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''); into.type = 'text'; this.made.set(into.value);
-  }
-  async save(event: Event, id: string, key: string, secret: string): Promise<void> {
+  async save(event: Event, id: string, key: string): Promise<void> {
     event.preventDefault();
-    if (await this.s.saveApp(id.trim(), key.trim(), secret.trim())) { this.setup.set(false); this.made.set(''); }
+    if (await this.s.saveApp(id.trim(), key.trim())) this.setup.set(false);
   }
 }

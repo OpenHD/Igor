@@ -88,7 +88,7 @@ class SecurityConfig(
                     .hasAnyAuthority("ADMIN", "OWNER")
                     .requestMatchers("/api/ci/**").hasAuthority(CiTokenFilter.AUTHORITY)
                     // Decides who becomes admin: owners only
-                    .requestMatchers("/api/github-settings", "/api/github-settings/**", "/api/integrations/app").hasAuthority("OWNER")
+                    .requestMatchers("/api/github-settings", "/api/github-settings/**", "/api/integrations/app", "/api/integrations/app/**").hasAuthority("OWNER")
                     // Signed by GitHub with the webhook secret
                     .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/github/webhook").permitAll()
                     // Which modules are on: the pages need it before signing in; switching them is for owners

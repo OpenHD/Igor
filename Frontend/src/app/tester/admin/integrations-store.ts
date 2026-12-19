@@ -152,11 +152,17 @@ export class IntegrationsStore {
     const o = await this.run(() => this.call<{ app: AppStatus; repos: Repo[] }>('POST', '/sync'));
     if (o) { this.app.set(o.app); this.repos.set(o.repos); void this.r.load(); }
   }
-  async saveApp(appId: string, privateKey: string, webhookSecret: string): Promise<boolean> {
+  async saveApp(appId: string, privateKey: string): Promise<boolean> {
     if (!this.live) return true;
-    const o = await this.run(() => this.call<{ app: AppStatus; repos: Repo[] }>('PUT', '/app', { appId, privateKey: privateKey || null, webhookSecret: webhookSecret || null }));
+    const o = await this.run(() => this.call<{ app: AppStatus; repos: Repo[] }>('PUT', '/app', { appId, privateKey: privateKey || null }));
     if (o) { this.app.set(o.app); this.repos.set(o.repos); }
     return !!o;
+  }
+
+  async setUpWebhook(): Promise<void> {
+    if (!this.live) return;
+    const o = await this.run(() => this.call<{ app: AppStatus; repos: Repo[] }>('POST', '/app/webhook'));
+    if (o) { this.app.set(o.app); this.repos.set(o.repos); }
   }
 
   // One repository
@@ -249,7 +255,7 @@ export class IntegrationsStore {
       { id: 'key', ok: a.keyStored, label: x('Private key stored', 'Private Key hinterlegt'),
         detail: a.keyStored ? x('Igor acts as the app, no admin needs to be signed in', 'Igor handelt als App, kein Admin muss angemeldet sein') : x('Generate one in the app settings on GitHub', 'In den App-Einstellungen auf GitHub erzeugen') },
       { id: 'webhook', ok: a.secretStored && seen != null && seen < 7 * 86_400_000, label: x('Webhooks arrive', 'Webhooks kommen an'),
-        detail: !a.secretStored ? x('Webhook secret missing', 'Webhook-Secret fehlt') : seen == null ? x(`None yet. In the app settings: URL ${a.webhookUrl}, the same secret`, `Noch keiner. In den App-Einstellungen: URL ${a.webhookUrl}, dasselbe Secret`)
+        detail: !a.secretStored ? x('Webhook secret missing', 'Webhook-Secret fehlt') : seen == null ? x('None yet. In the app settings on GitHub, Active must be ticked under Webhook', 'Noch keiner. In den App-Einstellungen auf GitHub muss unter Webhook „Active“ angehakt sein')
           : x(`last one ${when} ago (${a.lastWebhookEvent}); Igor also checks every 10 minutes`, `zuletzt vor ${when} (${a.lastWebhookEvent}); Igor sieht außerdem alle 10 Minuten nach`) },
       { id: 'actions', ok: p['actions'] === 'write', label: x('May start workflows', 'Darf Workflows starten'), detail: x(`Actions: ${p['actions'] ?? 'none'} (needs write)`, `Actions: ${p['actions'] ?? 'keine'} (braucht write)`) },
       { id: 'events', ok: a.events.includes('workflow_run'), label: x('Hears about runs', 'Erfährt von Läufen'),

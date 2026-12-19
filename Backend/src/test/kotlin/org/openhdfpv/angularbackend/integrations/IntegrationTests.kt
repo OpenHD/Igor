@@ -89,6 +89,8 @@ class IntegrationTests : ApiTest() {
                         if (!appJwt(auth)) return@createContext reply(x, 401, """{"message":"A JSON web token could not be decoded"}""")
                         when (path) {
                             "/app" -> reply(x, 200, """{"slug":"openhd-igor","name":"Igor","html_url":"https://github.com/apps/openhd-igor","permissions":{"actions":"write","contents":"read"},"events":["workflow_run"]}""")
+                            "/app/hook/config" -> if (hookRefused) reply(x, 404, """{"message":"Not Found"}""") else {
+                                hookConfig = x.requestMethod + " " + String(x.requestBody.readAllBytes()); reply(x, 200, "{}") }
                             "/app/installations" -> reply(x, 200, """[{"id":5,"account":{"login":"OpenHD"},"repository_selection":"all","html_url":"https://github.com/organizations/OpenHD/settings/installations/5",
                                 "permissions":{"actions":"write","contents":"read","metadata":"read"},"events":["workflow_run","push"]}]""")
                             "/app/installations/5/access_tokens" -> reply(x, 201, """{"token":"inst-token","expires_at":"2099-01-01T00:00:00Z"}""")
@@ -117,6 +119,8 @@ class IntegrationTests : ApiTest() {
         /** GitHub fails to hand out build.yml */
         @Volatile private var unreadable = false
         @Volatile private var builderId = 11L
+        @Volatile private var hookConfig = ""
+        @Volatile private var hookRefused = false
 
         @JvmStatic @DynamicPropertySource
         fun github(r: DynamicPropertyRegistry) {
@@ -161,7 +165,7 @@ class IntegrationTests : ApiTest() {
     private fun clean() {
         rules.deleteAll(); events.deleteAll(); repos.deleteAll(); runs.deleteAll(); requests.deleteAll(); workflows.deleteAll(); appRows.deleteAll()
         settings.save(settings.findById(1).orElseGet { org.openhdfpv.angularbackend.ci.ReleaseSettings() }.also { it.reposAdopted = false; it.noteRepos = "" })
-        dispatched.clear(); app.forget(); unreadable = false; builderId = 11
+        dispatched.clear(); app.forget(); unreadable = false; builderId = 11; hookConfig = ""; hookRefused = false
     }
 
     @BeforeEach fun setup() { wipe.all(); clean(); storage("main", "PRIMARY") }
@@ -262,6 +266,25 @@ class IntegrationTests : ApiTest() {
         // The same state again adds nothing
         assertEquals(202, hook("workflow_run", run))
         assertEquals(1, send("GET", "/api/integrations/activity", admin).second.count { it["kind"].asText() == "run-failed" })
+    }
+
+    @Test
+    fun `Igor sets up the webhook at GitHub itself`() {
+        val owner = tokenOf("webhook-owner", org.openhdfpv.angularbackend.user.Role.OWNER)
+        assertEquals(403, send("POST", "/api/integrations/app/webhook", admin).first)
+        val ping = """{"zen":"x"}"""
+        assertEquals(200, send("POST", "/api/integrations/app/webhook", owner).first)
+        val sent = json.readTree(hookConfig.removePrefix("PATCH "))
+        assertEquals("https://igor.test/api/github/webhook", sent["url"].asText())
+        assertEquals("json", sent["content_type"].asText())
+        val secret = sent["secret"].asText()
+        assertEquals(64, secret.length)
+        assertEquals(202, hook("ping", ping, secret))
+        assertEquals(401, hook("ping", ping))
+        // GitHub refuses: the secret in use stays
+        hookRefused = true
+        assertEquals(502, send("POST", "/api/integrations/app/webhook", owner).first)
+        assertEquals(202, hook("ping", ping, secret))
     }
 
     private fun ci(token: String, method: String, path: String, body: String? = null) = send(method, path, token, body)

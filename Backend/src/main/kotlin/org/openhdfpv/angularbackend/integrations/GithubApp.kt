@@ -17,6 +17,7 @@ import tools.jackson.databind.JsonNode
 import java.io.ByteArrayOutputStream
 import java.security.KeyFactory
 import java.security.PrivateKey
+import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Instant
@@ -79,6 +80,22 @@ class GithubApp(
         input.webhookSecret?.trim()?.takeIf { it.isNotBlank() }?.let { s.webhookSecret = box.seal(it) }
         repo.save(s)
         synchronized(this) { cached = null; installation = null }
+    }
+
+    /** Igor makes the secret and tells GitHub, so nobody has to see or copy it */
+    @Transactional
+    fun setUpWebhook(url: String) {
+        if (!configured) throw ResponseStatusException(HttpStatus.CONFLICT, "The GitHub App is not set up yet")
+        if (!url.startsWith("https://")) throw ResponseStatusException(HttpStatus.CONFLICT, "GitHub needs an https address for Igor (IGOR_PUBLIC_URL)")
+        val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val s = stored() ?: GithubAppSettings(appId = appId)
+        s.webhookSecret = box.seal(secret)
+        repo.saveAndFlush(s)
+        // Refused: the transaction ends and the old secret stays
+        try { github.patch("/app/hook/config", jwt(), mapOf("url" to url, "content_type" to "json", "insecure_ssl" to "0", "secret" to secret)) }
+        catch (e: GithubApi.Failed) {
+            throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "GitHub did not take the webhook (${e.message}). In the app settings on GitHub, Active must be ticked under Webhook.")
+        }
     }
 
     @Transactional
