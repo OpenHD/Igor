@@ -103,6 +103,8 @@ class ReleaseFile(
     @Column(columnDefinition = "bigint default 0 not null") var downloads: Long = 0,
     /** Running multipart upload */
     var uploadId: String? = null,
+    /** Arrived in parts that storage checked one by one: not read again when it is published */
+    @Column(columnDefinition = "boolean default false not null") var checkedParts: Boolean = false,
     @Column(length = 500) var message: String? = null,
     var createdAt: Instant? = Instant.now(),
     @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null

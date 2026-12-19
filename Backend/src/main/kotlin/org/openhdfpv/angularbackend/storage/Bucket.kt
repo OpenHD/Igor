@@ -10,6 +10,7 @@ import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.S3Configuration
+import software.amazon.awssdk.services.s3.model.ChecksumAlgorithm
 import software.amazon.awssdk.services.s3.model.ChecksumMode
 import software.amazon.awssdk.services.s3.model.CompletedPart
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
@@ -23,6 +24,9 @@ import java.time.Instant
 import java.util.Base64
 import java.util.HexFormat
 
+/** A part as it was uploaded: what storage answered (ETag), and its checksum */
+data class StoredPart(val etag: String = "", val sha256: String = "")
+
 data class ObjectInfo(val key: String, val size: Long, val modified: Instant)
 
 /** One bucket of a StorageLocation. Keys are relative to the prefix of the location. */
@@ -33,6 +37,10 @@ interface Bucket {
     fun createIfMissing()
     /** Signed permission to upload exactly the file with this size and checksum */
     fun presignPut(key: String, size: Long, sha256: String): Upload
+    /** For files in parts with a checksum each: storage refuses a part that arrives damaged */
+    fun startCheckedParts(key: String): String
+    fun presignPart(key: String, uploadId: String, number: Int, size: Long, sha256: String): Upload
+    fun finishCheckedParts(key: String, uploadId: String, parts: List<StoredPart>)
     /** What is really stored; null if there is nothing */
     fun inspect(key: String): StoredFile?
     /** Size, null if there is nothing */
@@ -91,13 +99,35 @@ class S3Bucket(location: StorageLocation, secret: String) : Bucket {
         val signed = presigner.presignPutObject { p ->
             p.signatureDuration(Duration.ofHours(1)).putObjectRequest {
                 it.bucket(bucket).key(full(key)).contentLength(size)
-                    .checksumSHA256(Base64.getEncoder().encodeToString(HexFormat.of().parseHex(sha256)))
+                    .checksumSHA256(base64(sha256))
             }
         }
-        val headers = signed.signedHeaders()
-            .filterKeys { !it.equals("host", true) && !it.equals("content-length", true) }
-            .mapValues { it.value.joinToString(",") }
-        return Upload(signed.url().toString(), headers)
+        return Upload(signed.url().toString(), headers(signed.signedHeaders()))
+    }
+
+    private fun base64(sha256: String) = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(sha256))
+    private fun headers(signed: Map<String, List<String>>) = signed
+        .filterKeys { !it.equals("host", true) && !it.equals("content-length", true) }
+        .mapValues { it.value.joinToString(",") }
+
+    override fun startCheckedParts(key: String): String =
+        client.createMultipartUpload { it.bucket(bucket).key(full(key)).checksumAlgorithm(ChecksumAlgorithm.SHA256) }.uploadId()
+
+    override fun presignPart(key: String, uploadId: String, number: Int, size: Long, sha256: String): Upload {
+        val signed = presigner.presignUploadPart { p ->
+            p.signatureDuration(Duration.ofHours(1)).uploadPartRequest {
+                it.bucket(bucket).key(full(key)).uploadId(uploadId).partNumber(number).contentLength(size).checksumSHA256(base64(sha256))
+            }
+        }
+        return Upload(signed.url().toString(), headers(signed.signedHeaders()))
+    }
+
+    override fun finishCheckedParts(key: String, uploadId: String, parts: List<StoredPart>) {
+        client.completeMultipartUpload {
+            it.bucket(bucket).key(full(key)).uploadId(uploadId).multipartUpload { m ->
+                m.parts(parts.mapIndexed { i, p -> CompletedPart.builder().partNumber(i + 1).eTag(p.etag).checksumSHA256(base64(p.sha256)).build() })
+            }
+        }
     }
 
     private fun <T> orNull(block: () -> T): T? = try {
