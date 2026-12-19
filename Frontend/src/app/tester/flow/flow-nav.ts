@@ -14,7 +14,9 @@ export class FlowNav {
   readonly view = input<'releases' | 'runs' | 'retention'>('releases');
   constructor() {
     void this.f.load();
-    const timer = setInterval(() => { if (this.f.runs().some(r => r.status === 'running' || r.status === 'queued') && !document.hidden) void this.f.load(); }, 30_000);
+    // A stage just cut has no run until GitHub reports it
+    const building = () => this.f.runs().some(r => r.status === 'running' || r.status === 'queued') || this.f.stages().some(s => s.state === 'building');
+    const timer = setInterval(() => { if (building() && !document.hidden) void this.f.load(); }, 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
 }

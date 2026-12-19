@@ -47,7 +47,7 @@ data class OidcPublisher(
 ) : CiPublisher {
     override val publisherName get() = "$repo@${IntegrationService.refName(ref)}"
     override val how get() = "oidc"
-    override val branch get() = IntegrationService.refName(ref).takeUnless { it.startsWith("tags/") }
+    override val branch get() = IntegrationService.refName(ref).takeUnless { IntegrationService.isTag(ref) }
     override val repository get() = repo
     override val buildUrl get() = runId?.let { "https://github.com/$repo/actions/runs/$it" }
     override val commit get() = sha
@@ -132,7 +132,9 @@ class GithubOidc(
         val c = claims(token)
         val full = c.path("repository").asString()
         val id = c.path("repository_id").asString("").toLongOrNull()
-        val r = (id?.let { repos.findByGithubId(it) } ?: repos.findByFullNameIgnoreCase(full))?.takeIf { it.connected }
+        val r = (id?.let { repos.findByGithubId(it) }
+            // By name only while its id is not known: a new repository may have taken the name of an old one
+            ?: repos.findByFullNameIgnoreCase(full)?.takeIf { it.githubId == null })?.takeIf { it.connected }
         if (r == null) null to "$full is not connected to Igor"
         else {
             val ref = c.path("ref").asString("")

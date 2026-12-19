@@ -19,6 +19,8 @@ class FlowTests : ApiTest() {
     @Autowired lateinit var releases: ReleaseRepository
     @Autowired lateinit var targets: ReleaseTargetRepository
     @Autowired lateinit var wipe: Wipe
+    @Autowired lateinit var catalog: org.openhdfpv.angularbackend.catalog.CatalogService
+    @Autowired lateinit var retention: org.openhdfpv.angularbackend.catalog.RetentionRuleRepository
     @Autowired lateinit var defaults: DefaultTargets
     @Autowired lateinit var settings: ReleaseSettingsRepository
     private lateinit var ci: String
@@ -164,6 +166,19 @@ class FlowTests : ApiTest() {
             "rules" to listOf(mapOf("branch" to "a b", "keepCount" to 1, "keepDays" to 0, "enabled" to true)))).first)
         // Only for admins
         assertEquals(403, send("GET", "/api/runs", user).first)
+    }
+
+    @Test
+    fun `the rules of a channel leave pinned runs and stages alone`() {
+        val t = plan("3.0.0")["id"].asText()
+        for (n in 30..33) build("3.0.0-dev.$n", "NIGHTLY", "$n-1")
+        build("3.0.0-beta1", "TESTING", "50-1"); build("3.0.0-beta2", "TESTING", "51-1")
+        cut(t, "BETA", "30")
+        assertEquals(200, send("POST", "/api/runs/31/pin", admin, jsonOf("pinned" to true)).first)
+        retention.deleteAll()
+        retention.save(org.openhdfpv.angularbackend.catalog.RetentionRule(Channel.NIGHTLY, null, 1, 0)); retention.save(org.openhdfpv.angularbackend.catalog.RetentionRule(Channel.TESTING, null, 1, 0))
+        try { assertEquals(listOf("3.0.0-dev.32"), catalog.plan(java.time.Instant.now().plusSeconds(60)).map { it.version }) }
+        finally { retention.deleteAll() }
     }
 
     @Test

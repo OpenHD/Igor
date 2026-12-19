@@ -60,7 +60,7 @@ const NIGHTLIES = 5;
               </li>
             }
           </ul>
-          @if (g.line && g.line.supported && !g.releases.length) { <p class="t-quiet">{{ t.l('Nothing planned in this line yet.', 'In dieser Linie ist noch nichts geplant.') }} <button type="button" class="t-textlink" (click)="openPlan(g.line.slug)">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</button></p> }
+          @if (g.line && g.line.supported && !g.releases.length) { <p class="t-quiet">{{ t.l('Nothing planned in this line yet.', 'In dieser Linie ist noch nichts geplant.') }} @if (app()) { <button type="button" class="t-textlink" (click)="openPlan(g.line.slug)">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</button> } @else { <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1', line: g.line.slug }">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</a> }</p> }
           @if (g.more) { <a class="t-textlink" [routerLink]="['/test/team/lines', g.line!.id]">{{ g.more }} {{ t.l('older dev builds', 'ältere Dev-Builds') }} →</a> }
         </section>
       } @empty { <p class="t-quiet">{{ t.l('No releases yet.', 'Noch keine Releases.') }}</p> }

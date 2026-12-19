@@ -97,11 +97,12 @@ class IntegrationTests : ApiTest() {
                     }
                     auth != "Bearer inst-token" -> reply(x, 401, """{"message":"Bad credentials"}""")
                     path == "/installation/repositories" -> reply(x, 200, """{"total_count":2,"repositories":[
-                        {"id":11,"full_name":"OpenHD/OpenHD-ImageBuilder","description":"Images","default_branch":"dev-release","private":false,"archived":false},
+                        {"id":$builderId,"full_name":"OpenHD/OpenHD-ImageBuilder","description":"Images","default_branch":"dev-release","private":false,"archived":false},
                         {"id":12,"full_name":"OpenHD/QOpenHD","description":"Ground station","default_branch":"dev-release","private":false,"archived":false}]}""")
                     path == "/repos/OpenHD/OpenHD-ImageBuilder/actions/workflows" -> reply(x, 200, """{"workflows":[
                         {"name":"Images","path":".github/workflows/build.yml","state":"active"},{"name":"Stale","path":".github/workflows/stale.yml","state":"active"}]}""")
                     path == "/repos/OpenHD/QOpenHD/actions/workflows" -> reply(x, 200, """{"workflows":[{"name":"Checks","path":".github/workflows/checks.yml","state":"active"}]}""")
+                    path.endsWith("/contents/.github/workflows/build.yml") && unreadable -> reply(x, 502, """{"message":"Bad gateway"}""")
                     path.endsWith("/contents/.github/workflows/build.yml") -> reply(x, 200, """{"content":"${b64(BUILD)}"}""")
                     path.endsWith("/contents/.github/workflows/stale.yml") -> reply(x, 200, """{"content":"${b64(STALE)}"}""")
                     path.endsWith("/contents/.github/workflows/checks.yml") -> reply(x, 200, """{"content":"${b64(CHECKS)}"}""")
@@ -113,6 +114,9 @@ class IntegrationTests : ApiTest() {
             Thread { server.start() }.apply { isDaemon = true; start(); join() }
         }
         private var server: HttpServer? = null
+        /** GitHub fails to hand out build.yml */
+        @Volatile private var unreadable = false
+        @Volatile private var builderId = 11L
 
         @JvmStatic @DynamicPropertySource
         fun github(r: DynamicPropertyRegistry) {
@@ -157,7 +161,7 @@ class IntegrationTests : ApiTest() {
     private fun clean() {
         rules.deleteAll(); events.deleteAll(); repos.deleteAll(); runs.deleteAll(); requests.deleteAll(); workflows.deleteAll(); appRows.deleteAll()
         settings.save(settings.findById(1).orElseGet { org.openhdfpv.angularbackend.ci.ReleaseSettings() }.also { it.reposAdopted = false; it.noteRepos = "" })
-        dispatched.clear(); app.forget()
+        dispatched.clear(); app.forget(); unreadable = false; builderId = 11
     }
 
     @BeforeEach fun setup() { wipe.all(); clean(); storage("main", "PRIMARY") }
@@ -287,6 +291,43 @@ class IntegrationTests : ApiTest() {
         assertEquals(403, ci(oidc("Evil/OpenHD-ImageBuilder", "refs/heads/dev-release"), "POST", "/api/ci/releases", nightly).first)
         // A token from GitHub opens nothing else
         assertEquals(401, send("GET", "/api/releases", dev).first)
+    }
+
+    @Test
+    fun `a branch named like a tag gets nothing from the rules for tags`() {
+        connectBuilder()
+        assertEquals(200, send("PUT", "/api/integrations/repos/OpenHD/OpenHD-ImageBuilder/rules", admin,
+            json.writeValueAsString(listOf(mapOf("branch" to "tags/v*", "channels" to listOf("TESTING"))))).first)
+        val beta = jsonOf("version" to "3.0.0-beta1", "channel" to "TESTING")
+        assertEquals(403, ci(oidc("OpenHD/OpenHD-ImageBuilder", "refs/heads/tags/v1"), "POST", "/api/ci/releases", beta).first)
+        assertEquals(200, ci(oidc("OpenHD/OpenHD-ImageBuilder", "refs/tags/v1"), "POST", "/api/ci/releases", beta).first)
+    }
+
+    @Test
+    fun `a new repository under an old name must be connected again`() {
+        connectBuilder()
+        val nightly = jsonOf("version" to "3.0.0-dev.5", "channel" to "NIGHTLY")
+        val other = oidc("OpenHD/OpenHD-ImageBuilder", "refs/heads/dev-release", id = 99)
+        assertEquals(403, ci(other, "POST", "/api/ci/releases", nightly).first)
+        builderId = 99
+        assertEquals(200, send("POST", "/api/integrations/sync", admin).first)
+        assertEquals(403, ci(other, "POST", "/api/ci/releases", nightly).first)
+        assertTrue(workflows.findAll().none { it.dispatchable || it.buildsImages })
+        assertEquals("replaced", send("GET", "/api/integrations/activity", admin).second[0]["kind"].asText())
+        connectBuilder()
+        assertEquals(200, ci(other, "POST", "/api/ci/releases", nightly).first)
+    }
+
+    @Test
+    fun `a workflow GitHub does not hand out keeps what is known of it`() {
+        connectBuilder()
+        unreadable = true
+        connectBuilder()
+        val d = send("POST", "/api/integrations/repos/OpenHD/OpenHD-ImageBuilder/scan", admin).second
+        val w = workflows.findAll().single { it.file == "build.yml" }
+        assertEquals("BUILDS", w.role, d.toString())
+        assertTrue(w.buildsImages && w.dispatchable && w.present)
+        assertTrue("build.yml" in repos.findByFullNameIgnoreCase("OpenHD/OpenHD-ImageBuilder")!!.scanProblem!!)
     }
 
     @Test

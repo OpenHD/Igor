@@ -76,7 +76,7 @@ class PublishRule(
 class IntegrationEvent(
     @Column(nullable = false) var at: Instant = Instant.now(),
     @Column(nullable = false) var repo: String,
-    /** run-started, run-ok, run-failed, published, rejected, connected, uploaded */
+    /** run-started, run-ok, run-failed, published, rejected, connected, replaced, uploaded */
     @Column(nullable = false) var kind: String,
     var title: String? = null,
     var workflow: String? = null,
@@ -178,6 +178,7 @@ class IntegrationService(
         val info = if (app.configured) runCatching { app.info() }.onFailure { problem = "GitHub: ${it.message}" }.getOrNull() else null
         val inst = if (info != null) runCatching { app.installation() }.onFailure { problem = "GitHub: ${it.message}" }.getOrNull() else null
         if (info != null && inst == null && problem == null) problem = "The app is not installed on ${app.org}"
+        if (problem == null && publicUrl.isBlank()) problem = "IGOR_PUBLIC_URL is not set: workflows can only publish with a CI token"
         return AppStatus(app.configured, app.appId, app.keyStored(), app.secretStored(), app.org, info?.slug, info?.url, inst != null, inst?.url,
             inst?.allRepos, inst?.permissions ?: info?.permissions ?: emptyMap(), inst?.events ?: info?.events ?: emptyList(), at, event,
             "$base/api/github/webhook", problem, audience())
@@ -215,6 +216,11 @@ class IntegrationService(
         val id = g.path("id").asLong(0).takeIf { it > 0 }
         val full = g.path("full_name").asString()
         val r = id?.let { repos.findByGithubId(it) } ?: repos.findByFullNameIgnoreCase(full) ?: IntegrationRepo(full)
+        if (id != null && r.githubId != null && r.githubId != id && r.connected) {
+            // Another repository took over the name: what the old one was allowed counts only once the team connects it again
+            disconnect(r)
+            event(full, "replaced")
+        }
         if (r.id != null && !r.fullName.equals(full, true)) {
             // Renamed on GitHub: its workflows follow
             workflows.findByRepoIgnoreCase(r.fullName).forEach { it.repo = full; workflows.save(it) }
@@ -262,10 +268,14 @@ class IntegrationService(
                 val text = runCatching {
                     String(Base64.getMimeDecoder().decode(github.get("/repos/${r.fullName}/contents/${path.split('/').joinToString("/") { GithubApi.enc(it) }}?ref=${GithubApi.enc(r.defaultBranch)}", token)
                         .path("content").asString("")), UTF_8)
-                }.getOrDefault("")
+                }.getOrElse {
+                    // Not on the default branch: nothing to read. Anything else says nothing about the workflow
+                    if (it is GithubApi.Failed && it.status == 404) "" else null
+                }
                 Triple(path.substringAfterLast('/'), w.path("name").asString(path.substringAfterLast('/')), text)
             }
-            saveScan(r.id!!, files, null)
+            val unread = files.filter { it.third == null }.map { it.first }
+            saveScan(r.id!!, files, if (unread.isEmpty()) null else "GitHub: could not read ${unread.joinToString(", ")}")
         } catch (e: GithubApi.Failed) {
             saveScan(r.id!!, null, "GitHub: ${e.message}")
             fail(HttpStatus.BAD_GATEWAY, "GitHub: ${e.message}")
@@ -273,14 +283,17 @@ class IntegrationService(
     }
 
     @Transactional
-    fun saveScan(id: UUID, files: List<Triple<String, String, String>>?, problem: String?) {
+    fun saveScan(id: UUID, files: List<Triple<String, String, String?>>?, problem: String?) {
         val r = repos.findById(id).orElseThrow()
         r.scanProblem = problem
         if (files == null) { repos.save(r); return }
         val known = workflows.findByRepoIgnoreCase(r.fullName).associateBy { it.file }
         var position = (workflows.findAll().maxOfOrNull { it.position } ?: 0) + 10
-        var token = false
+        // With a file unread, a token seen before may still be in it
+        var token = r.usesToken && files.any { it.third == null }
         for ((file, name, text) in files) {
+            // Unread: what was known of it stays, a new one waits for the next scan
+            if (text == null) { known[file]?.let { it.present = true; workflows.save(it) }; continue }
             val seen = recognise(text)
             token = token || seen.usesToken
             val w = known[file] ?: CiWorkflow(r.fullName, file, name.take(255), r.defaultBranch, position = position.also { position += 10 }).apply {
@@ -297,13 +310,18 @@ class IntegrationService(
         repos.save(r)
     }
 
+    private fun disconnect(r: IntegrationRepo) {
+        r.connected = false
+        workflows.findByRepoIgnoreCase(r.fullName).forEach { it.dispatchable = false; it.buildsImages = false; workflows.save(it) }
+    }
+
     @Transactional
     fun update(fullName: String, input: RepoInput): RepoView {
         val r = repo(fullName)
         input.connected?.let { on ->
             if (on && !r.connected) event(r.fullName, "connected")
             r.connected = on
-            if (!on) workflows.findByRepoIgnoreCase(r.fullName).forEach { it.dispatchable = false; it.buildsImages = false; workflows.save(it) }
+            if (!on) disconnect(r)
         }
         if (input.clearProduct) r.product = null
         input.product?.takeIf { it.isNotBlank() }?.let { p ->
@@ -346,7 +364,8 @@ class IntegrationService(
     /** The channels a branch of a repository may publish into, and the rule that says so */
     fun allowed(r: IntegrationRepo, ref: String): Pair<Set<Channel>, String?> {
         val name = refName(ref)
-        val rule = rulesOf(r).firstOrNull { glob(it.branch).matches(name) } ?: return emptySet<Channel>() to null
+        // A branch may be called tags/v1 too, but rules for tags/ are for tags
+        val rule = rulesOf(r).firstOrNull { (isTag(ref) || !it.branch.startsWith("tags/")) && glob(it.branch).matches(name) } ?: return emptySet<Channel>() to null
         return rule.channelSet() to rule.branch
     }
 
@@ -378,6 +397,7 @@ class IntegrationService(
         val IGOR_INPUTS = setOf("version", "channel", "igor_request", "igor_release")
         private val USES_IGOR = listOf("OpenHD/Igor/ci", "igor-publish", "publish_igor", "IGOR_URL", "IGOR_TOKEN", "/api/ci/releases")
 
+        fun isTag(ref: String) = ref.startsWith("refs/tags/")
         fun refName(ref: String) = when {
             ref.startsWith("refs/heads/") -> ref.removePrefix("refs/heads/")
             ref.startsWith("refs/tags/") -> "tags/" + ref.removePrefix("refs/tags/")

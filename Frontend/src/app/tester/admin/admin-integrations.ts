@@ -149,7 +149,7 @@ export class AdminIntegrations {
 
   readonly filteredOthers = computed(() => { const q = this.find().trim().toLowerCase(); return this.s.others().filter(r => !q || r.fullName.toLowerCase().includes(q)); });
   readonly shownOthers = computed(() => this.allOthers() || this.find() ? this.filteredOthers() : this.filteredOthers().slice(0, 6));
-  readonly feed = computed(() => this.s.events().filter(e => this.filter() === 'all' || (this.filter() === 'problems' ? e.kind === 'run-failed' || e.kind === 'rejected' : e.kind === 'published')));
+  readonly feed = computed(() => this.s.events().filter(e => this.filter() === 'all' || (this.filter() === 'problems' ? e.kind === 'run-failed' || e.kind === 'rejected' || e.kind === 'replaced' : e.kind === 'published')));
   healthIcon(r: Repo): string { return { ok: 'bi-check-circle-fill', failed: 'bi-x-octagon-fill', running: 'bi-arrow-repeat', none: 'bi-circle' }[this.s.health(r)]; }
   healthLabel(r: Repo): string {
     return { ok: this.t.l('green', 'grün'), failed: this.t.l('red', 'rot'), running: this.t.l('building', 'baut gerade'), none: this.t.l('no runs yet', 'noch keine Läufe') }[this.s.health(r)];

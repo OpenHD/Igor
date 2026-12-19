@@ -284,6 +284,7 @@ export class IntegrationsStore {
       case 'published': return x(`${ch(e.channel)} ${e.version} published${e.files ? `, ${e.files} files` : ''}`, `${ch(e.channel)} ${e.version} veröffentlicht${e.files ? `, ${e.files} Dateien` : ''}`);
       case 'rejected': return x(`Upload refused (${e.branch ?? '?'}): ${e.detail}`, `Upload abgelehnt (${e.branch ?? '?'}): ${e.detail}`);
       case 'connected': return x('connected', 'verbunden');
+      case 'replaced': return x('a new repository has this name: connect it again if it may publish', 'ein neues Repository trägt diesen Namen: neu verbinden, wenn es veröffentlichen darf');
       default: return x(e.kind, e.kind);
     }
   }

@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
@@ -169,7 +169,7 @@ export class AdminIntegrationRepo {
   readonly wf = signal(''); readonly redOnly = signal(false); readonly sure = signal(false); readonly copied = signal(false);
   readonly jobs = signal<Record<string, Job[]>>({});
   readonly channels: Channel[] = ['NIGHTLY', 'TESTING'];
-  constructor() { effect(() => { const n = this.name(); if (n) void this.s.open(n); }); }
+  constructor() { effect(() => { const n = this.name(); if (n) untracked(() => void this.s.open(n)); }); }
 
   /** The repository of this page, as last read */
   readonly repo = computed(() => { const d = this.s.detail(); return d && d.repo.name === this.name() ? d.repo : undefined; });
