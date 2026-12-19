@@ -64,6 +64,15 @@ class Release(
     @Column(columnDefinition = "text") var components: String? = null,
     /** Taken back: testers no longer get it */
     var withdrawnAt: Instant? = null,
+    /** Also shown as a release on GitHub, in the repository it was built in; off unless somebody ticks it */
+    @Column(columnDefinition = "boolean default false not null") var github: Boolean = false,
+    /** The release on GitHub, once there is one */
+    var githubId: Long? = null,
+    var githubUrl: String? = null,
+    /** Checksum of what GitHub was told last */
+    @Column(length = 64) var githubSent: String? = null,
+    /** Why GitHub does not have it (yet) */
+    @Column(length = 500) var githubError: String? = null,
     @OneToMany(mappedBy = "release", cascade = [CascadeType.ALL], orphanRemoval = true, fetch = FetchType.EAGER)
     var files: MutableList<ReleaseFile> = mutableListOf(),
     /** Two simultaneous changes: the second one fails */
@@ -115,5 +124,6 @@ interface ReleaseRepository : JpaRepository<Release, UUID> {
     fun findByProductAndChannelAndVersionAndStatusNot(product: String, channel: Channel, version: String, status: ReleaseStatus): Release?
     fun findByStatusNotOrderByCreatedAtDesc(status: ReleaseStatus): List<Release>
     fun findByProductAndChannelAndStatusOrderByPublishedAtDesc(product: String, channel: Channel, status: ReleaseStatus): List<Release>
+    fun findByGithubTrueOrGithubIdNotNull(): List<Release>
     fun findByTargetIdAndStatusNot(targetId: UUID, status: ReleaseStatus): List<Release>
 }

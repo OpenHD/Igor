@@ -80,6 +80,8 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
             <label>{{ k === 'final' ? t.l('Release text (for everyone)', 'Release-Text (für alle)') : t.l('What is new in it (for testers)', 'Was ist neu (für Tester)') }}
               <textarea class="a-mono f-editor" rows="12" [value]="notes()" (input)="notes.set($any($event.target).value)"></textarea>
               <small>{{ k === 'final' ? t.l('From the text of the release, plus all stages.', 'Aus dem Text des Releases und allen Stufen.') : t.l('Suggested from the pull requests since the last stage.', 'Vorschlag aus den Pull Requests seit der letzten Stufe.') }}</small></label>
+            <label class="f-github"><input type="checkbox" [checked]="github()" (change)="github.set($any($event.target).checked)" /> <span>{{ t.l('Publish on GitHub', 'Auf GitHub veröffentlichen') }}
+              <small>{{ githubHint(k) }}</small></span></label>
             <p class="a-nobuild"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ what(k) }}</p>
             <div class="a-buttons"><a class="t-btn t-second" [routerLink]="[]" [queryParams]="{ cut: null, from: null }">{{ t.l('Cancel', 'Abbrechen') }}</a>
               <button type="submit" class="t-btn t-primary" [disabled]="!ready()"><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Build', 'Bauen') }} {{ f.nextVersion(x, k) }}</button></div>
@@ -124,6 +126,12 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
                 <details [open]="focus() === s.id"><summary>{{ t.l('Text and files', 'Text und Dateien') }}</summary>
                   <div class="a-md" [innerHTML]="md(s.notes)"></div>
                   <ul class="f-files">@for (x2 of f.run(s.run)?.files ?? []; track x2.file) { <li class="a-mono">{{ x2.file }}</li> } @empty { <li class="t-quiet">{{ t.l('Being built …', 'Wird gebaut …') }}</li> }</ul></details>
+                @if (s.state !== 'withdrawn') {
+                  <label class="f-github"><input type="checkbox" [checked]="!!s.github" (change)="setGithub(s, $any($event.target))" /> <span>{{ t.l('Publish on GitHub', 'Auf GitHub veröffentlichen') }}
+                    @if (s.githubUrl) { · <a class="t-textlink" [href]="s.githubUrl" target="_blank" rel="noopener">{{ t.l('Open', 'Ansehen') }}</a> }
+                    <small>{{ githubHint(s.kind) }}</small></span></label>
+                  @if (s.githubError) { <p class="f-amber">GitHub: {{ s.githubError }}</p> }
+                }
                 @if (s.state === 'testing' || s.state === 'building') { <div class="a-buttons"><button type="button" class="t-btn t-danger" (click)="withdraw(s)">{{ sure() === s.id ? (s.state === 'building' ? t.l('Really? What is built is not taken', 'Wirklich? Der Build wird dann nicht angenommen') : t.l('Really? Testers stop getting it', 'Wirklich? Tester bekommen sie dann nicht mehr')) : t.l('Withdraw', 'Zurückziehen') }}</button></div> }
               </li>
             } @empty { <li class="t-quiet">{{ t.l('No stage yet. Runs of', 'Noch keine Stufe. Läufe von') }} <span class="a-mono">{{ x.branch }}</span> {{ t.l('count towards this release; testers on “development” get the newest.', 'zählen zu diesem Release; Tester auf „Entwicklung“ bekommen den neuesten.') }}</li> }
@@ -177,6 +185,8 @@ export class FlowRelease {
   readonly showAll = signal(false);
   readonly lastStage = computed(() => this.stages().filter(s => s.state !== 'withdrawn').at(-1));
   readonly rc = computed(() => this.stages().filter(s => s.kind === 'rc' && s.state === 'testing').at(-1));
+  /** Off for every stage anew: betas and release candidates are for testers */
+  readonly github = linkedSignal(() => { this.cutKind(); return false; });
   readonly reason = signal(''); readonly sure = signal('');
   readonly gateOk = computed(() => { const rc = this.rc(); return !!rc && this.f.confirmations(rc).every(c => this.f.confirmed(c)); });
   /** How far the branch moved on since the release candidate: commits (demo), or newer runs with another commit (live) */
@@ -239,6 +249,11 @@ export class FlowRelease {
       : this.t.l(`Igor starts ${wf} on commit ${commit ?? '…'} with version ${v} written into the images. Once they are checked, testers get it (channel “testing”). The run it was cut from is kept.`,
         `Igor startet ${wf} auf Commit ${commit ?? '…'}, mit Version ${v} in den Images. Sobald sie geprüft sind, bekommen Tester sie (Kanal „Testing“). Der Lauf, aus dem geschnitten wurde, bleibt erhalten.`);
   }
+  githubHint(k: StageKind): string {
+    return k === 'final' ? this.t.l('As a release with the text and links to the downloads.', 'Als Release mit Text und Links zu den Downloads.')
+      : this.t.l('Then everyone can see and download it, not only testers. Marked as a pre-release.', 'Dann können es alle sehen und herunterladen, nicht nur Tester. Als Vorabversion markiert.');
+  }
+  async setGithub(s: Stage, box: HTMLInputElement): Promise<void> { const on = box.checked; if (!await this.f.github(s, on)) box.checked = !on; }
   private suggestNotes(k: StageKind | null): string {
     const x = this.target(); if (!k || !x) return '';
     if (k === 'final') return [x.notes, ...this.stages().filter(s => s.state !== 'withdrawn').map(s => s.notes.replace(/^###.*\n+/, ''))].filter(Boolean).join('\n\n');
@@ -279,7 +294,7 @@ export class FlowRelease {
     e.preventDefault();
     const x = this.target(), k = this.cutKind(); if (!x || !k || !this.ready()) return;
     const src = k === 'final' ? this.f.run(this.rc()!.from) ?? this.from() : this.from();
-    const s = await this.f.cut(x, k, src, this.notes(), this.needsReason() ? this.reason().trim() : undefined);
+    const s = await this.f.cut(x, k, src, this.notes(), this.needsReason() ? this.reason().trim() : undefined, this.github());
     if (!s) return;
     this.reason.set(''); this.told.set(s.message);
     void this.router.navigate([], { relativeTo: this.route, queryParams: { stage: s.id } });

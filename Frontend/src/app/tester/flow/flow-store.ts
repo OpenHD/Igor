@@ -37,6 +37,8 @@ export interface Stage {
   confirmations: Confirmation[]; overrideReason?: string;
   /** Built with the exact packages of its run (image-manifest), not the newest ones */
   pinned?: boolean;
+  /** Also a release on GitHub, for everyone to see; where, or why not yet */
+  github?: boolean; githubUrl?: string; githubError?: string;
 }
 export interface Target {
   id: string; version: string; title: string; line: string; branch: string; state: TargetState;
@@ -180,7 +182,7 @@ interface ApiRun { key: string; runId: number | null; workflow: string | null; r
   pinned: boolean; targetId: string | null; assignedBy: 'STAGE' | 'HAND' | 'BRANCH' | 'BASE' | 'NONE'; stageId: string | null; stageVersion: string | null;
   keep: { why: string; n: number | null; until: string | null; stage: string | null }; packages?: boolean | null; }
 interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'BUILDING' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
-  fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean; }
+  fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean; github?: boolean; githubUrl?: string | null; githubError?: string | null; }
 interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
   dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[]; }
 interface ApiRetention { keepStageRuns: boolean; keepPinnedRuns: boolean; rules: { id: string | null; branch: string; keepCount: number; keepDays: number; enabled: boolean }[]; }
@@ -238,7 +240,8 @@ export class FlowStore {
         state: t.state.toLowerCase() as TargetState, due: t.dueDate ?? undefined, releasedAt: t.releasedAt ? Date.parse(t.releasedAt) : undefined, notes: t.notes, fix: t.fix })));
       this.stages.set(targets.flatMap(t => t.stages.map(s => ({ id: s.id, target: t.id, kind: s.kind.toLowerCase() as StageKind, n: s.number, version: s.version,
         state: s.state.toLowerCase() as StageState, from: s.fromRun ?? '', run: s.buildRun ?? '', commit: (s.commit ?? '').slice(0, 7), at: Date.parse(s.publishedAt ?? s.createdAt),
-        by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined, pinned: !!s.pinned }))));
+        by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined, pinned: !!s.pinned,
+        github: !!s.github, githubUrl: s.githubUrl ?? undefined, githubError: s.githubError ?? undefined }))));
       this.keepStages.set(retention.keepStageRuns); this.keepPinned.set(retention.keepPinnedRuns);
       this.rules.set(retention.rules.map((r, i) => ({ id: r.id ?? 'k' + i, branch: r.branch, keepCount: r.keepCount, keepDays: r.keepDays, enabled: r.enabled })));
       this.error.set(''); this.loaded.set(true);
@@ -379,11 +382,11 @@ export class FlowStore {
   }
 
   /** Cut a stage: Igor builds the images again with the exact packages of [from] (the final one: of the last release candidate), with the stage version written in. Returns the stage and what happens. */
-  async cut(t: Target, kind: StageKind, from: Run | undefined, notes: string, overrideReason?: string): Promise<{ id: string; message: string } | null> {
+  async cut(t: Target, kind: StageKind, from: Run | undefined, notes: string, overrideReason?: string, github = false): Promise<{ id: string; message: string } | null> {
     if (this.live) {
       try {
         const r = await this.rs.call<{ stage: ApiStage; started: boolean; message: string }>('POST', `/release-targets/${t.id}/stages`,
-          { kind: kind.toUpperCase(), fromRun: kind === 'final' ? null : from?.id, notes, overrideReason: overrideReason || null });
+          { kind: kind.toUpperCase(), fromRun: kind === 'final' ? null : from?.id, notes, overrideReason: overrideReason || null, github });
         await this.load();
         return { id: r.stage.id, message: r.message };
       } catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); return null; }
@@ -395,7 +398,7 @@ export class FlowStore {
     const run: Run = { id: 'run' + number, number, workflow: wf.name, repo: wf.repo, branch: from.branch, commit: from.commit, title: from.title, trigger: 'igor', actor: 'green',
       at: Date.now(), minutes: 0, status: 'running', files: [], version, stage: id };
     const stage: Stage = { id, target: t.id, kind, n, version, state: 'building', from: from.id, run: run.id, commit: from.commit, at: Date.now(), by: 'green', notes,
-      confirmations: DEVICES.map(d => ({ device: d, works: 0, problems: 0 })), overrideReason, pinned: true };
+      confirmations: DEVICES.map(d => ({ device: d, works: 0, problems: 0 })), overrideReason, pinned: true, github };
     this.runs.update(rs => [run, ...rs]);
     this.stages.update(ss => [...ss, stage]);
     // The demo build takes a few seconds
@@ -406,6 +409,11 @@ export class FlowStore {
     }, 2500);
     if (t.state === 'planned') this.targets.update(ts => ts.map(x => x.id === t.id ? { ...x, state: 'development' } : x));
     return { id, message: '' };
+  }
+  /** The tick "Publish on GitHub" of a stage that exists */
+  github(s: Stage, on: boolean): Promise<boolean> {
+    return this.act(() => this.stages.update(ss => ss.map(x => x.id === s.id ? { ...x, github: on } : x)),
+      () => this.rs.call('PUT', `/release-targets/${s.target}/stages/${s.id}/github`, { on }));
   }
   withdraw(s: Stage): Promise<boolean> {
     return this.act(() => this.stages.update(ss => ss.map(x => x.id === s.id ? { ...x, state: 'withdrawn' } : x)),

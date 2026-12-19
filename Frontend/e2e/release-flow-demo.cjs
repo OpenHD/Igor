@@ -34,7 +34,9 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'});
  await p.locator('.f-targets > li',{hasText:'Albatros'}).getByRole('link',{name:/Cut 3.0.0-rc1/}).click();
  ok(await p.locator('.f-cut h2',{hasText:'3.0.0-rc1'}).isVisible(),kind+' cut dialog for rc1');
- await shot('cut-rc');
+ ok(await p.locator('.f-cut').getByLabel(/Publish on GitHub/).isChecked()===false,kind+' GitHub is off by default');
+ ok(await p.locator('.f-cut').getByText('not only testers').isVisible(),kind+' says that everyone could download it');
+ await fits('cut'); await shot('cut-rc');
  // A run without a package list: the images would get the newest packages, so Igor asks why
  ok(await p.getByLabel(/newest packages anyway/).count()===0,kind+' no reason asked for a run with a package list');
  const older=p.getByRole('button',{name:/Older runs/}); if(await older.count()) await older.click();

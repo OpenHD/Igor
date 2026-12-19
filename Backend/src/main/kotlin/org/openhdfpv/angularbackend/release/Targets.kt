@@ -101,11 +101,13 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
                      /** Run whose files it holds (GitHub run id) */
                      val buildRun: String?,
                      /** Built from the exact package list of its run (image-manifest), not from the newest packages */
-                     val pinned: Boolean = false) {
+                     val pinned: Boolean = false,
+                     val github: Boolean = false, val githubUrl: String? = null, val githubError: String? = null) {
     constructor(r: Release) : this(r.id!!, r.stage!!, r.stageNumber, r.version, stateOf(r), r.commitId, r.fromRun, r.createdBy, r.createdAt,
         r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
         // Nothing offered (building, withdrawn): the newest build it has
-        if (r.files.any { it.offered }) offeredRun(r) else r.files.filter { it.purgedAt == null && it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.build?.let(::runKey), r.components != null)
+        if (r.files.any { it.offered }) offeredRun(r) else r.files.filter { it.purgedAt == null && it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.build?.let(::runKey), r.components != null,
+        r.github, r.githubUrl, r.githubError)
     companion object {
         fun stateOf(r: Release) = when {
             r.withdrawnAt != null -> StageState.WITHDRAWN
@@ -127,7 +129,10 @@ data class CutInput(val kind: StageKind = StageKind.BETA,
                     val fromRun: String? = null,
                     /** Workflow that builds it; default: the one of the run */
                     val workflowId: UUID? = null,
-                    val notes: String = "", val overrideReason: String? = null)
+                    val notes: String = "", val overrideReason: String? = null,
+                    /** Also as a release on GitHub once it is out, where everyone sees it */
+                    val github: Boolean = false)
+data class GithubInput(val on: Boolean)
 data class CutResult(val stage: StageView, val started: Boolean, val message: String)
 
 /** Gives versions their place among the stages of a release; used by ReleaseService whenever a version appears or goes out */
@@ -271,7 +276,7 @@ class TargetService(
         val stage = Release(version, input.kind.channel, commit, null, user, branch = run?.branch ?: t.branch, planned = true, product = t.product,
             line = t.line, title = t.title, notes = input.notes, targetId = t.id, stage = input.kind,
             stageNumber = if (input.kind == StageKind.FINAL) 0 else version.substringAfterLast(input.kind.suffix).toInt(), fromRun = from,
-            overrideReason = reason, components = components)
+            overrideReason = reason, components = components, github = input.github)
         releases.saveAndFlush(stage)
         if (t.state == TargetState.PLANNED) { t.state = TargetState.DEVELOPMENT; targets.save(t) }
         if (!starts) {
@@ -298,10 +303,21 @@ class TargetService(
         }
     }
 
+    private fun stage(id: UUID, stageId: UUID): Release = releases.findById(stageId).filter { it.targetId == id && it.status != ReleaseStatus.DELETED }
+        .orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No such stage") }
+    fun stageView(id: UUID, stageId: UUID) = StageView(stage(id, stageId))
+
+    /** Only says what is wanted; GithubReleases tells GitHub */
+    fun github(id: UUID, stageId: UUID, on: Boolean) {
+        val stage = stage(id, stageId)
+        if (on && stage.withdrawnAt != null) fail(HttpStatus.CONFLICT, "${stage.version} was withdrawn")
+        stage.github = on; stage.githubError = null
+        releases.save(stage)
+    }
+
     /** Testers stop getting it: its files go into the trash */
     fun withdraw(id: UUID, stageId: UUID): StageView {
-        val stage = releases.findById(stageId).filter { it.targetId == id && it.status != ReleaseStatus.DELETED }
-            .orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No such stage") }
+        val stage = stage(id, stageId)
         if (stage.stage == StageKind.FINAL && stage.status == ReleaseStatus.PUBLISHED) fail(HttpStatus.CONFLICT, "A released version is not withdrawn; release a bugfix")
         if (stage.withdrawnAt != null) return StageView(stage)
         stage.withdrawnAt = Instant.now()
@@ -350,7 +366,7 @@ class DefaultTargets(private val releases: ReleaseRepository, private val target
 /** For admins, see SecurityConfig */
 @RestController
 @RequestMapping("/api/release-targets")
-class TargetController(private val service: TargetService) {
+class TargetController(private val service: TargetService, private val github: GithubReleases) {
     @GetMapping
     fun list(@RequestParam(required = false) product: String?) = service.list(product)
 
@@ -371,5 +387,17 @@ class TargetController(private val service: TargetService) {
     fun cut(@PathVariable id: UUID, @RequestBody input: CutInput, user: Principal) = service.cut(id, input, user.name)
 
     @PostMapping("/{id}/stages/{stage}/withdraw")
-    fun withdraw(@PathVariable id: UUID, @PathVariable stage: UUID) = service.withdraw(id, stage)
+    fun withdraw(@PathVariable id: UUID, @PathVariable stage: UUID): StageView {
+        service.withdraw(id, stage)
+        github.sync(stage)
+        return service.stageView(id, stage)
+    }
+
+    /** The tick "Publish on GitHub" */
+    @PutMapping("/{id}/stages/{stage}/github")
+    fun github(@PathVariable id: UUID, @PathVariable stage: UUID, @RequestBody input: GithubInput): StageView {
+        service.github(id, stage, input.on)
+        github.sync(stage)
+        return service.stageView(id, stage)
+    }
 }

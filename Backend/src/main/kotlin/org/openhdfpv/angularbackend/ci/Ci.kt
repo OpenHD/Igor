@@ -182,6 +182,8 @@ class GithubApi(
     fun patch(path: String, token: String, body: Any): JsonNode = call("PATCH", path, token, json.writeValueAsString(body))
     fun post(path: String, token: String, body: Any): JsonNode? = call("POST", path, token, json.writeValueAsString(body))
 
+    fun delete(path: String, token: String) { call("DELETE", path, token, null) }
+
     private val noRedirects = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build()
 
     /**
