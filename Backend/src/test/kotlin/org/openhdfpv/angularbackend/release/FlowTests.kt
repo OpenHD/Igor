@@ -181,6 +181,65 @@ class FlowTests : ApiTest() {
     }
 
     @Test
+    fun `a withdrawn stage takes no late files, and a withdrawn final version can be cut again`() {
+        build("3.0.0-dev.60", "NIGHTLY", "60-1")
+        val t = plan("3.0.0")["id"].asText()
+        fun withdraw(stage: String) = assertEquals(200, send("POST", "/api/release-targets/$t/stages/$stage/withdraw", admin).first)
+        fun late(version: String, channel: String) = send("POST", "/api/ci/releases", ci,
+            jsonOf("version" to version, "channel" to channel, "branch" to "dev-release", "build" to "61-1", "commit" to "x")).first
+        val beta = cut(t, "BETA", "60").second["stage"]["id"].asText()
+        withdraw(beta)
+        assertEquals(409, late("3.0.0-beta1", "TESTING"))
+        assertEquals(409, send("POST", "/api/ci/releases/$beta/files", ci, jsonOf("filename" to "a.img.xz", "size" to 10, "sha256" to sha,
+            "extractSize" to 20, "extractSha256" to sha, "name" to "Image", "device" to "raspberry-pi-5", "build" to "61-1")).first)
+        assertEquals(409, send("POST", "/api/ci/releases/$beta/publish", ci).first)
+
+        cut(t, "RC", "60")
+        // The workflow runs on a newer commit: the stage keeps the one it was cut from
+        build("3.0.0-rc1", "TESTING", "62-1", commit = "head")
+        val first = cut(t, "FINAL").second["stage"]
+        assertEquals("c60-1", first["commit"].asText())
+        withdraw(first["id"].asText())
+        val again = cut(t, "FINAL")
+        assertEquals(200, again.first, again.second.toString())
+        assertEquals("3.0.0", again.second["stage"]["version"].asText())
+        build("3.0.0", "RELEASE", "63-1")
+        assertEquals("RELEASED", target(t)["state"].asText())
+    }
+
+    @Test
+    fun `runs keep their own name, commit and release`() {
+        build("3.0.0-dev.70", "NIGHTLY", "upload-jan")
+        build("3.0.0-dev.71", "NIGHTLY", "upload-feb")
+        assertEquals(setOf("upload-jan", "upload-feb"), runs().map { it["key"].asText() }.toSet())
+        // Two builds under one version: only the commit of the newer one is known
+        build("3.0.0-dev.72", "NIGHTLY", "72-1", commit = "a")
+        build("3.0.0-dev.72", "NIGHTLY", "73-1", commit = "b")
+        val t = plan("3.0.0")["id"].asText()
+        assertEquals(400, cut(t, "BETA", "72").first)
+        assertEquals("b", cut(t, "BETA", "73").second["stage"]["commit"].asText())
+        // Moved to a release that is deleted afterwards: back to the one of its branch
+        val gone = plan("3.1.0", branch = "other")["id"].asText()
+        assertEquals(200, send("POST", "/api/runs/upload-jan/target", admin, jsonOf("targetId" to gone)).first)
+        assertEquals(204, send("DELETE", "/api/release-targets/$gone", admin).first)
+        assertEquals(t, run("upload-jan")["targetId"].asText())
+        assertEquals("BRANCH", run("upload-jan")["assignedBy"].asText())
+    }
+
+    @Test
+    fun `planned and promoted versions join their release, absurd numbers do not`() {
+        assertEquals(200, send("POST", "/api/releases", admin, jsonOf("version" to "3.2.0-beta1", "channel" to "TESTING")).first)
+        build("3.2.0-beta1", "TESTING", "80-1")
+        assertEquals(TargetState.DEVELOPMENT, targets.findByProductAndVersion(IMAGES, "3.2.0")!!.state)
+        build("3.3.0-beta2147483648", "TESTING", "81-1")
+        assertNull(targets.findByProductAndVersion(IMAGES, "3.3.0"))
+        val nightly = build("3.4.0", "NIGHTLY", "82-1")
+        val out = send("POST", "/api/releases/$nightly/promote", admin, jsonOf("channel" to "RELEASE"))
+        assertEquals(200, out.first, out.second.toString())
+        assertEquals(TargetState.RELEASED, targets.findByProductAndVersion(IMAGES, "3.4.0")!!.state)
+    }
+
+    @Test
     fun `releases from before stages become releases with stages once`() {
         val old = Release("2.6.4", Channel.RELEASE, "abc", null, "green", status = ReleaseStatus.PUBLISHED, publishedAt = java.time.Instant.parse("2025-12-06T10:00:00Z"))
         val test = Release("3.0.0", Channel.TESTING, "def", null, "green", status = ReleaseStatus.PUBLISHED)

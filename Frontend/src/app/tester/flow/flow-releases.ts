@@ -5,7 +5,7 @@ import { IMAGES } from '../admin/release-store';
 import { TesterStore } from '../tester-store';
 import { markdown } from '../admin/release-store';
 import { FlowNav } from './flow-nav';
-import { FlowStore, Line, LineStatus, Stage, StageKind, Target, ago } from './flow-store';
+import { FlowStore, Line, LineStatus, Stage, StageKind, Target, ago, firstVersion } from './flow-store';
 
 interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: Stage; testing?: Stage; }
 
@@ -167,7 +167,7 @@ export class FlowReleases {
     const vs = this.f.targets().filter(x => !slug || x.line === slug).map(x => x.version.split('.').map(Number)).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
     const top = vs[0];
     if (!slug) return top ? `${top[0]}.${top[1] + 1}.0` : '1.0.0';
-    return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : `${slug}.0`;
+    return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : firstVersion(this.f.line(slug).prefix ?? slug);
   }
   openPlan(slug: string): void { this.planning.set(this.planning() === slug ? null : slug); }
   showAll(slug: string): void { this.all.update(s => new Set([...s, slug])); }

@@ -124,7 +124,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, Run, Stage, StageKind, ago } fro
                 <details [open]="focus() === s.id"><summary>{{ t.l('Text and files', 'Text und Dateien') }}</summary>
                   <div class="a-md" [innerHTML]="md(s.notes)"></div>
                   <ul class="f-files">@for (x2 of f.run(s.run)?.files ?? []; track x2.file) { <li class="a-mono">{{ x2.file }}</li> } @empty { <li class="t-quiet">{{ t.l('Being built …', 'Wird gebaut …') }}</li> }</ul></details>
-                @if (s.state === 'testing') { <div class="a-buttons"><button type="button" class="t-btn t-danger" (click)="withdraw(s)">{{ sure() === s.id ? t.l('Really? Testers stop getting it', 'Wirklich? Tester bekommen sie dann nicht mehr') : t.l('Withdraw', 'Zurückziehen') }}</button></div> }
+                @if (s.state === 'testing' || s.state === 'building') { <div class="a-buttons"><button type="button" class="t-btn t-danger" (click)="withdraw(s)">{{ sure() === s.id ? (s.state === 'building' ? t.l('Really? What is built is not taken', 'Wirklich? Der Build wird dann nicht angenommen') : t.l('Really? Testers stop getting it', 'Wirklich? Tester bekommen sie dann nicht mehr')) : t.l('Withdraw', 'Zurückziehen') }}</button></div> }
               </li>
             } @empty { <li class="t-quiet">{{ t.l('No stage yet. Runs of', 'Noch keine Stufe. Läufe von') }} <span class="a-mono">{{ x.branch }}</span> {{ t.l('count towards this release; testers on “development” get the newest.', 'zählen zu diesem Release; Tester auf „Entwicklung“ bekommen den neuesten.') }}</li> }
           </ul>
@@ -171,7 +171,9 @@ export class FlowRelease {
   readonly kinds = computed<StageKind[]>(() => this.target()?.fix ? ['rc', 'final'] : ['beta', 'rc', 'final']);
   readonly cutKind = computed(() => { const k = this.query().get('cut'); return this.target()?.state !== 'released' && (k === 'beta' || k === 'rc' || k === 'final') ? k as StageKind : null; });
   readonly candidates = computed(() => { const x = this.target(); return x ? this.f.candidates(x) : []; });
-  readonly from = linkedSignal<Run | undefined>(() => { const id = this.query().get('from'); return this.candidates().find(r => r.id === id) ?? this.candidates()[0]; });
+  /** The run chosen, by id: the list is loaded again every half minute */
+  private readonly picked = linkedSignal(() => this.query().get('from'));
+  readonly from = computed<Run | undefined>(() => this.candidates().find(r => r.id === this.picked()) ?? this.candidates()[0]);
   readonly showAll = signal(false);
   readonly lastStage = computed(() => this.stages().filter(s => s.state !== 'withdrawn').at(-1));
   readonly rc = computed(() => this.stages().filter(s => s.kind === 'rc' && s.state === 'testing').at(-1));
@@ -191,7 +193,7 @@ export class FlowRelease {
   readonly editing = linkedSignal(() => !(this.target()?.notes ?? '').trim());
   readonly drafting = signal(false); readonly sources = signal('');
   /** The stage would not get the tested packages: Igor has no package list of its run (the final version: the release candidate was built without one) */
-  readonly noPackages = computed(() => this.cutKind() === 'final' ? this.rc()?.pinned === false : this.from()?.packages === false);
+  readonly noPackages = computed(() => this.cutKind() === 'final' ? this.rc()?.pinned === false && this.f.run(this.rc()!.run)?.packages !== true : this.from()?.packages === false);
   readonly needsReason = computed(() => this.noPackages() || (this.cutKind() === 'final' && !!this.rc() && !this.gateOk()));
   readonly reasonLabel = computed(() => {
     const gate = this.cutKind() === 'final' && !this.gateOk();
@@ -245,7 +247,7 @@ export class FlowRelease {
     return head + (this.f.live ? '- ' : '- Pi 5: hardware encoder for 1080p60 (#1366, @raphael)\n- Mesh: second ground station joins (#1364, @consti)');
   }
   commitsSince(r: Run): number { const ls = this.lastStage(), base = ls && this.f.run(ls.from); return base ? this.f.commitsBetween(base, r) : 0; }
-  pickFrom(id: string): void { this.from.set(this.candidates().find(r => r.id === id)); }
+  pickFrom(id: string): void { this.picked.set(id); }
   deviceName(d: string): string { return DEVICE_NAMES[d] ?? d; }
   md(text: string): string { return markdown(text); }
   ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }

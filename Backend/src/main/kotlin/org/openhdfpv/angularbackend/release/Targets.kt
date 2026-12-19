@@ -84,6 +84,10 @@ class RunRetentionRule(
 interface ReleaseTargetRepository : JpaRepository<ReleaseTarget, UUID> {
     fun findByProductAndVersion(product: String, version: String): ReleaseTarget?
     fun findByProduct(product: String): List<ReleaseTarget>
+    /** Holds the release until the transaction ends, so that two cuts come one after the other */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select t from ReleaseTarget t where t.id = :id")
+    fun lock(id: UUID): ReleaseTarget?
 }
 interface RunMarkRepository : JpaRepository<RunMark, String>
 interface RunRetentionRuleRepository : JpaRepository<RunRetentionRule, UUID> {
@@ -100,7 +104,7 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
                      val pinned: Boolean = false) {
     constructor(r: Release) : this(r.id!!, r.stage!!, r.stageNumber, r.version, stateOf(r), r.commitId, r.fromRun, r.createdBy, r.createdAt,
         r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
-        r.files.filter { it.purgedAt == null }.mapNotNull { it.build }.maxOrNull()?.substringBefore('-'), r.components != null)
+        r.files.filter { it.purgedAt == null }.mapNotNull { it.build }.maxOrNull()?.let(::runKey), r.components != null)
     companion object {
         fun stateOf(r: Release) = when {
             r.withdrawnAt != null -> StageState.WITHDRAWN
@@ -137,7 +141,9 @@ class Stages(private val targets: ReleaseTargetRepository, private val lines: Re
         if (r.targetId != null || r.channel == Channel.NIGHTLY || r.status == ReleaseStatus.DELETED) return
         val m = STAGE.matchEntire(r.version)
         val (base, kind, n) = when {
-            m != null && r.channel == Channel.TESTING -> Triple(m.groupValues[1], if (m.groupValues[2].lowercase() == "rc") StageKind.RC else StageKind.BETA, m.groupValues[3].toInt())
+            m != null && r.channel == Channel.TESTING -> Triple(m.groupValues[1], if (m.groupValues[2].lowercase() == "rc") StageKind.RC else StageKind.BETA,
+                // A number nobody can count to: stays a version of its own
+                m.groupValues[3].toIntOrNull() ?: return)
             // Only x.y.z versions are releases with stages; any other stays a version of its own, as before
             !SEMVER.matches(r.version) -> return
             r.channel == Channel.RELEASE -> Triple(r.version, StageKind.FINAL, 0)
@@ -230,7 +236,7 @@ class TargetService(
      * version written in. The final version is built from the commit of the last release candidate testers had.
      */
     fun cut(id: UUID, input: CutInput, user: String): CutResult {
-        val t = get(id)
+        val t = targets.lock(id) ?: fail(HttpStatus.NOT_FOUND, "No such release")
         if (t.state == TargetState.RELEASED) fail(HttpStatus.CONFLICT, "${t.version} is released; plan a bugfix release")
         val existing = stagesOf(t)
         existing.firstOrNull { it.status == ReleaseStatus.DRAFT && it.withdrawnAt == null }
@@ -279,18 +285,16 @@ class TargetService(
             if (components != null) " with the packages of run $from." else " with the newest packages ($reason).")
     }
 
-    /** Package list for a stage: the last release candidate's, else that of the run it is cut from */
+    /**
+     * Package list for a stage: that of the run it is cut from. For the final version what the release candidate was built
+     * from or holds; never that of its source run, which testers may not have got.
+     */
     private fun packagesFor(rc: Release?, from: String?, user: String): String? {
         rc?.components?.let { return it }
-        val keys = listOfNotNull(rc?.let { runs.keyOfBuild(it) }, from).distinct()
-        for (key in keys) {
-            val runId = key.toLongOrNull() ?: continue
-            val found = try { manifests.of(runId, user) } catch (e: Exception) {
-                fail(HttpStatus.BAD_GATEWAY, "The package list of run $runId could not be read: ${e.message}")
-            }
-            if (found != null) return found
+        val runId = (if (rc != null) runs.keyOfBuild(rc) else from)?.toLongOrNull() ?: return null
+        return try { manifests.of(runId, user) } catch (e: Exception) {
+            fail(HttpStatus.BAD_GATEWAY, "The package list of run $runId could not be read: ${e.message}")
         }
-        return null
     }
 
     /** Testers stop getting it: its files go into the trash */
@@ -300,6 +304,11 @@ class TargetService(
         if (stage.stage == StageKind.FINAL && stage.status == ReleaseStatus.PUBLISHED) fail(HttpStatus.CONFLICT, "A released version is not withdrawn; release a bugfix")
         if (stage.withdrawnAt != null) return StageView(stage)
         stage.withdrawnAt = Instant.now()
+        // Betas and release candidates count on; the final version has one name, which its replacement needs
+        if (stage.stage == StageKind.FINAL) {
+            val n = releases.findByTargetIdAndStatusNot(id, ReleaseStatus.DELETED).count { it.stage == StageKind.FINAL && it.withdrawnAt != null }
+            stage.version = "${stage.version}-withdrawn$n"
+        }
         stage.files.filter { it.trashedAt == null && it.purgedAt == null }.forEach { catalog.trash(it) }
         return StageView(releases.save(stage))
     }

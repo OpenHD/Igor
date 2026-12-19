@@ -5,7 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { TesterStore } from '../tester-store';
 import { ModuleStore } from '../modules';
-import { FlowStore } from '../flow/flow-store';
+import { FlowStore, firstVersion } from '../flow/flow-store';
 import { TeamHere } from '../team/team-here';
 import { ReleasesNav } from './releases-nav';
 import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, compareVersions, productOf } from './release-store';
@@ -205,7 +205,7 @@ export class AdminLines {
   next(l: ReleaseLine): string {
     if (l.product !== IMAGES) return this.r.nextVersion(l);
     const top = this.flow.targets().filter(x => x.line === l.slug).map(x => x.version.split('.').map(Number)).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
-    return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : `${l.slug}.0`;
+    return top ? `${top[0]}.${top[1]}.${top[2] + 1}` : firstVersion(l.prefix);
   }
   /** Opens the form on the releases page, filled in for this line: nothing is made before it is sent */
   planNext(l: ReleaseLine): void { void this.router.navigate(['/test/team/releases'], { queryParams: { product: l.product, plan: '1', line: l.slug } }); }

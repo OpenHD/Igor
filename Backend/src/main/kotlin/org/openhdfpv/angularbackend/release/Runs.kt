@@ -22,6 +22,9 @@ import java.util.UUID
 enum class KeepReason { STAGE, PINNED, NEWEST, YOUNG, KEPT, TONIGHT, REMOVED, NOTHING, RUNNING }
 data class Keep(val why: KeepReason, val n: Int? = null, val until: Instant? = null, val stage: String? = null)
 /** STAGE: Igor built it for a stage; HAND: moved there; BRANCH: the release worked on from its branch then; BASE: by the branch its pull request goes into */
+/** 4711 for build 4711-2 (GitHub run and attempt); a name given by hand (upload-jan) stays whole */
+fun runKey(build: String): String = Regex("(\\d+)-\\d+").matchEntire(build)?.groupValues?.get(1) ?: build
+
 enum class AssignedBy { STAGE, HAND, BRANCH, BASE, NONE }
 data class RunFileView(val id: UUID, val device: String?, val filename: String, val size: Long, val trashed: Boolean)
 data class RunView(
@@ -70,12 +73,15 @@ class RunService(
         val running get() = run != null && run.status != "completed"
     }
 
-    fun keyOf(build: String) = build.substringBefore('-')
+    fun keyOf(build: String) = runKey(build)
     fun keyOfBuild(r: Release): String? = r.files.mapNotNull { it.build }.firstOrNull()?.let { keyOf(it) }
     fun ciRun(key: String): CiRun? = key.toLongOrNull()?.let { ciRuns.findByRunId(it) }
     /** The commit a run built: GitHub's, or the one its upload named */
     fun commitOf(key: String): String? = ciRun(key)?.sha
-        ?: releases.findByStatusNotOrderByCreatedAtDesc(ReleaseStatus.DELETED).firstOrNull { r -> r.files.any { it.build?.let(::keyOf) == key } }?.commitId
+        ?: releases.findByStatusNotOrderByCreatedAtDesc(ReleaseStatus.DELETED)
+            .firstOrNull { r -> r.files.any { it.build?.let(::keyOf) == key } }
+            // A release names the commit of its newest build only; for an older one it is not known
+            ?.takeIf { r -> r.files.filter { it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.let { keyOf(it.build!!) } == key }?.commitId
 
     private fun raws(): List<Raw> {
         val byKey = releases.findByStatusNotOrderByCreatedAtDesc(ReleaseStatus.DELETED).flatMap { it.files }
@@ -101,7 +107,8 @@ class RunService(
             val mark = markOf[r.key]
             val (target, by) = when {
                 built != null -> all.firstOrNull { it.id == built.targetId } to AssignedBy.STAGE
-                mark?.targetId != null -> all.firstOrNull { it.id == mark.targetId } to AssignedBy.HAND
+                // Unless that release was deleted since
+                mark?.targetId != null && all.any { it.id == mark.targetId } -> all.first { it.id == mark.targetId } to AssignedBy.HAND
                 else -> pick(all, productOf, r.branch, r.createdAt)?.let { it to AssignedBy.BRANCH }
                     ?: pick(all, productOf, r.run?.baseBranch, r.createdAt)?.let { it to AssignedBy.BASE } ?: (null to AssignedBy.NONE)
             }
@@ -164,7 +171,7 @@ class RunService(
         val m = marks.findById(key).orElseGet { RunMark(key) }
         m.pinned = pinned
         marks.save(m)
-        return list().firstOrNull { it.key == key } ?: fail(HttpStatus.NOT_FOUND, "No such run")
+        return list(limit = Int.MAX_VALUE).firstOrNull { it.key == key } ?: fail(HttpStatus.NOT_FOUND, "No such run")
     }
 
     fun assign(key: String, targetId: UUID?): RunView {
@@ -172,7 +179,7 @@ class RunService(
         val m = marks.findById(key).orElseGet { RunMark(key) }
         m.targetId = targetId
         marks.save(m)
-        return list().firstOrNull { it.key == key } ?: fail(HttpStatus.NOT_FOUND, "No such run")
+        return list(limit = Int.MAX_VALUE).firstOrNull { it.key == key } ?: fail(HttpStatus.NOT_FOUND, "No such run")
     }
 
     fun retention(): RetentionView = settings().let { s ->

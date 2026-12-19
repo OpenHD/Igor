@@ -78,13 +78,15 @@ class ReleaseService(
         if (channel != Channel.RELEASE && releases.findByProductAndChannelAndVersionAndStatusNot(new.product, Channel.RELEASE, new.version, ReleaseStatus.DELETED) != null)
             fail(HttpStatus.CONFLICT, "${new.version} is already released; build a new version")
         releases.findByProductAndChannelAndVersionAndStatusNot(new.product, channel, new.version, ReleaseStatus.DELETED)?.let { found ->
+            notWithdrawn(found)
             val release = if (new.build != null && open(found, new.build)) found else draft(found.id!!)
-            // The newest build says where it comes from
-            new.commit?.let { release.commitId = it }
+            // The newest build says where it comes from; a stage keeps the commit of the run it was cut from
+            if (release.fromRun == null) new.commit?.let { release.commitId = it }
             new.buildUrl?.let { release.buildUrl = it }
             if (release.branch == null) release.branch = new.branch
             lines.assign(release)
             lines.requireOpen(release)
+            stages.attach(release)
             return releases.save(release)
         }
         val release = Release(new.version, channel, new.commit, new.buildUrl, createdBy, branch = new.branch, product = new.product)
@@ -94,6 +96,9 @@ class ReleaseService(
         stages.attach(release)
         return releases.save(release)
     }
+
+    /** Testers were told it is gone: late jobs of its build bring nothing back */
+    private fun notWithdrawn(r: Release) { if (r.withdrawnAt != null) fail(HttpStatus.CONFLICT, "${r.version} was withdrawn") }
 
     /** Takes files: a draft, or a published test or nightly release that gets a new build */
     private fun open(r: Release) = r.status == ReleaseStatus.DRAFT || (r.status == ReleaseStatus.PUBLISHED && r.channel != Channel.RELEASE)
@@ -166,6 +171,8 @@ class ReleaseService(
         check(releaseDate == null || !releaseDate.isAfter(java.time.LocalDate.now(java.time.ZoneOffset.UTC)), "the release date may not be in the future")
         val release = releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED)
             ?: releases.save(Release(version, channel, null, null, createdBy, autoPublish = true, product = product).also { lines.assign(it); stages.attach(it) })
+        notWithdrawn(release)
+        stages.attach(release)
         // An admin who uploads into a planned release wants it out once the files are checked
         if (release.status == ReleaseStatus.DRAFT) release.autoPublish = true
         // Kept until it is published; publish() takes it instead of the current time
@@ -228,6 +235,7 @@ class ReleaseService(
     fun addFile(id: UUID, new: NewFile): Pair<ReleaseFile, Upload> {
         val bucket = storage.bucket(primary())
         val release = get(id)
+        notWithdrawn(release)
         if (!open(release, new.build) || (release.status == ReleaseStatus.PUBLISHED && new.build == null))
             fail(HttpStatus.CONFLICT, "${release.version} is already published")
         check(new.build == null || BUILD.matches(new.build), "build may only contain letters, digits and . _ -")
@@ -252,6 +260,7 @@ class ReleaseService(
         val location = primary()
         val bucket = storage.bucket(location)
         val release = get(id)
+        notWithdrawn(release)
         only?.let { ids -> check(ids.all { i -> release.files.any { it.id == i } }, "These files are not part of ${release.version}") }
         val waiting = release.files.filter { it.state == FileState.UPLOADING && (only == null || it.id in only) }
         // A published test or nightly release with files of a new build
@@ -311,7 +320,10 @@ class ReleaseService(
         release.channel = channel
         // A test build moved out as it is (the way before stages) is the final version of its release
         if (channel == Channel.RELEASE && release.stage != null) { release.stage = StageKind.FINAL; release.stageNumber = 0; stages.published(release) }
-        else stages.attach(release)
+        else {
+            stages.attach(release)
+            if (release.stage == StageKind.FINAL) stages.published(release)
+        }
         return releases.save(release)
     }
 

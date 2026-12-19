@@ -28,11 +28,14 @@ import java.util.zip.ZipInputStream
 class RunManifest(
     @Id var runId: Long = 0,
     @Column(nullable = false, columnDefinition = "text") var manifest: String = "{}",
-    @Column(nullable = false) var fetchedAt: Instant = Instant.now()
+    @Column(nullable = false) var fetchedAt: Instant = Instant.now(),
+    /** A run started again may have built other packages */
+    @Column(columnDefinition = "integer default 1 not null") var attempt: Int = 1
 )
 
 interface RunManifestRepository : JpaRepository<RunManifest, Long> {
-    @org.springframework.data.jpa.repository.Query("select m.runId from RunManifest m")
+    /** Runs whose list is of their latest attempt */
+    @org.springframework.data.jpa.repository.Query("select m.runId from RunManifest m, CiRun r where r.runId = m.runId and r.attempt = m.attempt")
     fun runIds(): List<Long>
 }
 
@@ -52,7 +55,9 @@ class ManifestService(
 
     /** The package list of a GitHub run: kept, else read from the run's image-manifest artifact (null if it has none) */
     fun of(runId: Long, user: String? = null): String? =
-        manifests.findById(runId).map { it.manifest }.orElse(null) ?: fetch(runId, user)
+        manifests.findById(runId).filter { current(it) }.map { it.manifest }.orElse(null) ?: fetch(runId, user)
+
+    private fun current(m: RunManifest) = (ciRuns.findByRunId(m.runId)?.attempt ?: m.attempt) == m.attempt
 
     fun view(runId: Long): ManifestView? = manifests.findById(runId).orElse(null)?.let { m ->
         val node = json.readTree(m.manifest)
@@ -66,14 +71,14 @@ class ManifestService(
         val token = ci.readToken(user) ?: return null
         val artifact = try {
             github.get("/repos/$repo/actions/runs/$runId/artifacts?name=$ARTIFACT", token).path("artifacts").toList()
-                .firstOrNull { !it.path("expired").asBoolean(false) } ?: return null
+                .filter { !it.path("expired").asBoolean(false) }.maxByOrNull { it.path("id").asLong() } ?: return null
         } catch (e: GithubApi.Failed) {
             log.info("Artifacts of run {}: {}", runId, e.message); return null
         }
         val zip = github.download("/repos/$repo/actions/artifacts/${artifact.path("id").asLong()}/zip", token, MAX_ZIP)
         val text = unzip(zip) ?: throw IllegalStateException("$ARTIFACT of run $runId holds no $FILE")
         val manifest = normalize(text)
-        manifests.save(RunManifest(runId, manifest))
+        manifests.save(RunManifest(runId, manifest, attempt = run.attempt))
         log.info("Package list of run {} kept", runId)
         return manifest
     }
@@ -89,7 +94,9 @@ class ManifestService(
             require(TARGET.matches(target)) { "bad image target $target" }
             val list = pins.toList().map { it.asString("") }
             require(list.isNotEmpty() && list.all { PIN.matches(it) }) { "package list of $target must be package=version" }
-            clean[target] = list.distinct().sorted()
+            val pinsOf = list.distinct().sorted()
+            require(pinsOf.map { it.substringBefore('=') }.let { it.size == it.toSet().size }) { "package list of $target names a package in two versions" }
+            clean[target] = pinsOf
         }
         val out = linkedMapOf<String, Any>("schema" to 1, "images" to clean)
         for (key in listOf("version", "imagebuilder_commit", "run_id")) node.path(key).asString("").takeIf { SAFE.matches(it) }?.let { out[key] = it }
@@ -107,7 +114,7 @@ class ManifestService(
         val imageWorkflows = workflows.findAll().filter { it.buildsImages }.mapNotNull { it.id }.toSet()
         for (run in ciRuns.findTop200ByOrderByCreatedAtDesc()) {
             if (run.workflowId !in imageWorkflows || run.createdAt < since || run.status != "completed" ||
-                run.conclusion != "success" || manifests.existsById(run.runId)) continue
+                run.conclusion != "success" || manifests.findById(run.runId).filter { it.attempt == run.attempt }.isPresent) continue
             try { fetch(run.runId, null) } catch (e: Exception) { log.info("Package list of run {}: {}", run.runId, e.message) }
         }
     }

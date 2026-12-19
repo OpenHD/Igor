@@ -226,6 +226,16 @@ class CiTests : ApiTest() {
         val runs = send("GET", "/api/runs", gh).second.associateBy { it["key"].asText() }
         assertTrue(runs.getValue("100")["packages"].asBoolean())
         assertTrue(!runs.getValue("101")["packages"].asBoolean())
+
+        // Started again: the list of the first attempt no longer counts. A late word about that attempt changes nothing
+        fun again(attempt: Int, status: String) { listed.clear(); listed += """{"id":100,"run_attempt":$attempt,"display_title":"Push 100","head_branch":"dev-release",
+            "head_sha":"sha100","event":"push","status":"$status","conclusion":${if (status == "completed") "\"success\"" else "null"},"html_url":"https://gh/100",
+            "created_at":"2026-12-10T10:00:00Z","updated_at":"2026-12-10T12:00:00Z","actor":{"login":"raphael"}}"""; ci.poll() }
+        fun run100() = send("GET", "/api/runs", gh).second.single { it["key"].asText() == "100" }
+        again(2, "completed")
+        assertTrue(!run100()["packages"].asBoolean())
+        again(1, "completed"); again(2, "in_progress")
+        assertEquals("completed", run100()["status"].asText())
     }
 
     @Test

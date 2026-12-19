@@ -48,7 +48,7 @@ export interface Target {
 }
 export type LineStatus = 'development' | 'stable' | 'maintenance' | 'ended';
 /** A release line such as 3.0: its releases from the first beta to the last bugfix */
-export interface Line { slug: string; name: string; status: LineStatus; branch: string; }
+export interface Line { slug: string; name: string; status: LineStatus; branch: string; /** What its versions start with; the slug may be a name */ prefix?: string; }
 export const LINES: Line[] = [
   { slug: '3.0', name: '3.0 Albatros', status: 'development', branch: 'dev-release' },
   { slug: '2.6', name: '2.6', status: 'stable', branch: 'master' },
@@ -162,6 +162,12 @@ export function branchFits(pattern: string, branch: string): boolean {
   return pattern === branch;
 }
 
+/** First x.y.z of a line by its prefix: 3.0.0 for 3.0 and 3.0.0, 4.0.0 for 4 */
+export function firstVersion(prefix: string): string {
+  const parts = prefix.split('.').filter(Boolean);
+  return [...parts, '0', '0'].slice(0, Math.max(3, parts.length)).join('.');
+}
+
 export function compareStage(a: Stage, b: Stage): number {
   const rank = { beta: 0, rc: 1, final: 2 };
   return rank[a.kind] - rank[b.kind] || a.n - b.n;
@@ -209,18 +215,23 @@ export class FlowStore {
   private readonly told = signal(new Map<string, { target?: string; how: How; keep: Keep }>());
   private readonly demoLines = signal<Line[]>(LINES);
   readonly lines = computed<Line[]>(() => !this.live ? this.demoLines() : this.rs.linesOf(IMAGES)
-    .map(l => ({ slug: l.slug, name: l.name, status: l.status.toLowerCase() as LineStatus, branch: l.branch ?? '' })));
+    .map(l => ({ slug: l.slug, name: l.name, status: l.status.toLowerCase() as LineStatus, branch: l.branch ?? '', prefix: l.prefix })));
   /** Workflows that may be started, with the branches seen */
   readonly workflows = computed<FlowWorkflow[]>(() => !this.live ? WORKFLOWS : this.rs.workflows().filter(w => w.dispatchable && w.buildsImages).map(w => ({
     id: w.id, name: w.name, repo: w.repo,
     branches: [...new Set([w.defaultRef, ...this.runs().filter(r => r.workflow === w.name).map(r => r.branch).filter(Boolean)])] })));
 
-  async load(): Promise<void> {
-    if (!this.live) return;
+  /** Each load gets a number; an older one that finishes late does not overwrite a newer one */
+  private loads = 0;
+  /** Whether it worked; if not, [error] says why */
+  async load(): Promise<boolean> {
+    if (!this.live) return true;
+    const load = ++this.loads;
     try {
       const [runs, targets, retention] = await Promise.all([
         this.rs.call<ApiRun[]>('GET', '/runs?product=' + IMAGES), this.rs.call<ApiTarget[]>('GET', '/release-targets?product=' + IMAGES),
         this.rs.call<ApiRetention>('GET', '/run-retention'), this.rs.load()]);
+      if (load !== this.loads) return true;
       this.runs.set(runs.map(r => this.toRun(r)));
       this.told.set(new Map(runs.map(r => [r.key, { target: r.targetId ?? undefined, how: r.assignedBy.toLowerCase() as How, keep: this.toKeep(r.keep) }])));
       this.targets.set(targets.map(t => ({ id: t.id, version: t.version, title: t.title, line: t.line ?? t.version.split('.').slice(0, 2).join('.'), branch: t.branch ?? '',
@@ -231,7 +242,8 @@ export class FlowStore {
       this.keepStages.set(retention.keepStageRuns); this.keepPinned.set(retention.keepPinnedRuns);
       this.rules.set(retention.rules.map((r, i) => ({ id: r.id ?? 'k' + i, branch: r.branch, keepCount: r.keepCount, keepDays: r.keepDays, enabled: r.enabled })));
       this.error.set(''); this.loaded.set(true);
-    } catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); }
+      return true;
+    } catch (e) { if (load !== this.loads) return true; this.rs.fail(e); this.error.set(this.rs.error()); return false; }
   }
   private toRun(r: ApiRun): Run {
     const created = Date.parse(r.createdAt), status = runStatus(r);
@@ -343,7 +355,7 @@ export class FlowStore {
   commitsBetween(older: Run, newer: Run): number { return this.live ? -1 : Math.max(0, Math.round((newer.number - older.number) * 1.5)); }
 
   private async act(demo: () => void, live: () => Promise<unknown>): Promise<boolean> {
-    try { if (this.live) { await live(); await this.load(); } else demo(); this.error.set(''); return true; }
+    try { if (this.live) { await live(); await this.load(); } else { demo(); this.error.set(''); } return true; }
     catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); return false; }
   }
 
@@ -372,7 +384,7 @@ export class FlowStore {
       try {
         const r = await this.rs.call<{ stage: ApiStage; started: boolean; message: string }>('POST', `/release-targets/${t.id}/stages`,
           { kind: kind.toUpperCase(), fromRun: kind === 'final' ? null : from?.id, notes, overrideReason: overrideReason || null });
-        await this.load(); this.error.set('');
+        await this.load();
         return { id: r.stage.id, message: r.message };
       } catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); return null; }
     }
@@ -404,7 +416,7 @@ export class FlowStore {
     if (this.live) {
       try {
         const t = await this.rs.call<ApiTarget>('POST', '/release-targets', { product: IMAGES, version, title, branch, dueDate: due || null });
-        await this.load(); this.error.set(''); return t.id;
+        await this.load(); return t.id;
       } catch (e) { this.rs.fail(e); this.error.set(this.rs.error()); return null; }
     }
     const t: Target = { id: 't' + Date.now(), version, title, line: version.split('.').slice(0, 2).join('.'), branch, state: 'planned', due: due || undefined,

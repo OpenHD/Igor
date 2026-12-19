@@ -198,7 +198,11 @@ class GithubApi(
         } else first
         r.body().use { input ->
             if (r.statusCode() !in 200..299) throw Failed(r.statusCode(), "GitHub answered ${r.statusCode()} for the download")
-            val bytes = input.readNBytes(limit + 1)
+            // The request timeout ends with the headers; a body that stops arriving must not hold the thread
+            val reading = java.util.concurrent.CompletableFuture.supplyAsync { input.readNBytes(limit + 1) }
+            val bytes = try { reading.get(60, java.util.concurrent.TimeUnit.SECONDS) }
+                catch (e: java.util.concurrent.TimeoutException) { throw Failed(504, "The download took too long") }
+                catch (e: java.util.concurrent.ExecutionException) { throw Failed(502, "The download broke off") }
             if (bytes.size > limit) throw Failed(413, "The download is larger than $limit bytes")
             return bytes
         }
@@ -406,6 +410,9 @@ class CiService(
         for (r in found) {
             val runId = r.path("id").asLong()
             val run = runs.findByRunId(runId) ?: CiRun(runId, w.id!!, "", status = "", url = "", createdAt = Instant.now(), updatedAt = Instant.now())
+            val attempt = r.path("run_attempt").asInt(1)
+            // A late webhook: the run is further than it says
+            if (run.id != null && (attempt < run.attempt || (attempt == run.attempt && run.status == "completed" && r.path("status").asString("") != "completed"))) continue
             val before = run.status to run.conclusion
             run.title = r.path("display_title").asString(r.path("name").asString("")).take(255)
             run.branch = r.path("head_branch").asString(null)
@@ -416,7 +423,7 @@ class CiService(
             run.status = r.path("status").asString("unknown")
             run.conclusion = r.path("conclusion").asString(null)
             run.url = r.path("html_url").asString("")
-            run.attempt = r.path("run_attempt").asInt(1)
+            run.attempt = attempt
             run.createdAt = runCatching { Instant.parse(r.path("created_at").asString()) }.getOrDefault(run.createdAt)
             run.updatedAt = runCatching { Instant.parse(r.path("updated_at").asString()) }.getOrDefault(run.updatedAt)
             if (run.requestId == null) {
