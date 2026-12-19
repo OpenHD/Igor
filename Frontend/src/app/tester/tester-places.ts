@@ -61,8 +61,10 @@ export const PLACES: Place[] = [
 
   // Workspace
   { link: T, world: 'team', tab: 'overview', topic: 'cockpit', icon: 'bi-grid-1x2', label: x('Overview', 'Übersicht'), hint: x('What blocks, what runs, what waits', 'Was blockiert, was läuft, was wartet') },
-  { link: `${T}/releases`, world: 'team', tab: 'releases', admin: true, topic: 'release', icon: 'bi-box-seam', label: x('Releases', 'Releases'), hint: x('Plan, build, test and publish versions', 'Versionen planen, bauen, testen und veröffentlichen'),
-    sub: [{ match: /./, label: x('Release', 'Release') }] },
+  { link: `${T}/releases`, world: 'team', tab: 'releases', admin: true, topic: 'release', icon: 'bi-box-seam', label: x('Releases', 'Releases'), hint: x('Releases with their betas, release candidates and final version', 'Releases mit Betas, Release-Kandidaten und finaler Version'),
+    sub: [{ match: /^runs$/, label: x('Runs', 'Läufe') }, { match: /^retention$/, label: x('Retention', 'Aufbewahrung') }, { match: /./, label: x('Version', 'Version') }] },
+  { link: `${T}/targets`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-box-seam', label: x('Release', 'Release'), hint: x('One release: its stages, cutting the next, its runs', 'Ein Release: seine Stufen, die nächste schneiden, seine Läufe') },
+  { link: `${T}/versions`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-stack', label: x('Versions', 'Versionen'), hint: x('Every single version, nightly builds and apps included', 'Jede einzelne Version, auch Nightly-Builds und Apps') },
   { link: `${T}/lines`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-signpost-split', label: x('Release lines', 'Release-Linien'), hint: x('The stable line, the next big release and older ones still kept up', 'Die stabile Linie, das nächste große Release und ältere, die noch gepflegt werden'),
     sub: [{ match: /./, label: x('Line', 'Linie') }] },
   { link: `${T}/downloads`, world: 'team', tab: 'downloads', admin: true, topic: 'admin', icon: 'bi-hdd-stack', label: x('Downloads', 'Downloads'), hint: x('What people can download: upload, move, delete', 'Was man herunterladen kann: hochladen, verschieben, löschen') },
@@ -79,7 +81,9 @@ export const PLACES: Place[] = [
   { link: `${S}/apps`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-app-indicator', label: x('Apps', 'Apps'), hint: x('Apps released next to the images, with their platforms', 'Apps, die neben den Images erscheinen, mit ihren Plattformen') },
   { link: `${S}/storage`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-database', label: x('Storage', 'Speicher'), hint: x('S3 buckets and mirrors', 'S3-Buckets und Spiegel') },
   { link: `${S}/retention`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-hourglass-split', label: x('Retention', 'Aufbewahrung'), hint: x('How long files stay', 'Wie lange Dateien bleiben') },
-  { link: `${S}/ci`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-gear-wide-connected', label: x('CI', 'CI'), hint: x('GitHub workflows, their runs, release text sources and CI tokens', 'GitHub-Workflows, ihre Läufe, Quellen für Release-Texte und CI-Schlüssel') },
+  { link: `${S}/integrations`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-plug', label: x('Integrations', 'Integrationen'), hint: x('GitHub App, connected repositories, their workflows and what they may publish', 'GitHub-App, verbundene Repositories, ihre Workflows und was sie veröffentlichen dürfen'),
+    sub: [{ match: /./, label: x('Repository', 'Repository') }] },
+  { link: `${S}/ci`, world: 'admin', admin: true, parent: `${S}/integrations`, topic: 'settings', icon: 'bi-gear-wide-connected', label: x('CI (old)', 'CI (alt)'), hint: x('GitHub workflows, their runs, release text sources and CI tokens', 'GitHub-Workflows, ihre Läufe, Quellen für Release-Texte und CI-Schlüssel') },
   { link: `${S}/testers`, world: 'admin', module: 'tester', live: true, topic: 'settings', icon: 'bi-person-plus', label: x('Testers', 'Tester'), hint: x('Invite people, see who joined', 'Leute einladen, sehen wer dabei ist') },
   { link: `${S}/modules`, world: 'admin', admin: true, manage: true, topic: 'settings', icon: 'bi-toggles', label: x('Modules', 'Module'), hint: x('Switch parts of Igor on and off', 'Teile von Igor an- und ausschalten') },
   { link: `${S}/users`, world: 'admin', admin: true, manage: true, topic: 'settings', icon: 'bi-person-gear', label: x('Users', 'Benutzer'), hint: x('Who may change what', 'Wer was ändern darf') },

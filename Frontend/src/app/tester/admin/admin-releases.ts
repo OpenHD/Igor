@@ -21,8 +21,8 @@ const NIGHTLIES = 5;
           'Update-Kanäle: Die App bietet allen die veröffentlichten Versionen an. Tester können in seinen Einstellungen „Testing“ oder „Entwicklung“ wählen und bekommen dann auch diese Builds. Ein Kanal enthält immer auch die stabileren. Einen Build hebt man auf seiner Seite eine Stufe höher.') }}</p>
       }
       @if (!planning()) {
-        <header class="t-head"><span></span>
-          <button type="button" class="t-btn t-primary" (click)="openPlan()"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ app() ? t.l('Plan the next version', 'Nächste Version planen') : t.l('Plan the next release', 'Nächstes Release planen') }}</button></header>
+        <header class="t-head">@if (app()) { <span></span> } @else { <p class="t-quiet">{{ t.l('Every single version, nightly builds included. Releases are planned and cut under', 'Jede einzelne Version, auch Nightly-Builds. Releases plant und schneidet man unter') }} <a class="t-textlink" routerLink="/test/team/releases">Releases</a>.</p> }
+          @if (app()) { <button type="button" class="t-btn t-primary" (click)="openPlan()"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ app() ? t.l('Plan the next version', 'Nächste Version planen') : t.l('Plan the next release', 'Nächstes Release planen') }}</button> }</header>
       } @else {
         <form class="t-card a-edit a-plan" (submit)="plan($event)">
           <h2>{{ app() ? t.l('Plan a version', 'Version planen') : t.l('Plan a release', 'Release planen') }}</h2>
@@ -60,7 +60,7 @@ const NIGHTLIES = 5;
               </li>
             }
           </ul>
-          @if (g.line && g.line.supported && !g.releases.length) { <p class="t-quiet">{{ t.l('Nothing planned in this line yet.', 'In dieser Linie ist noch nichts geplant.') }} <button type="button" class="t-textlink" (click)="openPlan(g.line.slug)">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</button></p> }
+          @if (g.line && g.line.supported && !g.releases.length) { <p class="t-quiet">{{ t.l('Nothing planned in this line yet.', 'In dieser Linie ist noch nichts geplant.') }} @if (app()) { <button type="button" class="t-textlink" (click)="openPlan(g.line.slug)">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</button> } @else { <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1', line: g.line.slug }">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</a> }</p> }
           @if (g.more) { <a class="t-textlink" [routerLink]="['/test/team/lines', g.line!.id]">{{ g.more }} {{ t.l('older dev builds', 'ältere Dev-Builds') }} →</a> }
         </section>
       } @empty { <p class="t-quiet">{{ t.l('No releases yet.', 'Noch keine Releases.') }}</p> }

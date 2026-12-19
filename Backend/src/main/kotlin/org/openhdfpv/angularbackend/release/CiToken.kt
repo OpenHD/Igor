@@ -20,6 +20,21 @@ import java.time.Instant
 import java.util.HexFormat
 import java.util.UUID
 
+/** Whoever publishes through /api/ci: a CI token, or a GitHub Actions run with its OIDC token (integrations) */
+interface CiPublisher {
+    val publisherName: String
+    /** token or oidc */
+    val how: String
+    val branch: String? get() = null
+    val repository: String? get() = null
+    val buildUrl: String? get() = null
+    val commit: String? get() = null
+    /** Igor started this run for this release */
+    val requestedRelease: java.util.UUID? get() = null
+    /** Throws 403 when this release or channel is not for it */
+    fun check(channel: Channel?, release: Release?, product: String)
+}
+
 /** Access for a build pipeline. It can only publish, and only to its channels. */
 @Entity
 @Table(name = "ci_token")
@@ -35,7 +50,13 @@ class CiToken(
     @Column(nullable = false) var createdAt: Instant = Instant.now(),
     var lastUsedAt: Instant? = null,
     @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
-)
+) : CiPublisher {
+    override val publisherName: String get() = name
+    override val how: String get() = "token"
+    override fun check(channel: Channel?, release: Release?, product: String) {
+        if (channel !in channels) throw ResponseStatusException(HttpStatus.FORBIDDEN, "This token may not publish to $channel")
+    }
+}
 
 interface CiTokenRepository : JpaRepository<CiToken, UUID> {
     fun findByHash(hash: String): CiToken?

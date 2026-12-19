@@ -46,6 +46,30 @@ class CiTests : ApiTest() {
                 branches: [dev-release]
         """.trimIndent()
 
+        val IMAGES = """
+            name: Images
+            run-name: Images ${'$'}{{ inputs.version }} ${'$'}{{ inputs.igor_request }}
+            on:
+              workflow_dispatch:
+                inputs:
+                  version:
+                    type: string
+                  channel:
+                    type: string
+                  igor_request:
+                    type: string
+                  components:
+                    type: string
+        """.trimIndent()
+        const val MANIFEST = """{"schema":1,"version":"3.0-albatros-beta4-dev.7","imagebuilder_commit":"abc","run_id":"100",
+            "images":{"pi-bullseye":["qopenhd=3.0-alpha-202612111200-ab","openhd=1.5"],"x20":["openhd-x20=1:4.2.366"]},"extra":"$(reboot)"}"""
+        /** The artifact link must be fetched without the GitHub token */
+        var tokenLeaked = false
+
+        private fun zipOf(name: String, text: String): ByteArray = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { z -> z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(text.toByteArray()); z.closeEntry() }
+        }.toByteArray()
+
         private fun fake(): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             fun reply(x: HttpExchange, status: Int, body: String) {
                 if (status == 204) { x.sendResponseHeaders(204, -1); x.close(); return }
@@ -53,6 +77,11 @@ class CiTests : ApiTest() {
             }
             createContext("/") { x ->
                 val path = x.requestURI.path
+                if (path == "/blob/77") {
+                    if (x.requestHeaders.getFirst("Authorization") != null) tokenLeaked = true
+                    val zip = zipOf("image-manifest.json", MANIFEST)
+                    x.sendResponseHeaders(200, zip.size.toLong()); x.responseBody.use { it.write(zip) }; return@createContext
+                }
                 if (x.requestHeaders.getFirst("Authorization") != "Bearer gh-token") return@createContext reply(x, 401, """{"message":"Bad credentials"}""")
                 when {
                     path == "/user" -> reply(x, 200, """{"login":"octo"}""")
@@ -63,7 +92,15 @@ class CiTests : ApiTest() {
                         if (refuse) return@createContext reply(x, 403, """{"message":"Resource not accessible by integration"}""")
                         dispatched += String(x.requestBody.readAllBytes()); reply(x, 204, "")
                     }
-                    path.endsWith("/workflows/build.yml/runs") -> reply(x, 200, """{"workflow_runs":[${listed.joinToString(",")}]}""")
+                    path.endsWith("/contents/.github/workflows/images.yml") ->
+                        reply(x, 200, """{"content":"${Base64.getMimeEncoder().encodeToString(IMAGES.toByteArray()).replace("\r\n", "\\n")}"}""")
+                    path.endsWith("/actions/runs/100/artifacts") ->
+                        reply(x, 200, """{"artifacts":[{"id":76,"expired":true},{"id":77,"expired":false}]}""")
+                    path.endsWith("/actions/runs/101/artifacts") -> reply(x, 200, """{"artifacts":[]}""")
+                    path.endsWith("/actions/artifacts/77/zip") -> {
+                        x.responseHeaders.add("Location", "http://127.0.0.1:${this@apply.address.port}/blob/77"); x.sendResponseHeaders(302, -1); x.close()
+                    }
+                    path.endsWith("/workflows/build.yml/runs") || path.endsWith("/workflows/images.yml/runs") -> reply(x, 200, """{"workflow_runs":[${listed.joinToString(",")}]}""")
                     path.endsWith("/jobs") -> reply(x, 200, """{"jobs":[{"name":"x20","status":"completed","conclusion":"failure","html_url":"https://gh/j",
                         "steps":[{"name":"Checkout","conclusion":"success"},{"name":"Build image","conclusion":"failure"}]}]}""")
                     path == "/search/issues" -> reply(x, 200, """{"total_count":1,"items":[{"title":"Fix the video","number":42,"user":{"login":"raphael"}}]}""")
@@ -150,6 +187,55 @@ class CiTests : ApiTest() {
         refuse = true
         val refused = send("POST", "/api/ci-workflows/$id/dispatch", gh, jsonOf("ref" to "dev-release"))
         assertEquals(403, refused.first)
+    }
+
+    @Test
+    fun `a stage is cut with the exact packages of its run`() {
+        tokenLeaked = false
+        val gh = withGithub()
+        val id = send("POST", "/api/ci-workflows", gh, jsonOf("name" to "Images", "repo" to "OpenHD/OpenHD-ImageBuilder",
+            "file" to "images.yml", "defaultRef" to "dev-release", "dispatchable" to true, "buildsImages" to true)).second["id"].asText()
+        for (run in listOf(100, 101)) listed += """{"id":$run,"display_title":"Push $run","head_branch":"dev-release","head_sha":"sha$run","event":"push",
+            "status":"completed","conclusion":"success","html_url":"https://gh/$run","created_at":"2026-12-10T10:00:00Z",
+            "updated_at":"2026-12-10T10:30:00Z","actor":{"login":"raphael"}}"""
+        ci.poll()
+        val target = send("POST", "/api/release-targets", gh, jsonOf("version" to "3.0.0", "branch" to "dev-release")).second["id"].asText()
+
+        // Run 101 kept no package list: the stage would get other packages than the tested ones
+        val refused = send("POST", "/api/release-targets/$target/stages", gh, jsonOf("kind" to "BETA", "fromRun" to "101"))
+        assertEquals(409, refused.first, refused.second.toString())
+        assertTrue(dispatched.isEmpty())
+
+        val cut = send("POST", "/api/release-targets/$target/stages", gh, jsonOf("kind" to "BETA", "fromRun" to "100"))
+        assertEquals(200, cut.first, cut.second.toString())
+        assertTrue(cut.second["stage"]["pinned"].asBoolean())
+        val inputs = json.readTree(dispatched.single())["inputs"]
+        assertEquals("3.0.0-beta1", inputs["version"].asText())
+        assertEquals("testing", inputs["channel"].asText())
+        val components = json.readTree(inputs["components"].asText())
+        assertEquals(listOf("openhd=1.5", "qopenhd=3.0-alpha-202612111200-ab"), components["images"]["pi-bullseye"].map { it.asText() })
+        // Only what a build needs reaches the workflow
+        assertTrue(components["extra"] == null)
+        assertTrue(!tokenLeaked, "the GitHub token went to the artifact storage")
+
+        val packages = send("GET", "/api/runs/100/packages", gh).second
+        assertEquals("openhd-x20=1:4.2.366", packages["images"]["x20"].single().asText())
+        assertEquals(404, send("GET", "/api/runs/101/packages", gh).first)
+        assertEquals(403, send("GET", "/api/runs/100/packages", user).first)
+        // The run list says which runs have their package list, so a cut without one asks for a reason
+        val runs = send("GET", "/api/runs", gh).second.associateBy { it["key"].asText() }
+        assertTrue(runs.getValue("100")["packages"].asBoolean())
+        assertTrue(!runs.getValue("101")["packages"].asBoolean())
+
+        // Started again: the list of the first attempt no longer counts. A late word about that attempt changes nothing
+        fun again(attempt: Int, status: String) { listed.clear(); listed += """{"id":100,"run_attempt":$attempt,"display_title":"Push 100","head_branch":"dev-release",
+            "head_sha":"sha100","event":"push","status":"$status","conclusion":${if (status == "completed") "\"success\"" else "null"},"html_url":"https://gh/100",
+            "created_at":"2026-12-10T10:00:00Z","updated_at":"2026-12-10T12:00:00Z","actor":{"login":"raphael"}}"""; ci.poll() }
+        fun run100() = send("GET", "/api/runs", gh).second.single { it["key"].asText() == "100" }
+        again(2, "completed")
+        assertTrue(!run100()["packages"].asBoolean())
+        again(1, "completed"); again(2, "in_progress")
+        assertEquals("completed", run100()["status"].asText())
     }
 
     @Test

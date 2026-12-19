@@ -2,10 +2,10 @@ name: Publish to Igor
 description: Uploads OpenHD images to Igor and publishes them as nightly, testing version or release
 inputs:
   url: {description: Address of Igor, required: true}
-  token: {description: CI token created in Igor, required: true}
+  token: {description: "CI token created in Igor; leave empty on GitHub with 'permissions: id-token: write' (OIDC, no secret)", default: ''}
   channel: {description: "nightly, testing or release", required: true}
   version: {description: "e.g. 2.7.0-nightly.20261208", required: true}
-  files: {description: "Image files, one per line; leave empty to publish a draft", default: ''}
+  files: {description: "Image files or patterns like deploy/*.img.xz, one per line; leave empty to publish a draft", default: ''}
   device: {description: "Device of the files, see <url>/api/devices, e.g. x20 or raspberry-pi-5", default: ''}
   kind: {description: "image (default) or update", default: 'image'}
   product: {description: "openhd (default) or the slug of an app made in Igor; for an app, device is one of its platforms, e.g. imagewriter-windows", default: 'openhd'}
@@ -43,5 +43,12 @@ runs:
         [ "$DRAFT" != true ] || args+=(--draft)
         [ -z "$BUILD" ] || args+=(--build "$BUILD")
         [ -z "$BRANCH" ] || args+=(--branch "$BRANCH")
-        mapfile -t files < <(grep -v '^[[:space:]]*$' <<<"$FILES" || true)
+        files=()
+        while IFS= read -r f; do
+          [[ $f =~ [^[:space:]] ]] || continue
+          if [ -e "$f" ]; then files+=("$f"); continue; fi
+          # A pattern: without any match the name itself, so that the script says which file is missing
+          mapfile -t found < <(compgen -G "$f" || printf '%s\n' "$f")
+          files+=("${found[@]}")
+        done <<<"$FILES"
         bash "$SCRIPT" "${args[@]}" -- "${files[@]}"

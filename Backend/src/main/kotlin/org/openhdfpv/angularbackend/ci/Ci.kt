@@ -51,6 +51,16 @@ class CiWorkflow(
     /** Builds images: its runs belong to releases */
     @Column(nullable = false) var buildsImages: Boolean = false,
     @Column(nullable = false) var position: Int = 0,
+    /** Found by reading the repository (integrations) rather than typed in; BUILDS, PUBLISHES or WATCHED */
+    @Column(length = 16, nullable = false) @org.hibernate.annotations.ColumnDefault("'WATCHED'") var role: String = "WATCHED",
+    /** Why Igor thinks so */
+    @Column(columnDefinition = "text default '' not null") var reason: String = "",
+    /** Inputs Igor fills itself, comma separated */
+    @Column(columnDefinition = "varchar(255) default '' not null") var filled: String = "",
+    /** Its runs show up in Igor */
+    @Column(columnDefinition = "boolean default true not null") var watched: Boolean = true,
+    /** The file is still in the repository */
+    @Column(columnDefinition = "boolean default true not null") var present: Boolean = true,
     @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
 )
 
@@ -74,6 +84,8 @@ class CiRun(
     /** Started from Igor for this release */
     var releaseId: UUID? = null,
     var requestId: UUID? = null,
+    /** For runs of a pull request: the branch it goes into, which decides the release the run belongs to */
+    var baseBranch: String? = null,
     @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
 )
 
@@ -102,6 +114,14 @@ class ReleaseSettings(
     @Column(columnDefinition = "boolean default false not null") var appsCreated: Boolean = false,
     /** Lines were made from the existing versions (DefaultLines); not again */
     @Column(columnDefinition = "boolean default false not null") var linesCreated: Boolean = false,
+    /** Watched workflows and release text sources became connected repositories (Integrations); not again */
+    @Column(columnDefinition = "boolean default false not null") var reposAdopted: Boolean = false,
+    /** Releases became targets with stages (Targets); not again */
+    @Column(columnDefinition = "boolean default false not null") var targetsCreated: Boolean = false,
+    /** Retention of runs: runs a stage was cut from or built by always stay */
+    @Column(columnDefinition = "boolean default true not null") var keepStageRuns: Boolean = true,
+    /** Retention of runs: pinned runs always stay */
+    @Column(columnDefinition = "boolean default true not null") var keepPinnedRuns: Boolean = true,
     @Id var id: Int = 1
 ) {
     companion object {
@@ -109,7 +129,10 @@ class ReleaseSettings(
     }
 }
 
-interface CiWorkflowRepository : JpaRepository<CiWorkflow, UUID>
+interface CiWorkflowRepository : JpaRepository<CiWorkflow, UUID> {
+    fun findByRepoIgnoreCase(repo: String): List<CiWorkflow>
+    fun findByRepoIgnoreCaseAndFile(repo: String, file: String): CiWorkflow?
+}
 interface CiRunRepository : JpaRepository<CiRun, UUID> {
     fun findByRunId(runId: Long): CiRun?
     fun findTop200ByOrderByCreatedAtDesc(): List<CiRun>
@@ -119,15 +142,17 @@ interface CiRunRepository : JpaRepository<CiRun, UUID> {
 interface BuildRequestRepository : JpaRepository<BuildRequest, UUID> {
     fun findByRunIdIsNullAndCreatedAtAfter(after: Instant): List<BuildRequest>
     fun findByWorkflowId(workflowId: UUID): List<BuildRequest>
+    fun findFirstByRunId(runId: Long): BuildRequest?
 }
 interface ReleaseSettingsRepository : JpaRepository<ReleaseSettings, Int>
 
 data class WorkflowInput(val name: String = "", val repo: String = "", val file: String = "", val defaultRef: String = "main",
                          val dispatchable: Boolean = false, val buildsImages: Boolean = false, val position: Int = 0)
 data class WorkflowView(val id: UUID, val name: String, val repo: String, val file: String, val defaultRef: String,
-                        val dispatchable: Boolean, val buildsImages: Boolean, val position: Int, val url: String) {
+                        val dispatchable: Boolean, val buildsImages: Boolean, val position: Int, val url: String,
+                        val role: String = "WATCHED", val reason: String = "", val filled: List<String> = emptyList(), val watched: Boolean = true, val present: Boolean = true) {
     constructor(w: CiWorkflow, web: String) : this(w.id!!, w.name, w.repo, w.file, w.defaultRef, w.dispatchable, w.buildsImages, w.position,
-        "$web/${w.repo}/actions/workflows/${w.file}")
+        "$web/${w.repo}/actions/workflows/${w.file}", w.role, w.reason, w.filled.split(',').filter { it.isNotBlank() }, w.watched, w.present)
 }
 /** An input of workflow_dispatch; Igor fills version, channel, branch and igor_* itself where the workflow has them */
 data class FormInput(val name: String, val description: String, val type: String, val required: Boolean, val default: String?,
@@ -156,6 +181,33 @@ class GithubApi(
     fun get(path: String, token: String?): JsonNode = call("GET", path, token, null)
     fun post(path: String, token: String, body: Any): JsonNode? = call("POST", path, token, json.writeValueAsString(body))
 
+    private val noRedirects = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build()
+
+    /**
+     * Bytes behind an API path that answers with a redirect to storage (artifact archives). The storage link is
+     * signed: it is fetched without the token, which must not leave GitHub.
+     */
+    fun download(path: String, token: String, limit: Int): ByteArray {
+        val first = noRedirects.send(HttpRequest.newBuilder(URI("$apiUrl$path")).timeout(Duration.ofSeconds(20))
+            .header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Authorization", "Bearer $token").GET().build(), HttpResponse.BodyHandlers.ofInputStream())
+        val r = if (first.statusCode() in 300..399) {
+            first.body().close()
+            val to = first.headers().firstValue("Location").orElseThrow { Failed(502, "GitHub redirected without a location") }
+            noRedirects.send(HttpRequest.newBuilder(URI(to)).timeout(Duration.ofSeconds(60)).GET().build(), HttpResponse.BodyHandlers.ofInputStream())
+        } else first
+        r.body().use { input ->
+            if (r.statusCode() !in 200..299) throw Failed(r.statusCode(), "GitHub answered ${r.statusCode()} for the download")
+            // The request timeout ends with the headers; a body that stops arriving must not hold the thread
+            val reading = java.util.concurrent.CompletableFuture.supplyAsync { input.readNBytes(limit + 1) }
+            val bytes = try { reading.get(60, java.util.concurrent.TimeUnit.SECONDS) }
+                catch (e: java.util.concurrent.TimeoutException) { throw Failed(504, "The download took too long") }
+                catch (e: java.util.concurrent.ExecutionException) { throw Failed(502, "The download broke off") }
+            if (bytes.size > limit) throw Failed(413, "The download is larger than $limit bytes")
+            return bytes
+        }
+    }
+
     private fun call(method: String, path: String, token: String?, body: String?): JsonNode {
         val request = HttpRequest.newBuilder(URI("$apiUrl$path")).timeout(Duration.ofSeconds(20))
             .header("Accept", "application/vnd.github+json").header("X-GitHub-Api-Version", "2022-11-28")
@@ -183,6 +235,8 @@ class CiService(
     private val apps: AppRepository,
     private val accounts: GithubAccounts,
     private val github: GithubApi,
+    private val app: org.openhdfpv.angularbackend.integrations.GithubApp,
+    private val connected: org.openhdfpv.angularbackend.integrations.IntegrationRepoRepository,
     @Value("\${igor.github.web-url:https://github.com}") private val webUrl: String
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -217,8 +271,11 @@ class CiService(
         workflows.delete(w)
     }
 
-    /** Token of the person, else of any admin: reading works with every member's token */
-    private fun reader(user: String?): String? =
+    /** The GitHub App's token; without the app, the token of the person, else of any admin: reading works with every member's token */
+    private fun reader(user: String?): String? = app.token() ?: personal(user)
+    /** A token that may read the organisation's workflow runs: the app's, else a GitHub sign-in (the person's first) */
+    fun readToken(user: String?): String? = reader(user)
+    private fun personal(user: String?): String? =
         (listOfNotNull(user) + accounts.withToken()).asSequence().mapNotNull { runCatching { accounts.token(it) }.getOrNull() }.firstOrNull()
 
     private fun <T> asking(what: () -> T): T = try { what() } catch (e: GithubApi.Failed) {
@@ -241,9 +298,11 @@ class CiService(
         val w = workflow(id)
         if (!w.dispatchable) fail(HttpStatus.FORBIDDEN, "This workflow may not be started from Igor")
         if (!REF.matches(d.ref)) fail(HttpStatus.BAD_REQUEST, "ref is not a branch name")
-        val token = accounts.token(user) ?: fail(HttpStatus.CONFLICT, "Sign in with GitHub to start builds: GitHub then shows who started it")
+        // The app starts it (Igor checked the person is an admin); without the app, the person's own GitHub sign-in
+        val appToken = app.token()
+        val token = appToken ?: accounts.token(user) ?: fail(HttpStatus.CONFLICT, "Sign in with GitHub to start builds: GitHub then shows who started it")
         val release = d.releaseId?.let { releases.findById(it).filter { r -> r.status != ReleaseStatus.DELETED }.orElse(null) ?: fail(HttpStatus.NOT_FOUND, "No such release") }
-        if (release != null && release.channel == Channel.RELEASE) fail(HttpStatus.CONFLICT, "${release.version} is released; plan a new version")
+        if (release != null && release.channel == Channel.RELEASE && release.status != ReleaseStatus.DRAFT) fail(HttpStatus.CONFLICT, "${release.version} is released; plan a new version")
         val declared = asking {
             val content = github.get("/repos/${w.repo}/contents/.github/workflows/${GithubApi.enc(w.file)}?ref=${GithubApi.enc(d.ref)}", token)
             inputsOf(String(Base64.getMimeDecoder().decode(content.path("content").asString("")), UTF_8))
@@ -252,7 +311,11 @@ class CiService(
         // What Igor knows, for workflows that ask for it
         val known = mapOf(
             "version" to release?.version, "channel" to release?.channel?.name?.lowercase(),
-            "igor_release" to release?.id?.toString(), "igor_request" to request.id.toString(), "branch" to d.ref
+            "igor_release" to release?.id?.toString(), "igor_request" to request.id.toString(), "branch" to d.ref,
+            // A stage is built from the commit it was cut from
+            "commit" to release?.takeIf { it.stage != null }?.commitId, "stage" to release?.stage?.name?.lowercase(),
+            // The exact packages of the run a stage was cut from (image-manifest.json)
+            "components" to release?.takeIf { it.stage != null }?.components
         )
         val inputs = linkedMapOf<String, String>()
         for ((name, value) in d.inputs) {
@@ -264,6 +327,9 @@ class CiService(
             inputs[name] = value
         }
         for ((name, value) in known) if (name in declared && value != null) inputs[name] = value
+        // A pinned stage built by a workflow that cannot take the pins would quietly get other packages
+        if (known["components"] != null && "components" !in declared)
+            fail(HttpStatus.CONFLICT, "${w.name} on ${d.ref} has no components input, so it cannot build ${release?.version} from the tested packages")
         declared.values.filter { it.required && it.name !in inputs && it.default == null }.firstOrNull()
             ?.let { fail(HttpStatus.BAD_REQUEST, "${it.name} is required") }
         request.inputs = inputs.entries.joinToString(",", "{", "}") { "\"${esc(it.key)}\":\"${esc(it.value)}\"" }
@@ -276,7 +342,8 @@ class CiService(
                 if (e.status == 403 || e.status == 404) "GitHub refused (${e.message}). The GitHub app needs Actions: read and write on ${w.repo}, and you need write access there."
                 else "GitHub: ${e.message}")
         }
-        request.githubLogin = runCatching { github.get("/user", token).path("login").asString() }.getOrNull()
+        request.githubLogin = if (appToken != null) app.botLogin(runCatching { app.info()?.slug }.getOrNull())
+            else runCatching { github.get("/user", token).path("login").asString() }.getOrNull()
         request.runId = answer?.path("workflow_run_id")?.asLong(0)?.takeIf { it > 0 }
         requests.save(request)
         log.info("{} started {} on {} ({})", user, w.name, d.ref, release?.version ?: "no release")
@@ -306,35 +373,57 @@ class CiService(
     }
 
     /** Asks GitHub for the newest runs of every workflow */
+    @Volatile private var lastPoll: Instant = Instant.EPOCH
+
+    /** Asks GitHub for the newest runs of every watched workflow; while webhooks arrive, only every ten minutes as a safety net */
     @Scheduled(fixedDelayString = "\${igor.ci.poll-ms:120000}", initialDelay = 30_000)
+    fun scheduledPoll() {
+        val hooked = app.lastWebhook().first?.isAfter(Instant.now() - Duration.ofMinutes(30)) == true
+        if (hooked && lastPoll.isAfter(Instant.now() - Duration.ofMinutes(10))) return
+        poll()
+    }
+
     fun poll() {
         if (!polling.compareAndSet(false, true)) return
         try {
+            lastPoll = Instant.now()
             val token = reader(null) ?: return
-            for (w in list()) try { refresh(w, token) } catch (e: Exception) { log.info("CI runs of {}: {}", w.name, e.message) }
+            for (w in list().filter { it.watched && it.present }) try { refresh(w, token) } catch (e: Exception) { log.info("CI runs of {}: {}", w.name, e.message) }
         } finally { polling.set(false) }
     }
 
     @Transactional
     fun refresh(w: CiWorkflow, token: String) {
         val found = github.get("/repos/${w.repo}/actions/workflows/${GithubApi.enc(w.file)}/runs?per_page=30", token).path("workflow_runs")
+        record(w, found.toList())
+    }
+
+    /** Runs as GitHub describes them (list or webhook), matched to the build requests started from Igor; returns the runs that changed state */
+    @Transactional
+    fun record(w: CiWorkflow, found: List<JsonNode>): List<CiRun> {
+        val changed = mutableListOf<CiRun>()
         val open = requests.findByRunIdIsNullAndCreatedAtAfter(Instant.now() - Duration.ofHours(6)).filter { it.workflowId == w.id }
         val claimed = mutableSetOf<UUID>()
         // Requests whose run names them: only that run may have them, never a guess by time
-        val titles = found.toList().map { it.path("display_title").asString(it.path("name").asString("")) }
+        val titles = found.map { it.path("display_title").asString(it.path("name").asString("")) }
         val named = open.filter { q -> titles.any { q.id.toString() in it } }.mapNotNull { it.id }.toSet()
         for (r in found) {
             val runId = r.path("id").asLong()
             val run = runs.findByRunId(runId) ?: CiRun(runId, w.id!!, "", status = "", url = "", createdAt = Instant.now(), updatedAt = Instant.now())
+            val attempt = r.path("run_attempt").asInt(1)
+            // A late webhook: the run is further than it says
+            if (run.id != null && (attempt < run.attempt || (attempt == run.attempt && run.status == "completed" && r.path("status").asString("") != "completed"))) continue
+            val before = run.status to run.conclusion
             run.title = r.path("display_title").asString(r.path("name").asString("")).take(255)
             run.branch = r.path("head_branch").asString(null)
+            r.path("pull_requests").toList().firstOrNull()?.path("base")?.path("ref")?.asString(null)?.let { run.baseBranch = it }
             run.sha = r.path("head_sha").asString(null)
             run.event = r.path("event").asString(null)
             run.actor = r.path("triggering_actor").path("login").asString(r.path("actor").path("login").asString(null))
             run.status = r.path("status").asString("unknown")
             run.conclusion = r.path("conclusion").asString(null)
             run.url = r.path("html_url").asString("")
-            run.attempt = r.path("run_attempt").asInt(1)
+            run.attempt = attempt
             run.createdAt = runCatching { Instant.parse(r.path("created_at").asString()) }.getOrDefault(run.createdAt)
             run.updatedAt = runCatching { Instant.parse(r.path("updated_at").asString()) }.getOrDefault(run.updatedAt)
             if (run.requestId == null) {
@@ -347,8 +436,10 @@ class CiService(
                     if (request.runId == null) { request.runId = runId; requests.save(request) }
                 }
             }
+            if (before != (run.status to run.conclusion)) changed += run
             runs.save(run)
         }
+        return changed
     }
 
     /** The run GitHub started for this request: its id, or the id in its title, or same person, branch and time */
@@ -379,7 +470,9 @@ class CiService(
         val out = StringBuilder()
         val sources = mutableListOf<String>(); val problems = mutableListOf<String>()
         // An app has its own repository; OpenHD itself is made of the ones in the settings
-        val repos = if (release.isApp) listOfNotNull(apps.findBySlug(release.product)?.repo?.takeIf { it.isNotBlank() }) else settings().noteRepos.lines()
+        // Connected repositories marked for release texts, else the list of the old settings
+        val chosen = connected.findAll().filter { it.connected && it.notes }.map { r -> r.fullName + (r.notesBranch?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "") }
+        val repos = if (release.isApp) listOfNotNull(apps.findBySlug(release.product)?.repo?.takeIf { it.isNotBlank() }) else chosen.ifEmpty { settings().noteRepos.lines() }
         for (line in repos.filter { it.isNotBlank() }) {
             val repo = line.substringBefore('@')
             // owner/repo@branch keeps its branch; without one, the branch of the release
@@ -408,7 +501,7 @@ class CiService(
         val FILE = Regex("[A-Za-z0-9_.-]+\\.ya?ml")
         val REF = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
         val NOTE_REPO = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9][A-Za-z0-9._/-]{0,199})?")
-        val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch")
+        val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch", "components")
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
         /** The workflow_dispatch inputs of a workflow file */

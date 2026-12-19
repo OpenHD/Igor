@@ -1,0 +1,75 @@
+// Preview of the new release flow (ng serve): releases with stages, runs with their release and retention, cutting a release candidate, the final version from its commit. Needs playwright-core.
+const {chromium}=require('playwright-core');
+const U=process.env.URL||'http://localhost:4201',S=process.env.SHOTS||'';
+let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/google-chrome'});
+ for (const [kind,opts] of [['desktop',{viewport:{width:1400,height:900}}],['phone',{viewport:{width:412,height:900},isMobile:true}]]) {
+ const p=await (await b.newContext(opts)).newPage(); p.setDefaultTimeout(6000);
+ p.on('pageerror',e=>ok(false,kind+' page error '+e.message));
+ const shot=n=>S&&p.screenshot({path:`${S}/${kind}-flow-${n}.png`,fullPage:true});
+ const fits=async m=>ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),kind+' '+m+' fits');
+ await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'});
+ ok(await p.locator('.f-targets > li').count()===3,kind+' three releases being worked on');
+ ok(await p.locator('.f-outs').getByText('Latest').count()===1,kind+' one Latest');
+ ok((await p.locator('.f-linehead h2').allTextContents()).join('|')==='3.0 Albatros|2.6|3.1|2.5',kind+' lines in order: next, stable, planned, ended');
+ ok(await p.locator('.f-line',{hasText:'2.6'}).first().locator('.f-targets > li',{hasText:'2.6.5'}).count()===1,kind+' the bugfix release sits in its line');
+ await fits('releases'); await shot('releases');
+ await p.locator('.w-subtabs a',{hasText:'Runs'}).click(); await p.waitForURL('**/releases/runs');
+ ok(await p.locator('.f-grouphead strong').first().textContent()==='3.0.0 – Albatros',kind+' runs grouped by release');
+ ok(await p.locator('.f-grouphead',{hasText:'Without release'}).count()===1,kind+' runs without a release in their own group');
+ await shot('runs-grouped');
+ await p.getByRole('button',{name:'None',exact:true}).click();
+ await p.waitForTimeout(300); const nr=await p.locator('.f-runs > li').count(); ok(nr>20,kind+' runs listed '+nr);
+ ok(await p.locator('.f-chip',{hasText:'3.0.0-beta2'}).count()===1,kind+' stage build carries its stage');
+ ok(await p.locator('.f-keep',{hasText:'goes tonight'}).count()>0,kind+' some go tonight');
+ await fits('runs'); await shot('runs');
+ await p.locator('.f-runs > li',{hasText:'pi5'}).first().locator('.f-row').click().catch(()=>{});
+ await p.locator('.f-runs > li .f-row').nth(1).click(); await shot('run-open');
+ await p.locator('.w-subtabs a',{hasText:'Retention'}).click(); await shot('retention');
+ const before=await p.locator('.a-plan li').count();
+ await p.locator('.f-rules li',{hasText:'dev-release'}).getByLabel('Edit').click();
+ await p.getByLabel('Keep the newest').fill('3'); await p.getByRole('button',{name:'Save',exact:true}).click();
+ await p.waitForTimeout(300); const after=await p.locator('.a-plan li').count(); ok(after>before,kind+' fewer kept: more go tonight '+before+'->'+after); await shot('retention-after');
+ await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'});
+ await p.locator('.f-targets > li',{hasText:'Albatros'}).getByRole('link',{name:/Cut 3.0.0-rc1/}).click();
+ ok(await p.locator('.f-cut h2',{hasText:'3.0.0-rc1'}).isVisible(),kind+' cut dialog for rc1');
+ await shot('cut-rc');
+ // A run without a package list: the images would get the newest packages, so Igor asks why
+ ok(await p.getByLabel(/newest packages anyway/).count()===0,kind+' no reason asked for a run with a package list');
+ const older=p.getByRole('button',{name:/Older runs/}); if(await older.count()) await older.click();
+ const bare=p.locator('.f-pickrun label',{hasText:'no package list'}).first();
+ ok(await bare.count()===1,kind+' a run without a package list is marked');
+ await bare.locator('input').check();
+ ok(await p.locator('.f-cut .f-amber',{hasText:'no package list of this run'}).waitFor({timeout:2000}).then(()=>true,()=>false),kind+' warns that the packages are not the run\'s');
+ await p.getByLabel(/newest packages anyway/).waitFor({timeout:2000}).catch(()=>{}); ok(await p.getByRole('button',{name:'Build 3.0.0-rc1'}).isDisabled(),kind+' no list blocks without reason');
+ await p.getByLabel(/newest packages anyway/).fill('Pi 5 fix only'); ok(await p.getByRole('button',{name:'Build 3.0.0-rc1'}).isEnabled(),kind+' a reason unblocks it');
+ await shot('cut-no-packages');
+ await p.locator('.f-pickrun input').first().check();
+ ok(await p.getByLabel(/newest packages anyway/).waitFor({state:'detached',timeout:2000}).then(()=>true,()=>false),kind+' back on a run with a list');
+ await p.getByRole('button',{name:'Build 3.0.0-rc1'}).click();
+ ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-badge',{hasText:'being built'}).waitFor({timeout:2000}).then(()=>true,()=>false),kind+' rc1 being built');
+ await p.waitForTimeout(3000);
+ ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-badge',{hasText:'with testers'}).isVisible(),kind+' rc1 with testers');
+ ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-pinned').isVisible(),kind+' rc1 built with the packages as tested');
+ await p.locator('.f-head').getByRole('link',{name:/Release 3.0.0/}).click();
+ ok(await p.locator('.f-same').waitFor({timeout:3000}).then(()=>true,()=>false),kind+' final from the rc commit');
+ ok(await p.getByRole('button',{name:'Build 3.0.0'}).isDisabled(),kind+' gate blocks without reason');
+ await p.getByLabel(/Why release anyway/).fill('Rock 5B is checked by Raphael'); await shot('cut-final');
+ await p.getByRole('button',{name:'Build 3.0.0'}).click(); await p.waitForTimeout(3000);
+ await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'}).catch(()=>{});
+ await shot('after');
+ // The release text: a real editor with preview and a suggestion from the pull requests
+ await p.locator('.f-targets > li',{hasText:'3.1.0'}).getByRole('link',{name:'Open',exact:true}).click(); await p.waitForURL('**/targets/**');
+ const editor=p.getByLabel('Release text in Markdown');
+ ok(await editor.isVisible(),kind+' empty text opens in the editor');
+ ok((await editor.boundingBox()).height>200,kind+' the editor is large');
+ await p.getByRole('button',{name:'Suggest a text'}).click();
+ let filled=false; for(let i=0;i<30&&!filled;i++){filled=(await editor.inputValue()).includes('### Changes'); if(!filled) await p.waitForTimeout(100);} ok(filled,kind+' suggestion fills in the changes');
+ ok(await p.getByText('not saved').isVisible(),kind+' says it is not saved');
+ await p.getByRole('button',{name:'Preview'}).click(); ok(await p.locator('.f-notesview h4').first().waitFor({timeout:2000}).then(()=>true,()=>false),kind+' preview renders Markdown');
+ await p.getByRole('button',{name:'Save text'}).click(); await p.waitForTimeout(300); ok(await p.getByRole('button',{name:'Save text'}).isDisabled(),kind+' saved');
+ await fits('release text'); await shot('text');
+ }
+ await b.close(); console.log(bad?bad+' FAILED':'all ok'); process.exit(bad?1:0);
+})();
