@@ -52,7 +52,7 @@ class CiWorkflow(
     @Column(nullable = false) var buildsImages: Boolean = false,
     @Column(nullable = false) var position: Int = 0,
     /** Found by reading the repository (integrations) rather than typed in; BUILDS, PUBLISHES or WATCHED */
-    @Column(columnDefinition = "varchar(16) default 'WATCHED' not null") var role: String = "WATCHED",
+    @Column(length = 16, nullable = false) @org.hibernate.annotations.ColumnDefault("'WATCHED'") var role: String = "WATCHED",
     /** Why Igor thinks so */
     @Column(columnDefinition = "text default '' not null") var reason: String = "",
     /** Inputs Igor fills itself, comma separated */
