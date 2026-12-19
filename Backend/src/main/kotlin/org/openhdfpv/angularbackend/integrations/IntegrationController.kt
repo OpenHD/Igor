@@ -46,6 +46,13 @@ class IntegrationController(private val s: IntegrationService, private val app: 
         return overview()
     }
 
+    /** Address and a new secret for GitHub's webhooks, set on both sides */
+    @PostMapping("/app/webhook")
+    fun webhook(): Overview {
+        app.setUpWebhook(s.status().webhookUrl)
+        return overview()
+    }
+
     @GetMapping("/repos/{owner}/{name}")
     fun repo(@PathVariable owner: String, @PathVariable name: String): RepoDetail {
         val r = s.repo("$owner/$name")

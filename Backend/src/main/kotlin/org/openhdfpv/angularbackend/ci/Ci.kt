@@ -179,6 +179,7 @@ class GithubApi(
     class Failed(val status: Int, message: String) : RuntimeException(message)
 
     fun get(path: String, token: String?): JsonNode = call("GET", path, token, null)
+    fun patch(path: String, token: String, body: Any): JsonNode = call("PATCH", path, token, json.writeValueAsString(body))
     fun post(path: String, token: String, body: Any): JsonNode? = call("POST", path, token, json.writeValueAsString(body))
 
     private val noRedirects = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build()
