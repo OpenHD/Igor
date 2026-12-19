@@ -104,7 +104,8 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
                      val pinned: Boolean = false) {
     constructor(r: Release) : this(r.id!!, r.stage!!, r.stageNumber, r.version, stateOf(r), r.commitId, r.fromRun, r.createdBy, r.createdAt,
         r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
-        r.files.filter { it.purgedAt == null }.mapNotNull { it.build }.maxOrNull()?.let(::runKey), r.components != null)
+        // Nothing offered (building, withdrawn): the newest build it has
+        if (r.files.any { it.offered }) offeredRun(r) else r.files.filter { it.purgedAt == null && it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.build?.let(::runKey), r.components != null)
     companion object {
         fun stateOf(r: Release) = when {
             r.withdrawnAt != null -> StageState.WITHDRAWN
@@ -249,7 +250,7 @@ class TargetService(
                 .maxByOrNull { it.stageNumber * 1_000_000_000L + it.createdAt.epochSecond }
                 ?: fail(HttpStatus.CONFLICT, "The final version is built from a release candidate; cut one first")
             lastRc = rc
-            (rc.fromRun ?: runs.keyOfBuild(rc)) to (rc.commitId ?: fail(HttpStatus.CONFLICT, "${rc.version} does not say which commit it was built from"))
+            (rc.fromRun ?: offeredRun(rc)) to (rc.commitId ?: fail(HttpStatus.CONFLICT, "${rc.version} does not say which commit it was built from"))
         } else {
             val key = input.fromRun?.trim()?.ifEmpty { null } ?: fail(HttpStatus.BAD_REQUEST, "fromRun is required: the run whose commit is built")
             key to (runs.commitOf(key) ?: fail(HttpStatus.BAD_REQUEST, "Igor does not know the commit of run $key"))
@@ -291,7 +292,7 @@ class TargetService(
      */
     private fun packagesFor(rc: Release?, from: String?, user: String): String? {
         rc?.components?.let { return it }
-        val runId = (if (rc != null) runs.keyOfBuild(rc) else from)?.toLongOrNull() ?: return null
+        val runId = (if (rc != null) offeredRun(rc) else from)?.toLongOrNull() ?: return null
         return try { manifests.of(runId, user) } catch (e: Exception) {
             fail(HttpStatus.BAD_GATEWAY, "The package list of run $runId could not be read: ${e.message}")
         }

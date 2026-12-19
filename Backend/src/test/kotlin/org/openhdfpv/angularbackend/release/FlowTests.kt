@@ -182,6 +182,13 @@ class FlowTests : ApiTest() {
     }
 
     @Test
+    fun `a stage built again names the run whose files it offers`() {
+        val t = plan("3.0.0")["id"].asText()
+        val id = build("3.0.0-rc1", "TESTING", "99-1"); build("3.0.0-rc1", "TESTING", "101-1")
+        assertEquals("101", target(t)["stages"].single { it["id"].asText() == id }["buildRun"].asText())
+    }
+
+    @Test
     fun `a withdrawn stage is no longer offered`() {
         build("3.0.0-dev.50", "NIGHTLY", "50-1")
         val t = plan("3.0.0")["id"].asText()

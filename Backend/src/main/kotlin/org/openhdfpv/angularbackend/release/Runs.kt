@@ -24,6 +24,8 @@ data class Keep(val why: KeepReason, val n: Int? = null, val until: Instant? = n
 /** STAGE: Igor built it for a stage; HAND: moved there; BRANCH: the release worked on from its branch then; BASE: by the branch its pull request goes into */
 /** 4711 for build 4711-2 (GitHub run and attempt); a name given by hand (upload-jan) stays whole */
 fun runKey(build: String): String = Regex("(\\d+)-\\d+").matchEntire(build)?.groupValues?.get(1) ?: build
+/** The run whose files a release offers; null when none are offered or they come from several runs */
+fun offeredRun(r: Release): String? = r.files.filter { it.offered }.mapNotNull { it.build }.map(::runKey).distinct().singleOrNull()
 
 enum class AssignedBy { STAGE, HAND, BRANCH, BASE, NONE }
 data class RunFileView(val id: UUID, val device: String?, val filename: String, val size: Long, val trashed: Boolean)
@@ -74,7 +76,6 @@ class RunService(
     }
 
     fun keyOf(build: String) = runKey(build)
-    fun keyOfBuild(r: Release): String? = r.files.mapNotNull { it.build }.firstOrNull()?.let { keyOf(it) }
     fun ciRun(key: String): CiRun? = key.toLongOrNull()?.let { ciRuns.findByRunId(it) }
     /** The commit a run built: GitHub's, or the one its upload named */
     fun commitOf(key: String): String? = ciRun(key)?.sha

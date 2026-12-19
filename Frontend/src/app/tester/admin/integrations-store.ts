@@ -160,14 +160,18 @@ export class IntegrationsStore {
   }
 
   // One repository
+  /** The one last opened: a late answer for another one is not shown */
+  private opened = '';
   async open(name: string): Promise<void> {
+    this.opened = name;
     if (!this.live) { this.demoDetail(name); return; }
     if (!this.loaded()) await this.load();
+    if (this.opened !== name) return;
     const r = this.repos().find(x => x.name === name);
     if (!r) { this.detail.set(null); return; }
     if (this.detail()?.repo.id !== r.id) this.detail.set(null);
     const d = await this.run(() => this.call<RepoDetail>('GET', `/repos/${r.fullName}`));
-    if (d) this.detail.set(d);
+    if (d && this.opened === name) this.detail.set(d);
   }
   private demoDetail(name: string): void {
     if (!this.loaded()) { this.app.set(this.d.app); this.repos.set(this.d.repos); this.events.set(this.d.events); this.loaded.set(true); void this.r.load(); }
@@ -183,7 +187,8 @@ export class IntegrationsStore {
     }
     const d = await this.run(() => live(r));
     if (d) {
-      this.detail.set(d); this.repos.update(list => list.map(x => x.id === d.repo.id ? d.repo : x)); void this.r.load();
+      if (this.opened === name) this.detail.set(d);
+      this.repos.update(list => list.map(x => x.id === d.repo.id ? d.repo : x)); void this.r.load();
       void this.call<IgorEvent[]>('GET', '/activity').then(a => this.events.set(a)).catch(() => undefined);
     }
     return !!d;
