@@ -63,7 +63,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  // The release text: a real editor with preview and a suggestion from the pull requests
  await p.locator('.f-targets > li',{hasText:'3.1.0'}).getByRole('link',{name:'Open',exact:true}).click(); await p.waitForURL('**/targets/**');
  const editor=p.getByLabel('Release text in Markdown');
- ok(await editor.isVisible(),kind+' empty text opens in the editor');
+ ok(await editor.waitFor({timeout:3000}).then(()=>true,()=>false),kind+' empty text opens in the editor');
  ok((await editor.boundingBox()).height>200,kind+' the editor is large');
  await p.getByRole('button',{name:'Suggest a text'}).click();
  let filled=false; for(let i=0;i<30&&!filled;i++){filled=(await editor.inputValue()).includes('### Changes'); if(!filled) await p.waitForTimeout(100);} ok(filled,kind+' suggestion fills in the changes');
