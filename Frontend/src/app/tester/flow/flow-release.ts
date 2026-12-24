@@ -29,7 +29,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, RANK, Run, Stage, StageKind, ago
             @if (x.releasedAt) { · {{ t.l('released', 'veröffentlicht') }} {{ x.releasedAt | date: 'dd.MM.yyyy' }} }
             @if (x.problems; as p) { · <a class="t-textlink" routerLink="/test/team/problems">{{ p.open }} {{ t.l('problems open', 'Probleme offen') }}@if (p.blocking) { , {{ p.blocking }} {{ t.l('blocking', 'blockierend') }} }, {{ p.fixed }} {{ t.l('fixed', 'behoben') }}</a> }</p>
           @if (told()) { <p class="t-card f-told" role="status"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ told() }}</p> }
-          @if (f.error()) { <p class="t-card t-no" role="alert">{{ f.error() }}</p> }
+          @if (f.error() && !cutKind()) { <p class="t-card t-no" role="alert">{{ f.error() }}</p> }
           @if (!cutKind()) { @if (f.nextStep(x); as n) {
             <p class="f-next" [class.f-warn]="n.warn" [class.f-wait]="n.wait"><i class="bi" [class]="n.wait ? 'bi-hourglass-split' : n.warn ? 'bi-exclamation-triangle' : 'bi-arrow-right-circle'" aria-hidden="true"></i> {{ n.text }}</p>
             <div class="a-buttons f-left">
@@ -83,6 +83,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, RANK, Run, Stage, StageKind, ago
               <textarea class="a-mono f-editor" rows="12" [value]="notes()" (input)="notes.set($any($event.target).value)"></textarea>
               <small>{{ k === 'final' ? t.l('From the text of the release, plus all betas and release candidates.', 'Aus dem Text des Releases und allen Betas und Release-Kandidaten.') : t.l('Testers read this in the ImageWriter.', 'Das lesen die Tester im ImageWriter.') }}</small></label>
             <p class="a-nobuild"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ what(k) }}</p>
+            @if (f.error()) { <p class="t-card t-no" role="alert">{{ f.error() }}</p> }
             <div class="a-buttons"><a class="t-btn t-second" [routerLink]="[]" [queryParams]="{ cut: null, from: null }">{{ t.l('Cancel', 'Abbrechen') }}</a>
               <button type="submit" class="t-btn t-primary" [disabled]="!ready()"><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Build', 'Bauen:') }} {{ f.nextVersion(x, k, from()) }}</button></div>
           </form>
