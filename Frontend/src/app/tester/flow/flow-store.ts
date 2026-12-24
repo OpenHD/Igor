@@ -9,7 +9,8 @@ export type Trigger = 'push' | 'manual' | 'igor' | 'pr' | 'upload';
 export type StageKind = 'beta' | 'rc' | 'final';
 /** planned: only its name exists; failed: its build failed */
 /** empty: its build is through, but none of its files came to Igor */
-export type StageState = 'planned' | 'building' | 'failed' | 'empty' | 'testing' | 'out' | 'withdrawn';
+/** ready: built, nobody gets it yet. A final version always waits for a person, a beta or candidate only when devices are missing */
+export type StageState = 'planned' | 'building' | 'failed' | 'empty' | 'ready' | 'testing' | 'out' | 'withdrawn';
 /** Only a name so far: holds nothing up, can be dropped or built */
 export const idle = (s: { state: StageState }) => s.state === 'planned' || s.state === 'empty';
 export type TargetState = 'planned' | 'development' | 'released';
@@ -51,7 +52,15 @@ export interface Stage {
   confirmations: Confirmation[]; overrideReason?: string;
   /** Built with the exact packages of its run (image-manifest), not the newest ones */
   pinned?: boolean;
+  /** Devices the version before it has files for and this one does not */
+  missing?: string[];
+  /** Devices it has checked files for */
+  devices?: string[];
 }
+/** Can be let out by hand: built, or its build failed but some files came */
+export const canGoOut = (s: Stage) => s.state === 'ready' || (s.state === 'failed' && !!s.devices?.length);
+/** Goes out only with a reason */
+export const notWhole = (s: Stage) => s.state === 'failed' || !!s.missing?.length;
 export interface Target {
   id: string; version: string; title: string; line: string; branch: string; state: TargetState;
   due?: string; releasedAt?: number; notes: string;
@@ -196,8 +205,9 @@ interface ApiRun { key: string; runId: number | null; workflow: string | null; r
   pinned: boolean; targetId: string | null; assignedBy: 'STAGE' | 'HAND' | 'NAME' | 'BRANCH' | 'BASE' | 'NONE'; stageId: string | null; stageVersion: string | null;
   keep: { why: string; n: number | null; until: string | null; stage: string | null }; packages?: boolean | null;
   delivers?: boolean; names?: { base: string; kind: 'BETA' | 'RC'; number: number; label: string } | null; }
-interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'PLANNED' | 'BUILDING' | 'FAILED' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
-  fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean; }
+interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'PLANNED' | 'BUILDING' | 'FAILED' | 'EMPTY' | 'READY' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
+  fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean;
+  missing?: string[]; devices?: string[]; }
 interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
   dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[];
   named?: Partial<Record<'BETA' | 'RC', number>>; }
@@ -259,7 +269,8 @@ export class FlowStore {
         state: t.state.toLowerCase() as TargetState, due: t.dueDate ?? undefined, releasedAt: t.releasedAt ? Date.parse(t.releasedAt) : undefined, notes: t.notes, fix: t.fix, named: t.named && { beta: t.named.BETA ?? 0, rc: t.named.RC ?? 0 } })));
       this.stages.set(targets.flatMap(t => t.stages.map(s => ({ id: s.id, target: t.id, kind: s.kind.toLowerCase() as StageKind, n: s.number, version: s.version,
         state: s.state.toLowerCase() as StageState, from: s.fromRun ?? '', run: s.buildRun ?? '', commit: (s.commit ?? '').slice(0, 7), at: Date.parse(s.publishedAt ?? s.createdAt),
-        by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined, pinned: !!s.pinned }))));
+        by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined, pinned: !!s.pinned,
+        missing: s.missing ?? [], devices: s.devices ?? [] }))));
       this.keepStages.set(retention.keepStageRuns); this.keepPinned.set(retention.keepPinnedRuns);
       this.rules.set(retention.rules.map((r, i) => ({ id: r.id ?? 'k' + i, branch: r.branch, keepCount: r.keepCount, keepDays: r.keepDays, enabled: r.enabled })));
       this.error.set(''); this.loaded.set(true);
@@ -390,10 +401,18 @@ export class FlowStore {
     if (t.state === 'released') return null;
     const l = this.ts.l.bind(this.ts), de = this.ts.s().lang === 'de', when = (at: number) => ago(at, Date.now(), de);
     const stages = this.stagesOf(t.id).filter(s => s.state !== 'withdrawn');
-    const failed = stages.find(s => s.state === 'failed'), building = stages.find(s => s.state === 'building'), testing = stages.filter(s => s.state === 'testing').at(-1);
+    const failed = stages.find(s => s.state === 'failed'), building = stages.find(s => s.state === 'building'), ready = stages.find(s => s.state === 'ready'), testing = stages.filter(s => s.state === 'testing').at(-1);
     if (failed) return { warn: true, text: l(`The build of ${failed.version} failed. Withdraw it, then build it again.`, `Der Build von ${failed.version} ist fehlgeschlagen. Zieh ihn zurück und baue neu.`),
       label: l('Look at it', 'Ansehen'), icon: 'bi-wrench', query: { stage: failed.id } };
-    if (building) return { wait: true, text: l(`${building.version} is being built since ${when(building.at)}. Testers get it once the images are checked.`, `${building.version} wird gebaut (${when(building.at)} gestartet). Tester bekommen es, sobald die Images geprüft sind.`) };
+    if (building) return { wait: true, text: building.kind === 'final'
+      ? l(`${building.version} is being built since ${when(building.at)}. Nobody gets it before you release it.`, `${building.version} wird gebaut (${when(building.at)} gestartet). Niemand bekommt es, bevor du es freigibst.`)
+      : l(`${building.version} is being built since ${when(building.at)}. Testers get it once all images are here and checked.`, `${building.version} wird gebaut (${when(building.at)} gestartet). Tester bekommen es, sobald alle Images da und geprüft sind.`) };
+    if (ready) {
+      const names = (ready.missing ?? []).map(d => DEVICE_NAMES[d] ?? d).join(', '), look = { label: l('Look at it', 'Ansehen'), icon: 'bi-eye', query: { stage: ready.id } };
+      if (names) return { ...look, warn: true, text: l(`${ready.version} is built, but there is nothing for ${names}. Decide whether it goes out anyway.`, `${ready.version} ist gebaut, aber für ${names} fehlt etwas. Entscheide, ob es trotzdem rausgeht.`) };
+      if (ready.kind !== 'final') return { wait: true, text: l(`${ready.version} is built and complete. Testers get it in a moment.`, `${ready.version} ist gebaut und vollständig. Tester bekommen es gleich.`) };
+      return { ...look, label: l(`Check and release ${ready.version}`, `${ready.version} prüfen und freigeben`), icon: 'bi-rocket-takeoff', text: l(`${ready.version} is built and complete. Nobody has it yet: you release it.`, `${ready.version} ist gebaut und vollständig. Noch hat es niemand: Du gibst es frei.`) };
+    }
     const out = this.outside(t).filter(x => x.from).at(-1);
     if (out && (!testing || RANK[out.kind] > RANK[testing.kind] || (out.kind === testing.kind && out.n > testing.n))) {
       const v = this.nextVersion(t, out.kind, out.from);
@@ -401,8 +420,8 @@ export class FlowStore {
         label: l(`Build ${v} for testers`, `${v} für Tester bauen`), icon: 'bi-people', query: { cut: out.kind, from: out.from!.id } };
     }
     const kind = this.nextKind(t), v = this.nextVersion(t, kind);
-    if (kind === 'final') return { text: l(`Testers have ${testing!.version} since ${when(testing!.at)}. When it holds, release it to everyone.`, `Tester haben ${testing!.version} (${when(testing!.at)}). Wenn es sich bewährt, gib es für alle frei.`),
-      label: l(`Release ${v}`, `${v} veröffentlichen`), icon: 'bi-rocket-takeoff', query: { cut: kind } };
+    if (kind === 'final') return { text: l(`Testers have ${testing!.version} since ${when(testing!.at)}. When it holds, build the final version from it.`, `Tester haben ${testing!.version} (${when(testing!.at)}). Wenn es sich bewährt, bau daraus die finale Version.`),
+      label: l(`Build the final ${v}`, `Finale ${v} bauen`), icon: 'bi-hammer', query: { cut: kind } };
     const newest = this.candidates(t)[0];
     if (!newest) return { text: l(`No finished build from ${t.branch || 'its branch'} yet.`, `Noch kein fertiger Build aus ${t.branch || 'seinem Branch'}.`), label: l('To the builds', 'Zu den Builds'), icon: 'bi-hammer', link: '/test/team/releases/runs' };
     return { text: testing ? l(`Testers have ${testing.version}; the newest build is from ${when(newest.at)}.`, `Tester haben ${testing.version}; der neueste Build ist ${when(newest.at)} fertig geworden.`)
@@ -463,11 +482,17 @@ export class FlowStore {
     // The demo build takes a few seconds
     setTimeout(() => {
       this.patchRun(run.id, { status: 'ok', minutes: 41, files: files(version, wf.id === 'images-3' ? DEVICES : ['raspberry-pi-2-4', 'x86', 'zero3w']) });
-      this.stages.update(ss => ss.map(s => s.id === id ? { ...s, state: kind === 'final' ? 'out' : 'testing' } : s));
-      if (kind === 'final') this.targets.update(ts => ts.map(x => x.id === t.id ? { ...x, state: 'released', releasedAt: Date.now() } : x));
+      this.stages.update(ss => ss.map(s => s.id === id ? { ...s, state: kind === 'final' ? 'ready' : 'testing' } : s));
     }, 2500);
     if (t.state === 'planned') this.targets.update(ts => ts.map(x => x.id === t.id ? { ...x, state: 'development' } : x));
     return { id, message: '' };
+  }
+  /** Lets a built stage out: the final version to everyone, others to testers. Not whole: with a reason */
+  letOut(s: Stage, reason?: string): Promise<boolean> {
+    return this.act(() => {
+      this.stages.update(ss => ss.map(x => x.id === s.id ? { ...x, state: s.kind === 'final' ? 'out' : 'testing', overrideReason: reason || x.overrideReason } : x));
+      if (s.kind === 'final') this.targets.update(ts => ts.map(x => x.id === s.target ? { ...x, state: 'released', releasedAt: Date.now() } : x));
+    }, () => this.rs.call('POST', `/release-targets/${s.target}/stages/${s.id}/release`, { reason: reason || null }));
   }
   withdraw(s: Stage): Promise<boolean> {
     return this.act(() => this.stages.update(ss => ss.map(x => x.id === s.id ? { ...x, state: 'withdrawn' } : x)),

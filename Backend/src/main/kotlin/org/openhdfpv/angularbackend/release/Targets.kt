@@ -3,8 +3,6 @@ package org.openhdfpv.angularbackend.release
 import jakarta.persistence.*
 import org.openhdfpv.angularbackend.catalog.CatalogService
 import org.openhdfpv.angularbackend.catalog.Versions
-import org.openhdfpv.angularbackend.ci.BuildRequestRepository
-import org.openhdfpv.angularbackend.ci.CiRunRepository
 import org.openhdfpv.angularbackend.ci.CiService
 import org.openhdfpv.angularbackend.ci.CiWorkflowRepository
 import org.openhdfpv.angularbackend.ci.Dispatch
@@ -97,8 +95,11 @@ interface RunRetentionRuleRepository : JpaRepository<RunRetentionRule, UUID> {
     fun findAllByOrderByPositionAsc(): List<RunRetentionRule>
 }
 
-/** PLANNED: only its name exists, nothing was started. FAILED: its last build failed. EMPTY: its build is through, but none of its files came to Igor. */
-enum class StageState { PLANNED, BUILDING, FAILED, EMPTY, TESTING, OUT, WITHDRAWN;
+/**
+ * PLANNED: only its name exists, nothing was started. FAILED: its last build failed. EMPTY: its build is through, but none of its files came to Igor.
+ * READY: built, its files are here, nobody gets it yet: a person has to let it out.
+ */
+enum class StageState { PLANNED, BUILDING, FAILED, EMPTY, READY, TESTING, OUT, WITHDRAWN;
     /** Only a name so far: holds nothing up, can be dropped or built now */
     val idle get() = this == PLANNED || this == EMPTY
 }
@@ -108,12 +109,19 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
                      /** Run whose files it holds (GitHub run id) */
                      val buildRun: String?,
                      /** Built from the exact package list of its run (image-manifest), not from the newest packages */
-                     val pinned: Boolean = false) {
-    constructor(r: Release, state: StageState = stateOf(r)) : this(r.id!!, r.stage!!, r.stageNumber, r.version, state, r.commitId, r.fromRun, r.createdBy, r.createdAt,
+                     val pinned: Boolean = false,
+                     /** Devices the version before it has files for and this one does not; only while it is not out */
+                     val missing: List<String> = emptyList(),
+                     /** Devices it has checked files for */
+                     val devices: List<String> = emptyList()) {
+    constructor(r: Release, state: StageState = stateOf(r), missing: List<String> = emptyList()) : this(r.id!!, r.stage!!, r.stageNumber, r.version, state, r.commitId, r.fromRun, r.createdBy, r.createdAt,
         r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
         // Nothing offered (building, withdrawn): the newest build it has
-        if (r.files.any { it.offered }) offeredRun(r) else r.files.filter { it.purgedAt == null && it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.build?.let(::runKey), r.components != null)
+        if (r.files.any { it.offered }) offeredRun(r) else r.files.filter { it.purgedAt == null && it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.build?.let(::runKey), r.components != null,
+        missing, devicesOf(r))
     companion object {
+        /** Devices with a checked file that is still there */
+        fun devicesOf(r: Release): List<String> = r.files.filter { it.state == FileState.READY && it.trashedAt == null && it.purgedAt == null }.mapNotNull { it.device }.distinct().sorted()
         fun stateOf(r: Release) = when {
             r.withdrawnAt != null -> StageState.WITHDRAWN
             r.status == ReleaseStatus.DRAFT -> StageState.BUILDING
@@ -137,6 +145,8 @@ data class CutInput(val kind: StageKind = StageKind.BETA,
                     /** Workflow that builds it; default: the one of the run */
                     val workflowId: UUID? = null,
                     val notes: String = "", val overrideReason: String? = null)
+/** Why it goes out although its build failed or devices are missing */
+data class ReleaseStageInput(val reason: String? = null)
 data class CutResult(val stage: StageView, val started: Boolean, val message: String)
 
 /** Gives versions their place among the stages of a release; used by ReleaseService whenever a version appears or goes out */
@@ -192,8 +202,8 @@ class TargetService(
     private val catalog: CatalogService,
     private val apps: AppRepository,
     private val manifests: ManifestService,
-    private val ciRuns: CiRunRepository,
-    private val requests: BuildRequestRepository
+    private val gate: StageGate,
+    private val releaseService: ReleaseService
 ) {
     private companion object {
         /** After the end of its run; the files are only checked by then */
@@ -207,7 +217,7 @@ class TargetService(
     fun stagesOf(t: ReleaseTarget): List<Release> = releases.findByTargetIdAndStatusNot(t.id!!, ReleaseStatus.DELETED)
         .sortedWith(compareBy<Release> { it.stage?.ordinal ?: 0 }.thenBy { it.stageNumber }.thenBy { it.createdAt })
     fun view(t: ReleaseTarget) = TargetView(t.id!!, t.product, t.version, t.title, t.line, t.branch ?: lines.bySlug(t.product, t.line)?.branch, t.state,
-        t.dueDate, t.notes, t.releasedAt, t.createdAt, t.fix, stagesOf(t).map { StageView(it, stateOf(it)) },
+        t.dueDate, t.notes, t.releasedAt, t.createdAt, t.fix, stagesOf(t).let { all -> all.map { StageView(it, stateOf(it), missing(it, all)) } },
         // One that is out gets no more stages
         if (t.state == TargetState.RELEASED) emptyMap() else listOf(StageKind.BETA, StageKind.RC).mapNotNull { k -> runs.namedNumbers(t, k).maxOrNull()?.let { k to it } }.toMap())
 
@@ -215,20 +225,67 @@ class TargetService(
     fun stateOf(r: Release): StageState {
         val state = StageView.stateOf(r)
         if (state != StageState.BUILDING) return state
-        // Only what belongs to this attempt: a name taken over later starts anew. GitHub's clock may be a little behind.
-        val since = r.createdAt - Duration.ofMinutes(1)
-        val last = ciRuns.findByReleaseIdOrderByCreatedAtDesc(r.id!!).firstOrNull { it.createdAt >= since }
+        val last = gate.lastRun(r)
         val files = r.files.any { it.purgedAt == null }
-        val asked = requests.findFirstByReleaseIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(r.id!!, since)
+        val asked = gate.asked(r)
         return when {
-            // Started again: GitHub has not reported that run yet, the result of the one before says nothing about it
-            asked != null && asked.runId?.let { ciRuns.findByRunId(it) } == null -> state
+            gate.awaited(r) -> state
             last != null && last.status == "completed" && last.conclusion != "success" -> StageState.FAILED
             // Files are sent during the run; what is not here hours later does not come any more
             last != null && last.status == "completed" && !files && last.updatedAt < Instant.now() - ARRIVES_WITHIN -> StageState.EMPTY
             last == null && asked == null && r.planned && r.fromRun == null && !files -> StageState.PLANNED
+            // All its jobs are through; or CI filled it without Igor knowing the run, then a person has to know when it is whole
+            gate.holds(r) && StageView.devicesOf(r).isNotEmpty() && (last?.status == "completed" || (last == null && asked == null)) -> StageState.READY
             else -> state
         }
+    }
+
+    /**
+     * Devices testers or people had in the version before it (the last stage that is out) and that it has nothing for, and
+     * devices whose upload broke off. Someone with such a device would be left behind.
+     */
+    private fun missing(r: Release, all: List<Release>): List<String> {
+        if (!gate.holds(r)) return emptyList()
+        val before = all.filter { it.id != r.id && it.status == ReleaseStatus.PUBLISHED && it.withdrawnAt == null && it.files.any { f -> f.offered } }
+            .maxWithOrNull(compareBy<Release>({ it.stage?.ordinal ?: 0 }, { it.stageNumber }))
+        val expected = before?.files.orEmpty().filter { it.offered }.mapNotNull { it.device } +
+            r.files.filter { it.purgedAt == null && it.trashedAt == null && it.state != FileState.READY }.mapNotNull { it.device }
+        return (expected.toSet() - StageView.devicesOf(r).toSet()).sorted()
+    }
+
+    /** Lets a stage out that is built. Not whole: only with a reason, which stays with it. */
+    fun letOut(id: UUID, stageId: UUID, input: ReleaseStageInput, user: String): StageView {
+        val t = targets.lock(id) ?: fail(HttpStatus.NOT_FOUND, "No such release")
+        val all = stagesOf(t)
+        val stage = all.firstOrNull { it.id == stageId } ?: fail(HttpStatus.NOT_FOUND, "No such stage")
+        val state = stateOf(stage)
+        val why = input.reason?.trim()?.ifEmpty { null }
+        check((why ?: "").length <= 500, "the reason may have 500 characters")
+        when {
+            stage.withdrawnAt != null -> fail(HttpStatus.CONFLICT, "${stage.version} was withdrawn")
+            stage.status == ReleaseStatus.PUBLISHED -> fail(HttpStatus.CONFLICT, "${stage.version} is out already")
+            state != StageState.READY && state != StageState.FAILED -> fail(HttpStatus.CONFLICT, "${stage.version} is not built yet")
+            StageView.devicesOf(stage).isEmpty() -> fail(HttpStatus.CONFLICT, "${stage.version} has no files")
+        }
+        val gone = missing(stage, all)
+        if (why == null && (state == StageState.FAILED || gone.isNotEmpty())) fail(HttpStatus.CONFLICT,
+            listOfNotNull("Its build failed".takeIf { state == StageState.FAILED }, "nothing for ${gone.joinToString()}".takeIf { gone.isNotEmpty() })
+                .joinToString("; ").replaceFirstChar { it.uppercase() } + ". Give a reason to let ${stage.version} out anyway.")
+        // Why it was cut like that stays readable next to why it went out
+        if (why != null) stage.overrideReason = listOfNotNull(stage.overrideReason, why).distinct().joinToString(" · ").take(500)
+        releaseService.letOut(stage)
+        log.info("{} let out {} ({})", user, stage.version, why ?: "complete")
+        return StageView(stage)
+    }
+
+    /** A beta or release candidate whose build is through and whole goes to testers by itself; true if it did */
+    fun settle(id: UUID, stageId: UUID): Boolean {
+        val t = targets.lock(id) ?: return false
+        val all = stagesOf(t)
+        val stage = all.firstOrNull { it.id == stageId } ?: return false
+        if (stage.stage == StageKind.FINAL || !gate.holds(stage) || stateOf(stage) != StageState.READY || missing(stage, all).isNotEmpty()) return false
+        releaseService.letOut(stage)
+        return true
     }
 
     fun list(product: String?): List<TargetView> = (if (product == null) targets.findAll() else targets.findByProduct(product))
@@ -283,8 +340,11 @@ class TargetService(
         if (t.state == TargetState.RELEASED) fail(HttpStatus.CONFLICT, "${t.version} is released; plan a bugfix release")
         val existing = stagesOf(t)
         existing.firstOrNull { it.status == ReleaseStatus.DRAFT && it.withdrawnAt == null && !stateOf(it).idle }
-            ?.let { fail(HttpStatus.CONFLICT, if (stateOf(it) == StageState.FAILED) "The build of ${it.version} failed; withdraw it first"
-                else "${it.version} is still being built; wait for it or withdraw it") }
+            ?.let { fail(HttpStatus.CONFLICT, when (stateOf(it)) {
+                StageState.FAILED -> "The build of ${it.version} failed; withdraw it first"
+                StageState.READY -> "${it.version} is built and waits; let it out or withdraw it"
+                else -> "${it.version} is still being built; wait for it or withdraw it"
+            }) }
         check((input.overrideReason ?: "").length <= 500, "the reason may have 500 characters")
         check(input.notes.length <= ReleaseService.MAX_NOTES, "the text may have ${ReleaseService.MAX_NOTES} characters")
         var lastRc: Release? = null
@@ -419,6 +479,11 @@ class TargetController(private val service: TargetService) {
 
     @PostMapping("/{id}/stages")
     fun cut(@PathVariable id: UUID, @RequestBody input: CutInput, user: Principal) = service.cut(id, input, user.name)
+
+    /** To testers, or to everyone if it is the final version */
+    @PostMapping("/{id}/stages/{stage}/release")
+    fun letOut(@PathVariable id: UUID, @PathVariable stage: UUID, @RequestBody(required = false) input: ReleaseStageInput?, user: Principal) =
+        service.letOut(id, stage, input ?: ReleaseStageInput(), user.name)
 
     @PostMapping("/{id}/stages/{stage}/withdraw")
     fun withdraw(@PathVariable id: UUID, @PathVariable stage: UUID) = service.withdraw(id, stage)

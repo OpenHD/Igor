@@ -503,7 +503,7 @@ class CiService(
         val FILE = Regex("[A-Za-z0-9_.-]+\\.ya?ml")
         val REF = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
         val NOTE_REPO = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9][A-Za-z0-9._/-]{0,199})?")
-        val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch", "components")
+        val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch", "commit", "stage", "components")
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
         /** The workflow_dispatch inputs of a workflow file */

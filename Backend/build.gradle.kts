@@ -22,6 +22,9 @@ repositories {
     mavenCentral()
 }
 
+// Security fix Spring Boot does not bring yet; drop it once Boot is at least there
+extra["tomcat.version"] = "11.0.29"
+
 dependencies {
     // Spring Boot Starters
     implementation("org.springframework.boot:spring-boot-starter-web")
@@ -63,8 +66,6 @@ dependencies {
     implementation("com.graphql-java:graphql-java-extended-scalars")
 
     // Web & UI
-    implementation("org.webjars.npm:htmx.org:4.0.2")
-    implementation("org.webjars.npm:alpinejs:3.17.6")
     implementation("nz.net.ultraq.thymeleaf:thymeleaf-layout-dialect")
 
     // Utilities

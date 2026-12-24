@@ -51,7 +51,8 @@ class ReleaseService(
     private val catalog: CatalogService,
     private val apps: AppRepository,
     private val lines: ReleaseLines,
-    private val stages: Stages
+    private val stages: Stages,
+    private val gate: StageGate
 ) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private fun check(ok: Boolean, message: String) = if (!ok) fail(HttpStatus.BAD_REQUEST, message) else Unit
@@ -84,6 +85,7 @@ class ReleaseService(
             fail(HttpStatus.CONFLICT, "${new.version} is already released; build a new version")
         releases.findByProductAndChannelAndVersionAndStatusNot(new.product, channel, new.version, ReleaseStatus.DELETED)?.let { found ->
             notWithdrawn(found)
+            gate.requireOwnRun(found, new.build)
             val release = if (new.build != null && open(found, new.build)) found else draft(found.id!!)
             // The newest build says where it comes from; a stage keeps the commit of the run it was cut from
             if (release.fromRun == null) new.commit?.let { release.commitId = it }
@@ -101,6 +103,10 @@ class ReleaseService(
         stages.attach(release)
         return releases.save(release)
     }
+
+    /** The final version Igor had built and that waits for a person, if there is one of this name */
+    fun awaitingPerson(product: String, channel: Channel, version: String): Release? =
+        releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED)?.takeIf { it.awaitsPerson }
 
     /** Testers were told it is gone: late jobs of its build bring nothing back */
     private fun notWithdrawn(r: Release) { if (r.withdrawnAt != null) fail(HttpStatus.CONFLICT, "${r.version} was withdrawn") }
@@ -242,6 +248,7 @@ class ReleaseService(
         val bucket = storage.bucket(primary())
         val release = get(id)
         notWithdrawn(release)
+        gate.requireOwnRun(release, new.build)
         if (!open(release, new.build) || (release.status == ReleaseStatus.PUBLISHED && new.build == null))
             fail(HttpStatus.CONFLICT, "${release.version} is already published")
         check(new.build == null || BUILD.matches(new.build), "build may only contain letters, digits and . _ -")
@@ -317,6 +324,8 @@ class ReleaseService(
         }
         val chosen = if (only == null) release.files else release.files.filter { it.id in only }
         if (chosen.any { it.state != FileState.READY && it.purgedAt == null }) fail(HttpStatus.CONFLICT, "Some files are still being checked")
+        // Its other jobs are still at work, or a person has to look first: see letOut
+        if (gate.holds(release)) return releases.save(release)
         if (!again) {
             release.status = ReleaseStatus.PUBLISHED
             // An older image taken over keeps the day it was released
@@ -325,6 +334,20 @@ class ReleaseService(
         }
         // Files offered before are not offered twice
         (if (again) waiting else release.files).forEach { activate(it) }
+        return releases.save(release)
+    }
+
+    /** Puts out a stage that was held back, with all files that arrived whole. What broke off is dropped. */
+    fun letOut(release: Release): Release {
+        if (!gate.holds(release)) fail(HttpStatus.CONFLICT, "${release.version} is not waiting to go out")
+        val broken = release.files.filter { it.purgedAt == null && it.state != FileState.READY }
+        broken.forEach { catalog.forget(it); release.files.remove(it) }
+        if (release.files.none { it.purgedAt == null && it.trashedAt == null }) fail(HttpStatus.CONFLICT, "${release.version} has no files")
+        release.status = ReleaseStatus.PUBLISHED
+        release.publishedAt = Instant.now()
+        stages.published(release)
+        // Oldest first: a file built again by a second attempt takes the place of the first
+        release.files.filter { it.trashedAt == null }.sortedBy { it.createdAt ?: Instant.EPOCH }.forEach { activate(it) }
         return releases.save(release)
     }
 

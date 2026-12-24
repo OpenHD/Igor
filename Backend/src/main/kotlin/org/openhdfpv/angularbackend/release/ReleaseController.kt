@@ -41,6 +41,7 @@ class CiReleaseController(private val service: ReleaseService, private val lines
         // The release Igor asked this run to build, if that is what it uploads
         val asked = who.requestedRelease?.let { runCatching { service.get(it) }.getOrNull() }
             ?.takeIf { it.version == new.version && it.product == new.product && it.channel == (new.channel ?: it.channel) }
+            ?: new.channel?.let { service.awaitingPerson(new.product, it, new.version) }
         who.allow(new.channel, asked, new.product, new.version)
         // A run that proved who it is: branch, commit and run come from GitHub, not from what it says
         val made = if (who.repository != null) new.copy(branch = new.branch ?: who.branch, commit = new.commit ?: who.commit, buildUrl = new.buildUrl ?: who.buildUrl) else new
@@ -86,7 +87,8 @@ class CiReleaseController(private val service: ReleaseService, private val lines
         who.allow(release.channel, release, release.product, release.version)
         val only = request?.files?.takeIf { it.isNotEmpty() }
         val done = service.publish(id, only)
-        who.repository?.let { r ->
+        // A stage that is held back until its build is through is not out yet
+        if (done.status == ReleaseStatus.PUBLISHED) who.repository?.let { r ->
             integrations.event(r, "published") {
                 version = done.version; channel = done.channel.name; branch = who.branch; how = who.how; link = who.buildUrl; releaseId = done.id
                 files = only?.size ?: done.files.count { it.purgedAt == null && it.trashedAt == null }

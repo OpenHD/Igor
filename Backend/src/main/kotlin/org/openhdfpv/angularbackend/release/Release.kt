@@ -69,7 +69,10 @@ class Release(
     /** Two simultaneous changes: the second one fails */
     @Version var revision: Long = 0,
     @Id @GeneratedValue(strategy = GenerationType.UUID) var id: UUID? = null
-)
+) {
+    /** The final version, cut in Igor and not out yet: whatever is uploaded, only a person lets it out */
+    val awaitsPerson get() = stage == StageKind.FINAL && fromRun != null && status == ReleaseStatus.DRAFT && withdrawnAt == null
+}
 
 @Entity
 @Table(name = "image_release_file")
@@ -117,5 +120,6 @@ interface ReleaseRepository : JpaRepository<Release, UUID> {
     fun findByProductAndChannelAndVersionAndStatusNot(product: String, channel: Channel, version: String, status: ReleaseStatus): Release?
     fun findByStatusNotOrderByCreatedAtDesc(status: ReleaseStatus): List<Release>
     fun findByProductAndChannelAndStatusOrderByPublishedAtDesc(product: String, channel: Channel, status: ReleaseStatus): List<Release>
+    fun findByStatusAndFromRunIsNotNull(status: ReleaseStatus): List<Release>
     fun findByTargetIdAndStatusNot(targetId: UUID, status: ReleaseStatus): List<Release>
 }
