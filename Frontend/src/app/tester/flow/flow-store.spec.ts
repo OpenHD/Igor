@@ -39,6 +39,17 @@ describe('what comes next for a release', () => {
     expect(f.outside(t)).toEqual([]);
     expect(f.nextStep(t)?.query).toEqual({ cut: 'final' });
   });
+  it('asks a person to release a final version that is built, and says what is missing', () => {
+    const f = store([github('b', 4)], [stage('testing', 'rc', 4), stage('ready', 'final', 0)]);
+    expect(f.nextStep(t)?.query).toEqual({ stage: 'final0ready' });
+    expect(f.nextStep(t)?.warn).toBeFalsy();
+    f.stages.update(ss => ss.map(s => s.state === 'ready' ? { ...s, missing: ['x20'] } : s));
+    expect(f.nextStep(t)?.warn).toBe(true);
+    expect(f.nextStep(t)?.text).toContain('Runcam WiFiLink (X20)');
+  });
+  it('lets a whole candidate go to testers by itself', () => {
+    expect(store([], [stage('ready', 'rc', 4)]).nextStep(t)?.wait).toBe(true);
+  });
   it('waits for a build, and names a failed one first', () => {
     expect(store([github('b', 4)], [stage('building', 'rc', 4)]).nextStep(t)?.wait).toBe(true);
     TestBed.resetTestingModule();

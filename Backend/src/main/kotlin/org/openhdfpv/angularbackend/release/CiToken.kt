@@ -29,6 +29,8 @@ interface CiPublisher {
     val repository: String? get() = null
     val buildUrl: String? get() = null
     val commit: String? get() = null
+    /** The GitHub run it proved to be; a token proves none */
+    val runId: Long? get() = null
     /** Igor started this run for this release */
     val requestedRelease: java.util.UUID? get() = null
     /** Throws 403 when this release or channel is not for it */
@@ -54,6 +56,8 @@ class CiToken(
     override val publisherName: String get() = name
     override val how: String get() = "token"
     override fun check(channel: Channel?, release: Release?, product: String) {
+        // A token for test builds may fill the final version Igor asked for: that puts nothing out
+        if (release?.awaitsPerson == true && Channel.TESTING in channels) return
         if (channel !in channels) throw ResponseStatusException(HttpStatus.FORBIDDEN, "This token may not publish to $channel")
     }
 }

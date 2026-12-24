@@ -4,6 +4,7 @@ import org.openhdfpv.angularbackend.catalog.CatalogService
 import org.openhdfpv.angularbackend.catalog.DeviceService
 import org.openhdfpv.angularbackend.catalog.LegacyImages
 import org.openhdfpv.angularbackend.storage.StorageService
+import org.openhdfpv.angularbackend.storage.StoredPart
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -33,8 +34,12 @@ data class NewFile(
     val device: String? = null,
     val kind: FileKind = FileKind.IMAGE,
     /** CI run the file comes from */
-    val build: String? = null
+    val build: String? = null,
+    /** Upload in parts, see PART; small files are still sent in one piece */
+    val parts: Boolean = false
 )
+data class PartInput(val sha256: String = "")
+data class PartsDone(val parts: List<StoredPart> = emptyList())
 
 @Service
 @Transactional
@@ -46,7 +51,8 @@ class ReleaseService(
     private val catalog: CatalogService,
     private val apps: AppRepository,
     private val lines: ReleaseLines,
-    private val stages: Stages
+    private val stages: Stages,
+    private val gate: StageGate
 ) {
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private fun check(ok: Boolean, message: String) = if (!ok) fail(HttpStatus.BAD_REQUEST, message) else Unit
@@ -66,7 +72,8 @@ class ReleaseService(
     }
     private fun app(release: Release) = apps.findBySlug(release.product) ?: fail(HttpStatus.CONFLICT, "The app ${release.product} was deleted")
 
-    fun create(new: NewRelease, createdBy: String): Release {
+    /** [run]: the GitHub run that proved to send it, if it did */
+    fun create(new: NewRelease, createdBy: String, run: Long? = null): Release {
         primary()
         product(new.product)
         val channel = new.channel ?: fail(HttpStatus.BAD_REQUEST, "channel is required")
@@ -79,6 +86,7 @@ class ReleaseService(
             fail(HttpStatus.CONFLICT, "${new.version} is already released; build a new version")
         releases.findByProductAndChannelAndVersionAndStatusNot(new.product, channel, new.version, ReleaseStatus.DELETED)?.let { found ->
             notWithdrawn(found)
+            gate.requireOwnRun(found, new.build, run)
             val release = if (new.build != null && open(found, new.build)) found else draft(found.id!!)
             // The newest build says where it comes from; a stage keeps the commit of the run it was cut from
             if (release.fromRun == null) new.commit?.let { release.commitId = it }
@@ -96,6 +104,10 @@ class ReleaseService(
         stages.attach(release)
         return releases.save(release)
     }
+
+    /** The final version Igor had built and that waits for a person, if there is one of this name */
+    fun awaitingPerson(product: String, channel: Channel, version: String): Release? =
+        releases.findByProductAndChannelAndVersionAndStatusNot(product, channel, version, ReleaseStatus.DELETED)?.takeIf { it.awaitsPerson }
 
     /** Testers were told it is gone: late jobs of its build bring nothing back */
     private fun notWithdrawn(r: Release) { if (r.withdrawnAt != null) fail(HttpStatus.CONFLICT, "${r.version} was withdrawn") }
@@ -232,18 +244,56 @@ class ReleaseService(
         }
     }
 
-    fun addFile(id: UUID, new: NewFile): Pair<ReleaseFile, Upload> {
+    /** The upload is null for a file that comes in parts */
+    fun addFile(id: UUID, new: NewFile, run: Long? = null): Pair<ReleaseFile, Upload?> {
         val bucket = storage.bucket(primary())
         val release = get(id)
         notWithdrawn(release)
+        gate.requireOwnRun(release, new.build, run)
         if (!open(release, new.build) || (release.status == ReleaseStatus.PUBLISHED && new.build == null))
             fail(HttpStatus.CONFLICT, "${release.version} is already published")
         check(new.build == null || BUILD.matches(new.build), "build may only contain letters, digits and . _ -")
         check(new.size <= SINGLE_UPLOAD, "A single upload may have 5 GiB, larger files can be uploaded in the admin pages")
         val file = newFile(release, new, checksums = true)
         release.files.add(file)
+        val inParts = new.parts && new.size > PART
+        if (inParts) file.uploadId = bucket.startCheckedParts(file.objectKey)
         releases.saveAndFlush(release)
-        return release.files.single { it.objectKey == file.objectKey } to bucket.presignPut(file.objectKey, new.size, new.sha256)
+        return release.files.single { it.objectKey == file.objectKey } to if (inParts) null else bucket.presignPut(file.objectKey, new.size, new.sha256)
+    }
+
+    fun requireOwnRun(release: Release, run: Long?) = gate.requireOwnRun(release, run)
+
+    private fun inParts(id: UUID, fileId: UUID): ReleaseFile {
+        val release = get(id)
+        notWithdrawn(release)
+        val file = release.files.firstOrNull { it.id == fileId } ?: fail(HttpStatus.NOT_FOUND, "No such file in ${release.version}")
+        if (file.state != FileState.UPLOADING || file.uploadId == null) fail(HttpStatus.CONFLICT, "${file.filename} is not being uploaded in parts")
+        return file
+    }
+
+    /** Permission for one part, asked for when its turn comes: a slow upload does not outlive it. Again for a part that failed. */
+    fun part(id: UUID, fileId: UUID, number: Int, sha256: String): Upload {
+        val file = inParts(id, fileId)
+        val total = partsOf(file.size)
+        check(number in 1..total, "part must be between 1 and $total")
+        check(SHA256.matches(sha256), "sha256 must be 64 lowercase hex digits")
+        return storage.bucket(primary()).presignPart(file.objectKey, file.uploadId!!, number, if (number < total) PART else file.size - (total - 1) * PART, sha256)
+    }
+
+    /** Storage puts the parts together; it takes only those whose checksum was right */
+    fun finishParts(id: UUID, fileId: UUID, parts: List<StoredPart>): ReleaseFile {
+        val file = inParts(id, fileId)
+        check(parts.size == partsOf(file.size) && parts.all { it.etag.isNotBlank() && it.etag.length <= 200 && SHA256.matches(it.sha256) },
+            "etag and sha256 of all ${partsOf(file.size)} parts are required")
+        val bucket = storage.bucket(primary())
+        try { bucket.finishCheckedParts(file.objectKey, file.uploadId!!, parts) }
+        // Asked again because the first answer got lost: storage no longer knows the upload, but has the file
+        catch (e: Exception) { if (runCatching { bucket.size(file.objectKey) }.getOrNull() != file.size) throw e }
+        if (bucket.size(file.objectKey) != file.size) fail(HttpStatus.CONFLICT, "${file.filename} was not uploaded correctly")
+        file.uploadId = null
+        file.checkedParts = true
+        return file
     }
 
     /** Downloads are found by file name, so two files must never share one. */
@@ -269,13 +319,18 @@ class ReleaseService(
         check(release.files.isNotEmpty(), "The release has no files")
         for (file in waiting) {
             requireUniqueFilename(file.filename, release)
-            val stored = bucket.inspect(file.objectKey) ?: fail(HttpStatus.CONFLICT, "${file.filename} has not been uploaded")
+            if (file.uploadId != null) fail(HttpStatus.CONFLICT, "${file.filename} has not been uploaded completely")
+            val missing = { fail(HttpStatus.CONFLICT, "${file.filename} has not been uploaded") }
+            // Reading gigabytes again would take minutes; each part was checked when it arrived
+            val stored = if (file.checkedParts) StoredFile(bucket.size(file.objectKey) ?: missing(), file.sha256) else bucket.inspect(file.objectKey) ?: missing()
             if (stored.size != file.size || stored.sha256 != file.sha256) fail(HttpStatus.CONFLICT, "${file.filename} was not uploaded correctly")
             file.state = FileState.READY
             catalog.stored(file, location)
         }
         val chosen = if (only == null) release.files else release.files.filter { it.id in only }
         if (chosen.any { it.state != FileState.READY && it.purgedAt == null }) fail(HttpStatus.CONFLICT, "Some files are still being checked")
+        // Its other jobs are still at work, or a person has to look first: see letOut
+        if (gate.holds(release)) return releases.save(release)
         if (!again) {
             release.status = ReleaseStatus.PUBLISHED
             // An older image taken over keeps the day it was released
@@ -284,6 +339,21 @@ class ReleaseService(
         }
         // Files offered before are not offered twice
         (if (again) waiting else release.files).forEach { activate(it) }
+        return releases.save(release)
+    }
+
+    /** Puts out a stage that was held back, with all files of its run that arrived whole. What broke off or came from an earlier run is dropped. */
+    fun letOut(release: Release): Release {
+        if (!gate.holds(release)) fail(HttpStatus.CONFLICT, "${release.version} is not waiting to go out")
+        val own = gate.files(release).filter { it.state == FileState.READY }
+        val rest = release.files.filter { it.purgedAt == null && it !in own }
+        rest.forEach { catalog.forget(it); release.files.remove(it) }
+        if (release.files.none { it.purgedAt == null && it.trashedAt == null }) fail(HttpStatus.CONFLICT, "${release.version} has no files")
+        release.status = ReleaseStatus.PUBLISHED
+        release.publishedAt = Instant.now()
+        stages.published(release)
+        // Oldest first: a file built again by a second attempt takes the place of the first
+        release.files.filter { it.trashedAt == null }.sortedBy { it.createdAt ?: Instant.EPOCH }.forEach { activate(it) }
         return releases.save(release)
     }
 
@@ -347,6 +417,9 @@ class ReleaseService(
         val BRANCH = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
         const val MAX_NOTES = 100_000
         const val MAX_SIZE = 50L shl 30
+        /** Size of a part of an upload by CI; they go to storage directly */
+        const val PART = 32L shl 20
+        fun partsOf(size: Long) = ((size + PART - 1) / PART).toInt()
         const val SINGLE_UPLOAD = 5L shl 30 // limit of a single S3 upload
     }
 }

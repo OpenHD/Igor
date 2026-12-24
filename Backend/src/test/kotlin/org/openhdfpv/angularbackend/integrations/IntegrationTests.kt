@@ -287,6 +287,7 @@ class IntegrationTests : ApiTest() {
         assertEquals(202, hook("ping", ping, secret))
     }
 
+    @Autowired lateinit var stageReleases: org.openhdfpv.angularbackend.release.ReleaseRepository
     private fun ci(token: String, method: String, path: String, body: String? = null) = send(method, path, token, body)
 
     @Test
@@ -373,5 +374,15 @@ class IntegrationTests : ApiTest() {
         // Another run may not
         assertEquals(403, ci(oidc("OpenHD/OpenHD-ImageBuilder", "refs/heads/dev-release", runId = 78), "POST", "/api/ci/releases",
             jsonOf("version" to "3.0.0", "channel" to "TESTING")).first)
+        // Not even where its branch may publish test versions and it says it is the run Igor started
+        assertEquals(200, send("PUT", "/api/integrations/repos/OpenHD/OpenHD-ImageBuilder/rules", admin,
+            json.writeValueAsString(listOf(mapOf("branch" to "dev-release", "channels" to listOf("TESTING"))))).first)
+        stageReleases.findById(java.util.UUID.fromString(release["id"].asText())).get().also { it.fromRun = "5"; stageReleases.save(it) }
+        val claim = jsonOf("version" to "3.0.0", "channel" to "TESTING", "build" to "77-1")
+        val id = release["id"].asText()
+        val stranger = oidc("OpenHD/OpenHD-ImageBuilder", "refs/heads/dev-release", runId = 78)
+        assertEquals(409, ci(stranger, "POST", "/api/ci/releases", claim).first)
+        assertEquals(409, ci(stranger, "POST", "/api/ci/releases/$id/publish").first)
+        assertEquals(200, ci(oidc("OpenHD/OpenHD-ImageBuilder", "refs/heads/dev-release", runId = 77), "POST", "/api/ci/releases", claim).first)
     }
 }

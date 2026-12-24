@@ -7,7 +7,7 @@ import { ReleaseStore, markdown } from '../admin/release-store';
 import { TeamHere } from '../team/team-here';
 import { FlowNav } from './flow-nav';
 import { ladder } from './flow-releases';
-import { Confirmation, DEVICE_NAMES, FlowStore, RANK, Run, Stage, StageKind, ago, compareStage, idle } from './flow-store';
+import { Confirmation, DEVICE_NAMES, FlowStore, RANK, Run, Stage, StageKind, ago, canGoOut, compareStage, idle, notWhole } from './flow-store';
 
 /** One release: where it stands and what comes next, its betas and candidates, the gate before the final version, its text and builds. */
 @Component({
@@ -105,7 +105,16 @@ import { Confirmation, DEVICE_NAMES, FlowStore, RANK, Run, Stage, StageKind, ago
                   <p class="f-conf">@for (c of f.confirmations(s); track c.device) { <span [class]="tone(c)" [title]="deviceName(c.device)">
                     <i class="bi" [class]="toneIcon(c)" aria-hidden="true"></i> {{ deviceName(c.device) }}</span> }</p>
                 }
-                @if (s.overrideReason) { <p class="f-amber">{{ t.l('Released without every confirmation:', 'Ohne alle Bestätigungen veröffentlicht:') }} „{{ s.overrideReason }}“</p> }
+                @if (canGoOut(s)) { <div class="f-gate">
+                  @if (s.state === 'failed') { <p class="f-red">{{ t.l('Its build failed.', 'Der Build ist fehlgeschlagen.') }}@if (s.devices?.length) { {{ t.l('Files came for:', 'Dateien kamen für:') }} {{ deviceNames(s.devices) }}. }</p> }
+                  @if (s.missing?.length) { <p class="f-amber f-missing"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ t.l('Nothing for', 'Nichts für') }} {{ deviceNames(s.missing) }}. {{ t.l('The version before it had it, or the upload broke off.', 'Die Version davor hatte es, oder der Upload brach ab.') }}</p> }
+                  @else if (s.state === 'ready') { <p class="f-green"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {{ t.l('Built and checked, for every device of the version before.', 'Gebaut und geprüft, für alle Geräte der Version davor.') }}</p> }
+                  @if (s.kind === 'final' || notWhole(s)) {
+                    @if (notWhole(s)) { <label>{{ t.l('Why let it out anyway?', 'Warum trotzdem freigeben?') }}<input [value]="outReason()" (input)="outReason.set($any($event.target).value)" maxlength="500" /></label> }
+                    <div class="a-buttons f-left"><button type="button" class="t-btn t-primary" [disabled]="letting() || (notWhole(s) && !outReason().trim())" (click)="letOut(s)"><i class="bi" [class]="s.kind === 'final' ? 'bi-rocket-takeoff' : 'bi-people'" aria-hidden="true"></i> {{ outLabel(s) }}</button></div>
+                  } @else { <p class="t-quiet">{{ t.l('Goes to testers in a moment.', 'Geht gleich an die Tester.') }}</p> }
+                </div> }
+                @if (s.overrideReason) { <p class="f-amber">{{ t.l('Reason given:', 'Begründung:') }} „{{ s.overrideReason }}“</p> }
                 @if (s.state === 'planned') { <p class="t-quiet">{{ t.l('Only its name exists: no build was ever started.', 'Es gibt nur den Namen: Ein Build wurde nie gestartet.') }}</p> }
                 @else if (s.state === 'empty') { <p class="t-quiet">{{ t.l('Its build is through, but none of its files came to Igor. Its log on GitHub says why.', 'Ihr Build ist durch, aber keine Datei kam bei Igor an. Warum, steht im Protokoll auf GitHub.') }}</p> }
                 @else { <details [open]="focus() === s.id"><summary>{{ t.l('Text and files', 'Text und Dateien') }}</summary>
@@ -181,7 +190,7 @@ export class FlowRelease {
   readonly olderFocused = computed(() => this.olderOutside().some(o => o.kind + o.n === this.focus()));
   readonly rungs = computed(() => ladder(this.stages(), this.outside(), this.t.l('built on GitHub, not in Igor', 'auf GitHub gebaut, nicht in Igor')));
   /** Nothing else can be built until the one under way is through */
-  readonly waiting = computed(() => this.stages().some(s => s.state === 'building' || s.state === 'failed'));
+  readonly waiting = computed(() => this.stages().some(s => s.state === 'building' || s.state === 'failed' || s.state === 'ready'));
   /** What else can be built next, apart from what the main button does: no beta after a release candidate, the final version only from one */
   readonly others = computed(() => {
     const x = this.target(); if (!x || this.waiting()) return [];
@@ -211,6 +220,9 @@ export class FlowRelease {
   readonly lastStage = computed(() => this.stages().filter(s => s.state !== 'withdrawn' && !idle(s)).at(-1));
   readonly rc = computed(() => this.stages().filter(s => s.kind === 'rc' && s.state === 'testing').at(-1));
   readonly reason = signal(''); readonly sure = signal('');
+  /** Why a stage goes out that is not whole; only one can be waiting at a time */
+  readonly outReason = signal(''); readonly letting = signal(false);
+  readonly canGoOut = canGoOut; readonly notWhole = notWhole;
   readonly gateOk = computed(() => { const rc = this.rc(); return !!rc && this.f.confirmations(rc).every(c => this.f.confirmed(c)); });
   /** How far the branch moved on since the release candidate: commits (demo), or newer runs with another commit (live) */
   readonly newerCommits = computed(() => {
@@ -230,8 +242,8 @@ export class FlowRelease {
   readonly needsReason = computed(() => this.noPackages() || (this.cutKind() === 'final' && !!this.rc() && !this.gateOk()));
   readonly reasonLabel = computed(() => {
     const gate = this.cutKind() === 'final' && !this.gateOk();
-    if (gate && this.noPackages()) return this.t.l('Not every device is confirmed, and the packages are not the tested ones. Why release anyway?', 'Nicht jedes Gerät ist bestätigt, und die Pakete sind nicht die getesteten. Warum trotzdem veröffentlichen?');
-    if (gate) return this.t.l('Not every device is confirmed. Why release anyway?', 'Nicht jedes Gerät ist bestätigt. Warum trotzdem veröffentlichen?');
+    if (gate && this.noPackages()) return this.t.l('Not every device is confirmed, and the packages are not the tested ones. Why build it anyway?', 'Nicht jedes Gerät ist bestätigt, und die Pakete sind nicht die getesteten. Warum trotzdem bauen?');
+    if (gate) return this.t.l('Not every device is confirmed. Why build it anyway?', 'Nicht jedes Gerät ist bestätigt. Warum trotzdem bauen?');
     return this.t.l('Why build it with the newest packages anyway?', 'Warum trotzdem mit den neuesten Paketen bauen?');
   });
   readonly ready = computed(() => {
@@ -255,19 +267,19 @@ export class FlowRelease {
   cutLabel(k: StageKind): string {
     const x = this.target(); if (!x) return '';
     const v = this.f.nextVersion(x, k, k === this.cutKind() ? this.from() : undefined);
-    return k === 'final' ? this.t.l(`Release ${v}`, `${v} veröffentlichen`) : this.t.l(`Build ${v} for testers`, `${v} für Tester bauen`);
+    return k === 'final' ? this.t.l(`Build the final ${v}`, `Finale ${v} bauen`) : this.t.l(`Build ${v} for testers`, `${v} für Tester bauen`);
   }
   stateName(s: Stage): string {
-    return { planned: this.t.l('never built', 'nie gebaut'), failed: this.t.l('build failed', 'Build fehlgeschlagen'), empty: this.t.l('nothing arrived', 'nichts angekommen'), building: this.t.l('being built', 'wird gebaut'), testing: this.t.l('with testers', 'bei Testern'), out: this.t.l('released', 'veröffentlicht'), withdrawn: this.t.l('withdrawn', 'zurückgezogen') }[s.state];
+    return { planned: this.t.l('never built', 'nie gebaut'), failed: this.t.l('build failed', 'Build fehlgeschlagen'), empty: this.t.l('nothing arrived', 'nichts angekommen'), building: this.t.l('being built', 'wird gebaut'), ready: this.t.l('built, not out', 'gebaut, nicht freigegeben'), testing: this.t.l('with testers', 'bei Testern'), out: this.t.l('released', 'veröffentlicht'), withdrawn: this.t.l('withdrawn', 'zurückgezogen') }[s.state];
   }
   what(k: StageKind): string {
     const x = this.target(), wf = this.f.workflows().find(w => w.branches.includes(x?.branch ?? ''))?.name ?? this.t.l('the workflow of the build', 'den Workflow des Builds');
     const v = x ? this.f.nextVersion(x, k, this.from()) : '', commit = k === 'final' ? this.rc()?.commit : this.from()?.commit;
     return k === 'final'
-      ? this.t.l(`Igor starts ${wf} on commit ${commit ?? '…'} with version ${v}. Once the images are checked, ${v} goes out to everyone and becomes “Latest”.`,
-        `Igor startet ${wf} auf Commit ${commit ?? '…'} mit Version ${v}. Sobald die Images geprüft sind, geht ${v} an alle und wird „Latest“.`)
-      : this.t.l(`Igor starts ${wf} on commit ${commit ?? '…'} with version ${v} written into the images. Once they are checked, testers get it (channel “testing”). The build it comes from is kept.`,
-        `Igor startet ${wf} auf Commit ${commit ?? '…'}, mit Version ${v} in den Images. Sobald sie geprüft sind, bekommen Tester sie (Kanal „Testing“). Der Build, aus dem sie entsteht, bleibt erhalten.`);
+      ? this.t.l(`Igor starts ${wf} on commit ${commit ?? '…'} with version ${v}. Nobody gets it yet: once all images are here, you release ${v} on this page.`,
+        `Igor startet ${wf} auf Commit ${commit ?? '…'} mit Version ${v}. Das bekommt noch niemand: Sind alle Images da, gibst du ${v} auf dieser Seite frei.`)
+      : this.t.l(`Igor starts ${wf} on commit ${commit ?? '…'} with version ${v} written into the images. Once all of them are here and checked, testers get it (channel “testing”). The build it comes from is kept.`,
+        `Igor startet ${wf} auf Commit ${commit ?? '…'}, mit Version ${v} in den Images. Sobald alle da und geprüft sind, bekommen Tester sie (Kanal „Testing“). Der Build, aus dem sie entsteht, bleibt erhalten.`);
   }
   private suggestNotes(k: StageKind | null): string {
     const x = this.target(); if (!k || !x) return '';
@@ -283,6 +295,18 @@ export class FlowRelease {
   ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }
   tone(c: Confirmation): string { return this.f.confirmed(c) ? 'f-green' : c.problems ? 'f-red' : 'f-amber'; }
   toneIcon(c: Confirmation): string { return this.f.confirmed(c) ? 'bi-check-circle-fill' : c.problems ? 'bi-x-circle-fill' : 'bi-hourglass'; }
+  deviceNames(ds: string[] | undefined): string { return (ds ?? []).map(d => this.deviceName(d)).join(', '); }
+  outLabel(s: Stage): string {
+    if (this.sure() === 'out' + s.id) return s.kind === 'final' ? this.t.l('Really? This cannot be taken back', 'Wirklich? Das lässt sich nicht zurücknehmen') : this.t.l('Really hand it out?', 'Wirklich ausgeben?');
+    return s.kind === 'final' ? this.t.l(`Release ${s.version} to everyone`, `${s.version} für alle freigeben`) : this.t.l(`Give ${s.version} to testers`, `${s.version} an Tester geben`);
+  }
+  async letOut(s: Stage): Promise<void> {
+    if (this.sure() !== 'out' + s.id) { this.sure.set('out' + s.id); return; }
+    this.sure.set(''); this.letting.set(true);
+    const done = await this.f.letOut(s, notWhole(s) ? this.outReason().trim() : undefined);
+    this.letting.set(false);
+    if (done) { this.outReason.set(''); this.told.set(''); }
+  }
   sureText(s: Stage): string {
     return idle(s) ? this.t.l('Really drop it?', 'Wirklich verwerfen?') : s.state === 'testing' ? this.t.l('Really? Testers stop getting it', 'Wirklich? Tester bekommen sie dann nicht mehr')
       : this.t.l('Really? What is built is not taken', 'Wirklich? Der Build wird dann nicht angenommen');

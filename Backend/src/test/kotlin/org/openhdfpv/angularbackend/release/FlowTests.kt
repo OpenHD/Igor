@@ -30,6 +30,7 @@ class FlowTests : ApiTest() {
     @Autowired lateinit var workflows: org.openhdfpv.angularbackend.ci.CiWorkflowRepository
     @Autowired lateinit var repos: org.openhdfpv.angularbackend.integrations.IntegrationRepoRepository
     @Autowired lateinit var lines: ReleaseLineRepository
+    @Autowired lateinit var service: TargetService
     private lateinit var ci: String
     private val content = "0123456789".toByteArray()
     private val sha = sha256(content.inputStream())
@@ -62,6 +63,8 @@ class FlowTests : ApiTest() {
     private fun target(id: String) = send("GET", "/api/release-targets/$id", admin).second
     private fun cut(id: String, kind: String, from: String? = null, reason: String? = null) =
         send("POST", "/api/release-targets/$id/stages", admin, jsonOf("kind" to kind, "fromRun" to from, "notes" to "text", "overrideReason" to reason))
+    private fun letOut(target: String, stage: String, reason: String? = null) =
+        send("POST", "/api/release-targets/$target/stages/$stage/release", admin, jsonOf("reason" to reason))
     private fun runs(): List<JsonNode> = send("GET", "/api/runs", admin).second.toList()
     private fun run(key: String) = runs().single { it["key"].asText() == key }
 
@@ -109,6 +112,14 @@ class FlowTests : ApiTest() {
         assertEquals("c14-1", fin.second["stage"]["commit"].asText())
         assertEquals("14", fin.second["stage"]["fromRun"].asText())
         build("3.0.0", "RELEASE", "17", commit = "c14-1")
+        // Uploaded, but nobody gets it before a person says so
+        view = target(t)
+        assertEquals("DEVELOPMENT", view["state"].asText())
+        assertEquals("READY", view["stages"].last()["state"].asText())
+        assertEquals(0, view["stages"].last()["missing"].size())
+        assertFalse(send("GET", "/api/imagewriter/catalog", null).second["images"].any { it["version"].asText() == "3.0.0" })
+        assertEquals(403, send("POST", "/api/release-targets/$t/stages/${fin.second["stage"]["id"].asText()}/release", user).first)
+        assertEquals(200, letOut(t, fin.second["stage"]["id"].asText()).first)
         view = target(t)
         assertEquals("RELEASED", view["state"].asText())
         assertEquals("OUT", view["stages"].last()["state"].asText())
@@ -233,6 +244,7 @@ class FlowTests : ApiTest() {
         assertEquals(200, again.first, again.second.toString())
         assertEquals("3.0.0", again.second["stage"]["version"].asText())
         build("3.0.0", "RELEASE", "63-1")
+        assertEquals(200, letOut(t, again.second["stage"]["id"].asText()).first)
         assertEquals("RELEASED", target(t)["state"].asText())
     }
 
@@ -319,6 +331,177 @@ class FlowTests : ApiTest() {
             ciRuns.deleteAll(ciRuns.findAll().filter { r -> made.any { it.runId == r.runId } || r.runId == 9006L })
             workflows.deleteAll(listOf(images, checks, app)); repos.delete(repo)
         }
+    }
+
+    /** A stage Igor had built: the request and, once GitHub reported it, the run */
+    private fun asked(w: org.openhdfpv.angularbackend.ci.CiWorkflow, stage: String, runId: Long) =
+        requests.save(org.openhdfpv.angularbackend.ci.BuildRequest(w.id!!, "dev-release", "{}", UUID.fromString(stage), "green").also { it.runId = runId })
+    private fun offered(version: String) = releases.findAll().single { it.version == version && it.status != ReleaseStatus.DELETED }.files.count { it.offered }
+
+    @Test
+    fun `a release candidate goes to testers when its whole build is through, not with the first image`() {
+        val w = workflow("Flow/ImageBuilder", "gate.yml", "BUILDS", images = true)
+        try {
+            build("3.0.0-dev.200", "NIGHTLY", "200-1"); build("3.0.0-dev.200", "NIGHTLY", "200-1", device = "rock5b")
+            val t = plan("3.0.0")["id"].asText()
+            val rc = cut(t, "RC", "200").second["stage"]["id"].asText()
+            asked(w, rc, 9201)
+            build("3.0.0-rc1", "TESTING", "9201-1")
+            assertEquals("BUILDING", target(t)["stages"].single()["state"].asText())
+            assertEquals(0, offered("3.0.0-rc1"))
+            assertFalse(gateSettles(t, rc))
+            assertEquals(409, letOut(t, rc, "now").first)
+            // Files of another run do not get in
+            assertEquals(409, send("POST", "/api/ci/releases", ci, jsonOf("version" to "3.0.0-rc1", "channel" to "TESTING", "branch" to "dev-release",
+                "build" to "9299-1", "commit" to "x")).first)
+            // A second attempt of the same run does
+            build("3.0.0-rc1", "TESTING", "9201-2", device = "rock5b")
+            assertFalse(gateSettles(t, rc))
+            githubRun(w, 9201, "igor", release = UUID.fromString(rc))
+            assertEquals("READY", target(t)["stages"].single()["state"].asText())
+            assertTrue(gateSettles(t, rc))
+            assertEquals("TESTING", target(t)["stages"].single()["state"].asText())
+            assertEquals(2, offered("3.0.0-rc1"))
+            assertFalse(gateSettles(t, rc))
+            // Testers have it: still only its own run may replace anything
+            assertEquals(409, send("POST", "/api/ci/releases/$rc/files", ci, jsonOf("filename" to "other.img.xz", "size" to 10, "sha256" to sha,
+                "extractSize" to 20, "extractSha256" to sha, "name" to "Image", "device" to "rock5b", "build" to "9299-1")).first)
+            build("3.0.0-rc1", "TESTING", "9201-3", device = "rock5b")
+            assertEquals(2, offered("3.0.0-rc1"))
+        } finally { clean(w) }
+    }
+
+    @Test
+    fun `a stage that is not whole waits for a person with a reason`() {
+        val w = workflow("Flow/ImageBuilder", "gate.yml", "BUILDS", images = true)
+        try {
+            val t = plan("3.0.0")["id"].asText()
+            build("3.0.0-dev.210", "NIGHTLY", "210-1")
+            build("3.0.0-beta1", "TESTING", "211-1"); build("3.0.0-beta1", "TESTING", "211-1", device = "rock5b")
+            // Its run is green, but the image for the Rock never came
+            val rc = cut(t, "RC", "210").second["stage"]["id"].asText()
+            asked(w, rc, 9211)
+            build("3.0.0-rc1", "TESTING", "9211-1")
+            githubRun(w, 9211, "igor", release = UUID.fromString(rc))
+            fun stage(version: String) = target(t)["stages"].single { it["version"].asText() == version }
+            assertEquals("READY", stage("3.0.0-rc1")["state"].asText())
+            assertEquals(listOf("rock5b"), stage("3.0.0-rc1")["missing"].map { it.asText() })
+            assertEquals(listOf("raspberry-pi-5"), stage("3.0.0-rc1")["devices"].map { it.asText() })
+            assertFalse(gateSettles(t, rc))
+            assertEquals(409, letOut(t, rc).first)
+            assertEquals(0, offered("3.0.0-rc1"))
+            val out = letOut(t, rc, "Rock follows in rc2")
+            assertEquals(200, out.first, out.second.toString())
+            assertEquals("TESTING", stage("3.0.0-rc1")["state"].asText())
+            assertTrue(releases.findById(UUID.fromString(rc)).get().overrideReason!!.contains("Rock follows in rc2"))
+            assertEquals(409, letOut(t, rc, "again").first)
+
+            // A failed run never goes out by itself, whatever it uploaded
+            build("3.0.0-dev.212", "NIGHTLY", "212-1")
+            val rc2 = cut(t, "RC", "212").second["stage"]["id"].asText()
+            asked(w, rc2, 9212)
+            build("3.0.0-rc2", "TESTING", "9212-1")
+            githubRun(w, 9212, "igor", conclusion = "failure", release = UUID.fromString(rc2))
+            assertEquals("FAILED", stage("3.0.0-rc2")["state"].asText())
+            assertFalse(gateSettles(t, rc2))
+            assertEquals(409, letOut(t, rc2).first)
+            assertEquals(200, letOut(t, rc2, "Only the changelog job failed").first)
+            assertEquals(1, offered("3.0.0-rc2"))
+        } finally { clean(w) }
+    }
+
+    @Test
+    fun `what an earlier run left does not make a new one whole`() {
+        val w = workflow("Flow/ImageBuilder", "gate.yml", "BUILDS", images = true)
+        try {
+            val t = plan("3.0.0")["id"].asText()
+            build("3.0.0-dev.240", "NIGHTLY", "240-1")
+            build("3.0.0-beta1", "TESTING", "241-1"); build("3.0.0-beta1", "TESTING", "241-1", device = "rock5b")
+            val rc = cut(t, "RC", "240").second["stage"]["id"].asText()
+            asked(w, rc, 9241)
+            build("3.0.0-rc1", "TESTING", "9241-1", device = "rock5b")
+            githubRun(w, 9241, "igor", conclusion = "failure", release = UUID.fromString(rc))
+            fun stage() = target(t)["stages"].single { it["id"].asText() == rc }
+            assertTrue(stage()["releasable"].asBoolean())
+            // Started again as a new run
+            asked(w, rc, 9242)
+            assertEquals("BUILDING", stage()["state"].asText())
+            assertFalse(stage()["releasable"].asBoolean())
+            build("3.0.0-rc1", "TESTING", "9242-1")
+            githubRun(w, 9242, "igor", release = UUID.fromString(rc))
+            assertEquals("READY", stage()["state"].asText())
+            assertEquals(listOf("rock5b"), stage()["missing"].map { it.asText() })
+            assertFalse(gateSettles(t, rc))
+            assertEquals(200, letOut(t, rc, "Rock follows").first)
+            assertEquals(listOf("raspberry-pi-5"), releases.findById(UUID.fromString(rc)).get().files.map { it.device })
+        } finally { clean(w) }
+    }
+
+    @Test
+    fun `files with a category instead of a device can be let out as well`() {
+        val t = plan("3.0.0")["id"].asText()
+        build("3.0.0-dev.245", "NIGHTLY", "245-1"); build("3.0.0-rc1", "TESTING", "246-1")
+        val fin = cut(t, "FINAL", reason = "x").second["stage"]["id"].asText()
+        assertEquals(200, send("POST", "/api/ci/releases/$fin/files", ci, jsonOf("filename" to "any.img.xz", "size" to 10, "sha256" to sha,
+            "extractSize" to 20, "extractSha256" to sha, "name" to "Image", "category" to "Other", "build" to "247-1")).first)
+        releases.findById(UUID.fromString(fin)).get().files.forEach { main.files[it.objectKey] = content }
+        assertEquals(200, send("POST", "/api/ci/releases/$fin/publish", ci).first)
+        assertEquals("READY", target(t)["stages"].last()["state"].asText())
+        assertEquals(409, letOut(t, fin).first)
+        assertEquals(200, letOut(t, fin, "Only the other one").first)
+    }
+
+    @Test
+    fun `an upload that broke off is not handed out`() {
+        val t = plan("3.0.0")["id"].asText()
+        build("3.0.0-dev.220", "NIGHTLY", "220-1"); build("3.0.0-rc1", "TESTING", "221-1")
+        val fin = cut(t, "FINAL", reason = "x").second["stage"]["id"].asText()
+        assertEquals(409, letOut(t, fin, "early").first)
+        build("3.0.0", "RELEASE", "222-1")
+        assertEquals(200, send("POST", "/api/ci/releases/$fin/files", ci, jsonOf("filename" to "late.img.xz", "size" to 10, "sha256" to sha,
+            "extractSize" to 20, "extractSha256" to sha, "name" to "Image", "device" to "rock5b", "build" to "222-1")).first)
+        assertEquals(listOf("rock5b"), target(t)["stages"].last()["missing"].map { it.asText() })
+        assertEquals(409, letOut(t, fin).first)
+        assertEquals(200, letOut(t, fin, "No Rock this time").first)
+        assertEquals(listOf("raspberry-pi-5"), releases.findById(UUID.fromString(fin)).get().files.map { it.device })
+    }
+
+    @Test
+    fun `of a run started again only the images of the second attempt go out`() {
+        val t = plan("3.0.0")["id"].asText()
+        build("3.0.0-dev.225", "NIGHTLY", "225-1"); build("3.0.0-rc1", "TESTING", "226-1")
+        val fin = cut(t, "FINAL", reason = "x").second["stage"]["id"].asText()
+        build("3.0.0", "RELEASE", "227-1"); build("3.0.0", "RELEASE", "227-1", device = "x20"); build("3.0.0", "RELEASE", "227-2")
+        assertEquals(200, letOut(t, fin).first)
+        // The X20 was not built again: its image of the first attempt stays
+        assertEquals(setOf("raspberry-pi-5" to "227-2", "x20" to "227-1"),
+            releases.findById(UUID.fromString(fin)).get().files.filter { it.offered }.map { it.device to it.build }.toSet())
+    }
+
+    @Test
+    fun `a token for test builds fills the final version Igor asked for and nothing else`() {
+        val testing = send("POST", "/api/ci-tokens", admin, """{"name":"builder","channels":["NIGHTLY","TESTING"]}""").second["token"].asText()
+        val t = plan("3.0.0")["id"].asText()
+        build("3.0.0-dev.230", "NIGHTLY", "230-1"); build("3.0.0-rc1", "TESTING", "231-1")
+        fun create(version: String) = send("POST", "/api/ci/releases", testing, jsonOf("version" to version, "channel" to "RELEASE",
+            "branch" to "dev-release", "build" to "232-1", "commit" to "c")).first
+        assertEquals(403, create("3.0.0"))
+        val fin = cut(t, "FINAL", reason = "x").second["stage"]["id"].asText()
+        assertEquals(403, create("3.0.1"))
+        ci = testing
+        build("3.0.0", "RELEASE", "232-1")
+        assertEquals("READY", target(t)["stages"].last()["state"].asText())
+        assertEquals(0, offered("3.0.0"))
+        assertEquals(200, letOut(t, fin).first)
+        assertEquals(1, offered("3.0.0"))
+        // Out: the token has no say any more
+        assertEquals(403, create("3.0.0"))
+        assertEquals(403, send("POST", "/api/ci/releases/$fin/publish", testing).first)
+    }
+
+    private fun gateSettles(target: String, stage: String) = service.settle(UUID.fromString(target), UUID.fromString(stage))
+    private fun clean(w: org.openhdfpv.angularbackend.ci.CiWorkflow) {
+        requests.deleteAll(requests.findAll().filter { it.workflowId == w.id }); ciRuns.deleteAll(ciRuns.findByWorkflowId(w.id!!)); workflows.delete(w)
     }
 
     @Test

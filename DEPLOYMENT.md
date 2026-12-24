@@ -92,6 +92,21 @@ File names must be unique, so put the version into them.
 Files go straight to S3 (at most 5 GiB each); Igor checks size and checksum before publishing.
 Several jobs can fill one version with `draft: true`; a last step without files publishes it.
 
+### Betas, release candidates and final versions started from Igor
+
+Such a version is held back while its build is under way, whatever its jobs publish:
+
+- **Beta, release candidate:** goes to testers by itself (checked every minute, `igor.stages.poll-ms`) once GitHub says the run
+  succeeded and there is a file for every device the version before had. Otherwise someone lets it out on the page of the
+  release and gives a reason, or withdraws it.
+- **Final version:** always waits for a person on the page of the release. Only then is it offered to everyone.
+
+It takes files only from the run Igor started. A CI token with the channel “testing” is enough, also for the final version:
+it can fill the one Igor asked for, but neither release it nor change it afterwards. The token needs no channel “release”.
+
+Igor passes the workflow the inputs it declares, among them `version`, `channel`, `commit` (what to check out),
+`components` (exact packages of the run the version comes from) and `igor_request`.
+
 The ImageWriter reads `/api/imagewriter/catalog`: released versions for everyone, testing and nightly builds only with the
 header `X-Igor-Tester` (the token a tester gets from an invitation). Older ImageWriters keep reading
 `/image_lists/nightly`, `/image_lists/testing` and `/image_lists/release`, which Igor keeps up to date.

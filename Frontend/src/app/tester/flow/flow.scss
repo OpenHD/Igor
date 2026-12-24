@@ -175,7 +175,9 @@ small { display: block; color: var(--soft); }
 section.f-notes { margin-top: 1.4rem; }
 .f-ladder li.f-s-outside > a { border-style: dashed; border-color: var(--link); color: var(--link); }
 .f-ladder li:is(.f-s-planned, .f-s-empty) > a { border-style: dashed; border-color: var(--line); color: var(--soft); }
+.f-ladder li.f-s-ready > a { border-color: var(--green); color: var(--green); }
 .f-ladder li.f-s-failed > a { border-color: var(--red); color: var(--red); }
 .f-stages > li.f-s-outside { border-left-style: dashed; border-left-color: var(--link); }
+.f-stages > li.f-s-ready { border-left-style: dashed; border-left-color: var(--green); }
 .f-stages > li.f-s-failed { border-left-color: var(--red); }
 .f-badge.f-b-failed { border-color: var(--red); color: var(--red); }

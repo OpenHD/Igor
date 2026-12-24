@@ -17,7 +17,7 @@ export class FlowNav {
   constructor() {
     void this.f.load();
     // A stage just cut has no run until GitHub reports it
-    const building = () => this.f.runs().some(r => r.status === 'running' || r.status === 'queued') || this.f.stages().some(s => s.state === 'building');
+    const building = () => this.f.runs().some(r => r.status === 'running' || r.status === 'queued') || this.f.stages().some(s => s.state === 'building' || s.state === 'ready');
     const timer = setInterval(() => { if (building() && !document.hidden) void this.f.load(); }, 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }

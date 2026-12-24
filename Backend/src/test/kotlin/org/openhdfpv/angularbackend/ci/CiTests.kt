@@ -149,6 +149,9 @@ class CiTests : ApiTest() {
         assertEquals(listOf("target", "version", "igor_request", "build_only"), inputs.map { it.name })
         assertEquals(listOf("all", "x20"), inputs[0].options)
         assertTrue(inputs[1].filledByIgor && !inputs[0].filledByIgor)
+        // Igor knows the commit only for a stage: a workflow that insists on one lets a person fill it in
+        fun commit(required: Boolean) = CiService.inputsOf("on:\n  workflow_dispatch:\n    inputs:\n      commit:\n        required: $required\n").single().filledByIgor
+        assertTrue(commit(false)); assertTrue(!commit(true))
     }
 
     @Test

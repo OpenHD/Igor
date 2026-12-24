@@ -53,11 +53,19 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.waitForTimeout(3000);
  ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-badge',{hasText:'with testers'}).isVisible(),kind+' rc1 with testers');
  ok(await p.locator('.f-stages > li',{hasText:'3.0.0-rc1'}).locator('.f-pinned').isVisible(),kind+' rc1 built with the packages as tested');
- await p.locator('.f-head').getByRole('link',{name:/Release 3.0.0/}).click();
+ await p.locator('.f-head').getByRole('link',{name:/Build the final 3.0.0/}).click();
  ok(await p.locator('.f-same').waitFor({timeout:3000}).then(()=>true,()=>false),kind+' final from the rc commit');
  ok(await p.getByRole('button',{name:'Build 3.0.0'}).isDisabled(),kind+' gate blocks without reason');
- await p.getByLabel(/Why release anyway/).fill('Rock 5B is checked by Raphael'); await shot('cut-final');
- await p.getByRole('button',{name:'Build 3.0.0'}).click(); await p.waitForTimeout(3000);
+ await p.getByLabel(/Why build it anyway/).fill('Rock 5B is checked by Raphael'); await shot('cut-final');
+ await p.getByRole('button',{name:'Build 3.0.0'}).click();
+ // Built, but nobody gets it before someone says so, twice
+ const fin=p.locator('.f-stages > li').first();
+ ok(await fin.locator('.f-badge',{hasText:'built, not out'}).waitFor({timeout:5000}).then(()=>true,()=>false),kind+' the final version waits after its build');
+ ok(await p.locator('.f-head').getByRole('link',{name:/Check and release 3.0.0/}).isVisible(),kind+' the page says what to do'); await fits('final ready'); await shot('final-ready');
+ await fin.getByRole('button',{name:'Release 3.0.0 to everyone'}).click();
+ ok(await fin.locator('.f-badge',{hasText:'built, not out'}).isVisible(),kind+' one click does not release it');
+ await fin.getByRole('button',{name:/Really/}).click();
+ ok(await fin.locator('.f-badge',{hasText:'released'}).waitFor({timeout:2000}).then(()=>true,()=>false),kind+' the second one does'); await shot('final-out');
  await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'}).catch(()=>{});
  await shot('after');
  // The release text: a real editor with preview and a suggestion from the pull requests
