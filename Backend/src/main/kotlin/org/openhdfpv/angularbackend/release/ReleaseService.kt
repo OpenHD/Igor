@@ -72,7 +72,8 @@ class ReleaseService(
     }
     private fun app(release: Release) = apps.findBySlug(release.product) ?: fail(HttpStatus.CONFLICT, "The app ${release.product} was deleted")
 
-    fun create(new: NewRelease, createdBy: String): Release {
+    /** [run]: the GitHub run that proved to send it, if it did */
+    fun create(new: NewRelease, createdBy: String, run: Long? = null): Release {
         primary()
         product(new.product)
         val channel = new.channel ?: fail(HttpStatus.BAD_REQUEST, "channel is required")
@@ -85,7 +86,7 @@ class ReleaseService(
             fail(HttpStatus.CONFLICT, "${new.version} is already released; build a new version")
         releases.findByProductAndChannelAndVersionAndStatusNot(new.product, channel, new.version, ReleaseStatus.DELETED)?.let { found ->
             notWithdrawn(found)
-            gate.requireOwnRun(found, new.build)
+            gate.requireOwnRun(found, new.build, run)
             val release = if (new.build != null && open(found, new.build)) found else draft(found.id!!)
             // The newest build says where it comes from; a stage keeps the commit of the run it was cut from
             if (release.fromRun == null) new.commit?.let { release.commitId = it }
@@ -244,11 +245,11 @@ class ReleaseService(
     }
 
     /** The upload is null for a file that comes in parts */
-    fun addFile(id: UUID, new: NewFile): Pair<ReleaseFile, Upload?> {
+    fun addFile(id: UUID, new: NewFile, run: Long? = null): Pair<ReleaseFile, Upload?> {
         val bucket = storage.bucket(primary())
         val release = get(id)
         notWithdrawn(release)
-        gate.requireOwnRun(release, new.build)
+        gate.requireOwnRun(release, new.build, run)
         if (!open(release, new.build) || (release.status == ReleaseStatus.PUBLISHED && new.build == null))
             fail(HttpStatus.CONFLICT, "${release.version} is already published")
         check(new.build == null || BUILD.matches(new.build), "build may only contain letters, digits and . _ -")
@@ -260,6 +261,8 @@ class ReleaseService(
         releases.saveAndFlush(release)
         return release.files.single { it.objectKey == file.objectKey } to if (inParts) null else bucket.presignPut(file.objectKey, new.size, new.sha256)
     }
+
+    fun requireOwnRun(release: Release, run: Long?) = gate.requireOwnRun(release, run)
 
     private fun inParts(id: UUID, fileId: UUID): ReleaseFile {
         val release = get(id)
@@ -284,7 +287,9 @@ class ReleaseService(
         check(parts.size == partsOf(file.size) && parts.all { it.etag.isNotBlank() && it.etag.length <= 200 && SHA256.matches(it.sha256) },
             "etag and sha256 of all ${partsOf(file.size)} parts are required")
         val bucket = storage.bucket(primary())
-        bucket.finishCheckedParts(file.objectKey, file.uploadId!!, parts)
+        try { bucket.finishCheckedParts(file.objectKey, file.uploadId!!, parts) }
+        // Asked again because the first answer got lost: storage no longer knows the upload, but has the file
+        catch (e: Exception) { if (runCatching { bucket.size(file.objectKey) }.getOrNull() != file.size) throw e }
         if (bucket.size(file.objectKey) != file.size) fail(HttpStatus.CONFLICT, "${file.filename} was not uploaded correctly")
         file.uploadId = null
         file.checkedParts = true
@@ -337,11 +342,12 @@ class ReleaseService(
         return releases.save(release)
     }
 
-    /** Puts out a stage that was held back, with all files that arrived whole. What broke off is dropped. */
+    /** Puts out a stage that was held back, with all files of its run that arrived whole. What broke off or came from an earlier run is dropped. */
     fun letOut(release: Release): Release {
         if (!gate.holds(release)) fail(HttpStatus.CONFLICT, "${release.version} is not waiting to go out")
-        val broken = release.files.filter { it.purgedAt == null && it.state != FileState.READY }
-        broken.forEach { catalog.forget(it); release.files.remove(it) }
+        val own = gate.files(release).filter { it.state == FileState.READY }
+        val rest = release.files.filter { it.purgedAt == null && it !in own }
+        rest.forEach { catalog.forget(it); release.files.remove(it) }
         if (release.files.none { it.purgedAt == null && it.trashedAt == null }) fail(HttpStatus.CONFLICT, "${release.version} has no files")
         release.status = ReleaseStatus.PUBLISHED
         release.publishedAt = Instant.now()

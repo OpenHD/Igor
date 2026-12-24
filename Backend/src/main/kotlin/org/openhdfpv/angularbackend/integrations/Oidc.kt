@@ -40,7 +40,7 @@ import java.util.UUID
  * of its repository allow for that branch, and whatever Igor asked it to build (the release of its build request).
  */
 data class OidcPublisher(
-    val repo: String, val ref: String, val runId: Long?, val sha: String?, val workflowRef: String?,
+    val repo: String, val ref: String, override val runId: Long?, val sha: String?, val workflowRef: String?,
     val channels: Set<Channel>, val rule: String?, val product: String?,
     /** Started from Igor for this release */
     override val requestedRelease: UUID?,

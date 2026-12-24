@@ -56,9 +56,11 @@ export interface Stage {
   missing?: string[];
   /** Devices it has checked files for */
   devices?: string[];
+  /** Its build failed, but some files came: can still be let out */
+  releasable?: boolean;
 }
 /** Can be let out by hand: built, or its build failed but some files came */
-export const canGoOut = (s: Stage) => s.state === 'ready' || (s.state === 'failed' && !!s.devices?.length);
+export const canGoOut = (s: Stage) => s.state === 'ready' || !!s.releasable;
 /** Goes out only with a reason */
 export const notWhole = (s: Stage) => s.state === 'failed' || !!s.missing?.length;
 export interface Target {
@@ -207,7 +209,7 @@ interface ApiRun { key: string; runId: number | null; workflow: string | null; r
   delivers?: boolean; names?: { base: string; kind: 'BETA' | 'RC'; number: number; label: string } | null; }
 interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'PLANNED' | 'BUILDING' | 'FAILED' | 'EMPTY' | 'READY' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
   fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean;
-  missing?: string[]; devices?: string[]; }
+  missing?: string[]; devices?: string[]; releasable?: boolean; }
 interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
   dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[];
   named?: Partial<Record<'BETA' | 'RC', number>>; }
@@ -270,7 +272,7 @@ export class FlowStore {
       this.stages.set(targets.flatMap(t => t.stages.map(s => ({ id: s.id, target: t.id, kind: s.kind.toLowerCase() as StageKind, n: s.number, version: s.version,
         state: s.state.toLowerCase() as StageState, from: s.fromRun ?? '', run: s.buildRun ?? '', commit: (s.commit ?? '').slice(0, 7), at: Date.parse(s.publishedAt ?? s.createdAt),
         by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined, pinned: !!s.pinned,
-        missing: s.missing ?? [], devices: s.devices ?? [] }))));
+        missing: s.missing ?? [], devices: s.devices ?? [], releasable: s.releasable }))));
       this.keepStages.set(retention.keepStageRuns); this.keepPinned.set(retention.keepPinnedRuns);
       this.rules.set(retention.rules.map((r, i) => ({ id: r.id ?? 'k' + i, branch: r.branch, keepCount: r.keepCount, keepDays: r.keepDays, enabled: r.enabled })));
       this.error.set(''); this.loaded.set(true);

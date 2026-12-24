@@ -106,7 +106,7 @@ import { Confirmation, DEVICE_NAMES, FlowStore, RANK, Run, Stage, StageKind, ago
                     <i class="bi" [class]="toneIcon(c)" aria-hidden="true"></i> {{ deviceName(c.device) }}</span> }</p>
                 }
                 @if (canGoOut(s)) { <div class="f-gate">
-                  @if (s.state === 'failed') { <p class="f-red">{{ t.l('Its build failed. Files came for:', 'Der Build ist fehlgeschlagen. Dateien kamen für:') }} {{ deviceNames(s.devices) }}.</p> }
+                  @if (s.state === 'failed') { <p class="f-red">{{ t.l('Its build failed.', 'Der Build ist fehlgeschlagen.') }}@if (s.devices?.length) { {{ t.l('Files came for:', 'Dateien kamen für:') }} {{ deviceNames(s.devices) }}. }</p> }
                   @if (s.missing?.length) { <p class="f-amber f-missing"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ t.l('Nothing for', 'Nichts für') }} {{ deviceNames(s.missing) }}. {{ t.l('The version before it had it, or the upload broke off.', 'Die Version davor hatte es, oder der Upload brach ab.') }}</p> }
                   @else if (s.state === 'ready') { <p class="f-green"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> {{ t.l('Built and checked, for every device of the version before.', 'Gebaut und geprüft, für alle Geräte der Version davor.') }}</p> }
                   @if (s.kind === 'final' || notWhole(s)) {

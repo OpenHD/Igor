@@ -52,6 +52,8 @@ class UploadPartsTests : ApiTest() {
         assertEquals(400, send("POST", "$base/finish", ci, jsonOf("parts" to listOf(mapOf("etag" to "e", "sha256" to sha)))).first)
         for ((n, length) in listOf(1 to ReleaseService.PART, 2 to ReleaseService.PART, 3 to 5L))
             bucket.putPart(stored.objectKey, stored.uploadId!!, n, ByteArray(length.toInt()).inputStream(), length)
+        // Storage put it together, but the answer never came: asked again it is fine
+        bucket.finishParts(stored.objectKey, stored.uploadId!!, listOf("etag1", "etag2", "etag3"))
         val done = send("POST", "$base/finish", ci, jsonOf("parts" to (1..3).map { mapOf("etag" to "etag$it", "sha256" to sha) }))
         assertEquals(204, done.first, done.second.toString())
         val before = bucket.inspected
@@ -69,6 +71,7 @@ class UploadPartsTests : ApiTest() {
         val made = send("POST", "/api/storage", admin, jsonOf("name" to "real", "endpoint" to s, "bucket" to "igor-parts", "publicUrl" to "$s/igor-parts",
             "accessKey" to "igor-test", "secretKey" to "igor-test-secret", "role" to "PRIMARY", "enabled" to true))
         assertEquals(200, made.first, made.second.toString())
+        bucketOf().createIfMissing()
         val file = File.createTempFile("openhd-parts-", ".img")
         try {
             file.outputStream().use { o -> val r = java.util.Random(1); val b = ByteArray(1 shl 20); repeat(100) { r.nextBytes(b); o.write(b) }; o.write(7) }

@@ -504,6 +504,8 @@ class CiService(
         val REF = Regex("[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
         val NOTE_REPO = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@[A-Za-z0-9][A-Za-z0-9._/-]{0,199})?")
         val IGOR_INPUTS = setOf("version", "channel", "igor_release", "igor_request", "branch", "commit", "stage", "components")
+        /** Igor has these only for a stage; where a workflow insists on them, a person can fill them in */
+        private val STAGE_INPUTS = setOf("commit", "stage")
         private fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
 
         /** The workflow_dispatch inputs of a workflow file */
@@ -517,7 +519,8 @@ class CiService(
                 val v = value as? Map<*, *> ?: emptyMap<Any, Any>()
                 val name = key.toString()
                 FormInput(name, v["description"]?.toString() ?: "", v["type"]?.toString() ?: "string", v["required"] == true,
-                    v["default"]?.toString(), (v["options"] as? List<*>)?.map { it.toString() } ?: emptyList(), name in IGOR_INPUTS)
+                    v["default"]?.toString(), (v["options"] as? List<*>)?.map { it.toString() } ?: emptyList(),
+                    name in IGOR_INPUTS && !(name in STAGE_INPUTS && v["required"] == true && v["default"] == null))
             }
         }
     }

@@ -46,7 +46,7 @@ class CiReleaseController(private val service: ReleaseService, private val lines
         // A run that proved who it is: branch, commit and run come from GitHub, not from what it says
         val made = if (who.repository != null) new.copy(branch = new.branch ?: who.branch, commit = new.commit ?: who.commit, buildUrl = new.buildUrl ?: who.buildUrl) else new
         // Parallel build jobs must end up in the same draft
-        return synchronized(this) { ReleaseView(service.create(made, who.publisherName)) }
+        return synchronized(this) { ReleaseView(service.create(made, who.publisherName, who.runId)) }
     }
 
     @GetMapping("/{id}")
@@ -61,7 +61,7 @@ class CiReleaseController(private val service: ReleaseService, private val lines
         // A build that began before its line ended does not get in later
         val release = service.get(id).also { lines.requireOpen(it) }
         who.allow(release.channel, release, release.product, release.version)
-        val (file, upload) = service.addFile(id, new)
+        val (file, upload) = service.addFile(id, new, who.runId)
         val view = FileView(file.id!!, file.filename, file.name, file.size, file.sha256, null)
         return if (upload != null) FileUpload(view, upload) else FileUpload(view, null, ReleaseService.PART, ReleaseService.partsOf(file.size))
     }
@@ -70,6 +70,7 @@ class CiReleaseController(private val service: ReleaseService, private val lines
     fun part(@PathVariable id: UUID, @PathVariable file: UUID, @PathVariable number: Int, @RequestBody part: PartInput, @AuthenticationPrincipal who: CiPublisher): Upload {
         val release = service.get(id)
         who.allow(release.channel, release, release.product, release.version)
+        service.requireOwnRun(release, who.runId)
         return service.part(id, file, number, part.sha256)
     }
 
@@ -78,6 +79,7 @@ class CiReleaseController(private val service: ReleaseService, private val lines
     fun finish(@PathVariable id: UUID, @PathVariable file: UUID, @RequestBody done: PartsDone, @AuthenticationPrincipal who: CiPublisher) {
         val release = service.get(id)
         who.allow(release.channel, release, release.product, release.version)
+        service.requireOwnRun(release, who.runId)
         service.finishParts(id, file, done.parts)
     }
 
@@ -85,6 +87,7 @@ class CiReleaseController(private val service: ReleaseService, private val lines
     fun publish(@PathVariable id: UUID, @RequestBody(required = false) request: PublishRequest?, @AuthenticationPrincipal who: CiPublisher): ReleaseView {
         val release = service.get(id).also { lines.requireOpen(it) }
         who.allow(release.channel, release, release.product, release.version)
+        service.requireOwnRun(release, who.runId)
         val only = request?.files?.takeIf { it.isNotEmpty() }
         val done = service.publish(id, only)
         // A stage that is held back until its build is through is not out yet

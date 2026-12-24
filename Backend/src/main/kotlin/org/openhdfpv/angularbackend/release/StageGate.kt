@@ -32,13 +32,31 @@ class StageGate(private val requests: BuildRequestRepository, private val ciRuns
     fun holds(r: Release): Boolean = r.status == ReleaseStatus.DRAFT && r.withdrawnAt == null && r.fromRun != null &&
         (r.stage == StageKind.FINAL || asked(r) != null)
 
-    /** A stage takes the files of the run Igor started for it, not of any other */
-    fun requireOwnRun(r: Release, build: String?) {
-        if (!holds(r)) return
-        val run = asked(r)?.runId ?: return
-        if (build == null || runKey(build) != run.toString())
-            throw ResponseStatusException(HttpStatus.CONFLICT, "${r.version} is built by run $run and takes no files of ${build?.let(::runKey) ?: "an unnamed build"}")
+    /** The run Igor started for a stage; null: Igor did not start one, or GitHub did not say which */
+    private fun ownRun(r: Release): Long? = if (r.fromRun == null) null else asked(r)?.runId
+
+    /** Files that are still there, of the run it is built by: what an earlier run left does not make a new one whole */
+    fun files(r: Release): List<ReleaseFile> {
+        val present = r.files.filter { it.purgedAt == null }
+        val run = ownRun(r)?.toString() ?: return present
+        return present.filter { f -> f.build?.let(::runKey) == run }
     }
+
+    /**
+     * A stage takes the files of the run Igor started for it, not of any other; also once testers have it, or another run could
+     * replace what they test. [run] is what the sender proved to be: what it says about itself does not count then.
+     */
+    fun requireOwnRun(r: Release, build: String?, run: Long?) {
+        val own = ownRun(r) ?: return
+        requireOwnRun(r, run)
+        if (build == null || runKey(build) != own.toString()) refuse(r, own, build?.let(::runKey) ?: "an unnamed build")
+    }
+    fun requireOwnRun(r: Release, run: Long?) {
+        val own = ownRun(r) ?: return
+        if (run != null && run != own) refuse(r, own, run.toString())
+    }
+    private fun refuse(r: Release, own: Long, other: String): Nothing =
+        throw ResponseStatusException(HttpStatus.CONFLICT, "${r.version} is built by run $own and takes no files of $other")
 }
 
 /** Betas and release candidates go to testers as soon as their build is through and complete */

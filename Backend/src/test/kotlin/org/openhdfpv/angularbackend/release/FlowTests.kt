@@ -363,6 +363,11 @@ class FlowTests : ApiTest() {
             assertEquals("TESTING", target(t)["stages"].single()["state"].asText())
             assertEquals(2, offered("3.0.0-rc1"))
             assertFalse(gateSettles(t, rc))
+            // Testers have it: still only its own run may replace anything
+            assertEquals(409, send("POST", "/api/ci/releases/$rc/files", ci, jsonOf("filename" to "other.img.xz", "size" to 10, "sha256" to sha,
+                "extractSize" to 20, "extractSha256" to sha, "name" to "Image", "device" to "rock5b", "build" to "9299-1")).first)
+            build("3.0.0-rc1", "TESTING", "9201-3", device = "rock5b")
+            assertEquals(2, offered("3.0.0-rc1"))
         } finally { clean(w) }
     }
 
@@ -403,6 +408,47 @@ class FlowTests : ApiTest() {
             assertEquals(200, letOut(t, rc2, "Only the changelog job failed").first)
             assertEquals(1, offered("3.0.0-rc2"))
         } finally { clean(w) }
+    }
+
+    @Test
+    fun `what an earlier run left does not make a new one whole`() {
+        val w = workflow("Flow/ImageBuilder", "gate.yml", "BUILDS", images = true)
+        try {
+            val t = plan("3.0.0")["id"].asText()
+            build("3.0.0-dev.240", "NIGHTLY", "240-1")
+            build("3.0.0-beta1", "TESTING", "241-1"); build("3.0.0-beta1", "TESTING", "241-1", device = "rock5b")
+            val rc = cut(t, "RC", "240").second["stage"]["id"].asText()
+            asked(w, rc, 9241)
+            build("3.0.0-rc1", "TESTING", "9241-1", device = "rock5b")
+            githubRun(w, 9241, "igor", conclusion = "failure", release = UUID.fromString(rc))
+            fun stage() = target(t)["stages"].single { it["id"].asText() == rc }
+            assertTrue(stage()["releasable"].asBoolean())
+            // Started again as a new run
+            asked(w, rc, 9242)
+            assertEquals("BUILDING", stage()["state"].asText())
+            assertFalse(stage()["releasable"].asBoolean())
+            build("3.0.0-rc1", "TESTING", "9242-1")
+            githubRun(w, 9242, "igor", release = UUID.fromString(rc))
+            assertEquals("READY", stage()["state"].asText())
+            assertEquals(listOf("rock5b"), stage()["missing"].map { it.asText() })
+            assertFalse(gateSettles(t, rc))
+            assertEquals(200, letOut(t, rc, "Rock follows").first)
+            assertEquals(listOf("raspberry-pi-5"), releases.findById(UUID.fromString(rc)).get().files.map { it.device })
+        } finally { clean(w) }
+    }
+
+    @Test
+    fun `files with a category instead of a device can be let out as well`() {
+        val t = plan("3.0.0")["id"].asText()
+        build("3.0.0-dev.245", "NIGHTLY", "245-1"); build("3.0.0-rc1", "TESTING", "246-1")
+        val fin = cut(t, "FINAL", reason = "x").second["stage"]["id"].asText()
+        assertEquals(200, send("POST", "/api/ci/releases/$fin/files", ci, jsonOf("filename" to "any.img.xz", "size" to 10, "sha256" to sha,
+            "extractSize" to 20, "extractSha256" to sha, "name" to "Image", "category" to "Other", "build" to "247-1")).first)
+        releases.findById(UUID.fromString(fin)).get().files.forEach { main.files[it.objectKey] = content }
+        assertEquals(200, send("POST", "/api/ci/releases/$fin/publish", ci).first)
+        assertEquals("READY", target(t)["stages"].last()["state"].asText())
+        assertEquals(409, letOut(t, fin).first)
+        assertEquals(200, letOut(t, fin, "Only the other one").first)
     }
 
     @Test

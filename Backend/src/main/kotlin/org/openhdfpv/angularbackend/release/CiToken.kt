@@ -29,6 +29,8 @@ interface CiPublisher {
     val repository: String? get() = null
     val buildUrl: String? get() = null
     val commit: String? get() = null
+    /** The GitHub run it proved to be; a token proves none */
+    val runId: Long? get() = null
     /** Igor started this run for this release */
     val requestedRelease: java.util.UUID? get() = null
     /** Throws 403 when this release or channel is not for it */

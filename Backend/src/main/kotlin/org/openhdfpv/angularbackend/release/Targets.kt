@@ -113,15 +113,16 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
                      /** Devices the version before it has files for and this one does not; only while it is not out */
                      val missing: List<String> = emptyList(),
                      /** Devices it has checked files for */
-                     val devices: List<String> = emptyList()) {
-    constructor(r: Release, state: StageState = stateOf(r), missing: List<String> = emptyList()) : this(r.id!!, r.stage!!, r.stageNumber, r.version, state, r.commitId, r.fromRun, r.createdBy, r.createdAt,
+                     val devices: List<String> = emptyList(),
+                     /** A person can let it out now: built, or its build failed but some files came */
+                     val releasable: Boolean = false) {
+    constructor(r: Release, state: StageState = stateOf(r), missing: List<String> = emptyList(), ready: List<ReleaseFile> = emptyList(), releasable: Boolean = false) : this(r.id!!, r.stage!!, r.stageNumber, r.version, state, r.commitId, r.fromRun, r.createdBy, r.createdAt,
         r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
         // Nothing offered (building, withdrawn): the newest build it has
         if (r.files.any { it.offered }) offeredRun(r) else r.files.filter { it.purgedAt == null && it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.build?.let(::runKey), r.components != null,
-        missing, devicesOf(r))
+        missing, devicesOf(ready), releasable)
     companion object {
-        /** Devices with a checked file that is still there */
-        fun devicesOf(r: Release): List<String> = r.files.filter { it.state == FileState.READY && it.trashedAt == null && it.purgedAt == null }.mapNotNull { it.device }.distinct().sorted()
+        fun devicesOf(files: List<ReleaseFile>): List<String> = files.mapNotNull { it.device }.distinct().sorted()
         fun stateOf(r: Release) = when {
             r.withdrawnAt != null -> StageState.WITHDRAWN
             r.status == ReleaseStatus.DRAFT -> StageState.BUILDING
@@ -217,7 +218,7 @@ class TargetService(
     fun stagesOf(t: ReleaseTarget): List<Release> = releases.findByTargetIdAndStatusNot(t.id!!, ReleaseStatus.DELETED)
         .sortedWith(compareBy<Release> { it.stage?.ordinal ?: 0 }.thenBy { it.stageNumber }.thenBy { it.createdAt })
     fun view(t: ReleaseTarget) = TargetView(t.id!!, t.product, t.version, t.title, t.line, t.branch ?: lines.bySlug(t.product, t.line)?.branch, t.state,
-        t.dueDate, t.notes, t.releasedAt, t.createdAt, t.fix, stagesOf(t).let { all -> all.map { StageView(it, stateOf(it), missing(it, all)) } },
+        t.dueDate, t.notes, t.releasedAt, t.createdAt, t.fix, stagesOf(t).let { all -> all.map { view(it, all) } },
         // One that is out gets no more stages
         if (t.state == TargetState.RELEASED) emptyMap() else listOf(StageKind.BETA, StageKind.RC).mapNotNull { k -> runs.namedNumbers(t, k).maxOrNull()?.let { k to it } }.toMap())
 
@@ -226,7 +227,7 @@ class TargetService(
         val state = StageView.stateOf(r)
         if (state != StageState.BUILDING) return state
         val last = gate.lastRun(r)
-        val files = r.files.any { it.purgedAt == null }
+        val files = gate.files(r).isNotEmpty()
         val asked = gate.asked(r)
         return when {
             gate.awaited(r) -> state
@@ -235,9 +236,16 @@ class TargetService(
             last != null && last.status == "completed" && !files && last.updatedAt < Instant.now() - ARRIVES_WITHIN -> StageState.EMPTY
             last == null && asked == null && r.planned && r.fromRun == null && !files -> StageState.PLANNED
             // All its jobs are through; or CI filled it without Igor knowing the run, then a person has to know when it is whole
-            gate.holds(r) && StageView.devicesOf(r).isNotEmpty() && (last?.status == "completed" || (last == null && asked == null)) -> StageState.READY
+            gate.holds(r) && ready(r).isNotEmpty() && (last?.status == "completed" || (last == null && asked == null)) -> StageState.READY
             else -> state
         }
+    }
+
+    /** Its checked files; an upload may name a category instead of a device, so this is not the list of devices */
+    private fun ready(r: Release) = gate.files(r).filter { it.state == FileState.READY && it.trashedAt == null }
+    private fun view(r: Release, all: List<Release>): StageView {
+        val state = stateOf(r); val ready = ready(r)
+        return StageView(r, state, missing(r, all), ready, gate.holds(r) && ready.isNotEmpty() && (state == StageState.READY || state == StageState.FAILED))
     }
 
     /**
@@ -249,8 +257,8 @@ class TargetService(
         val before = all.filter { it.id != r.id && it.status == ReleaseStatus.PUBLISHED && it.withdrawnAt == null && it.files.any { f -> f.offered } }
             .maxWithOrNull(compareBy<Release>({ it.stage?.ordinal ?: 0 }, { it.stageNumber }))
         val expected = before?.files.orEmpty().filter { it.offered }.mapNotNull { it.device } +
-            r.files.filter { it.purgedAt == null && it.trashedAt == null && it.state != FileState.READY }.mapNotNull { it.device }
-        return (expected.toSet() - StageView.devicesOf(r).toSet()).sorted()
+            gate.files(r).filter { it.trashedAt == null && it.state != FileState.READY }.mapNotNull { it.device }
+        return (expected.toSet() - StageView.devicesOf(ready(r)).toSet()).sorted()
     }
 
     /** Lets a stage out that is built. Not whole: only with a reason, which stays with it. */
@@ -265,7 +273,7 @@ class TargetService(
             stage.withdrawnAt != null -> fail(HttpStatus.CONFLICT, "${stage.version} was withdrawn")
             stage.status == ReleaseStatus.PUBLISHED -> fail(HttpStatus.CONFLICT, "${stage.version} is out already")
             state != StageState.READY && state != StageState.FAILED -> fail(HttpStatus.CONFLICT, "${stage.version} is not built yet")
-            StageView.devicesOf(stage).isEmpty() -> fail(HttpStatus.CONFLICT, "${stage.version} has no files")
+            ready(stage).isEmpty() -> fail(HttpStatus.CONFLICT, "${stage.version} has no files")
         }
         val gone = missing(stage, all)
         if (why == null && (state == StageState.FAILED || gone.isNotEmpty())) fail(HttpStatus.CONFLICT,
