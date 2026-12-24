@@ -137,7 +137,8 @@ export class FlowRuns {
   readonly picked = signal<'release' | 'branch' | 'none'>('release');
   /** Apps have no releases to group by */
   readonly mode = computed(() => this.images() ? this.picked() : 'none');
-  readonly folded = signal(new Set<string>()); readonly more = signal(new Set<string>());
+  /** A link to a build unfolds the groups, it may be in one of them */
+  readonly folded = linkedSignal({ source: this.asked, computation: () => new Set<string>() }); readonly more = signal(new Set<string>());
   fold(key: string): void { this.folded.update(s => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; }); }
   showMore(key: string): void { this.more.update(s => new Set([...s, key])); }
   /** By release (open ones first, then those out, then runs without a release), by branch, or not at all */

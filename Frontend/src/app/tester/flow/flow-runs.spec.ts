@@ -24,6 +24,13 @@ describe('the builds page', () => {
     expect(el().querySelectorAll('.f-runs > li').length).toBe(7);
     expect(el().querySelector('.f-row[aria-expanded=true]')?.textContent).toContain('Build b1');
   });
+  it('unfolds a folded group when a link leads into it', async () => {
+    const { h, c, el } = await page(seven, '/runs');
+    c.fold(c.groups()[0].key); h.detectChanges();
+    expect(el().querySelectorAll('.f-runs > li').length).toBe(0);
+    await h.navigateByUrl('/runs?open=b1', FlowRuns);
+    expect(el().querySelector('.f-row[aria-expanded=true]')?.textContent).toContain('Build b1');
+  });
   it('closes the build form and forgets a filter when the product changes', async () => {
     const { h, c, el } = await page([...seven, run('w1', 9, { product: 'imagewriter', workflow: 'App', branch: 'main' })], '/runs');
     c.starting.set(true); c.branchFilter.set('feature/x'); h.detectChanges();
