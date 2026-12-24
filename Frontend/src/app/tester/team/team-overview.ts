@@ -1,42 +1,48 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject } from '@angular/core';
+import { Component, DestroyRef, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AdminStore } from '../admin/admin-store';
-import { IMAGES, Release, ReleaseStore, Run, productOf, runState } from '../admin/release-store';
+import { IMAGES, Release, ReleaseStore, compareVersions, productOf } from '../admin/release-store';
 import { LIVE } from '../tester-live';
-import { FlowStore } from '../flow/flow-store';
+import { FlowStore, Run, ago, idle } from '../flow/flow-store';
 import { TesterStore } from '../tester-store';
-import { ModuleOff, ModuleStore } from '../modules';
+import { ModuleStore } from '../modules';
 
-interface WorkItem { id: string; link: string[]; query?: Record<string, string>; name: string; line: string; stage: string; gate: string; gateQuery?: Record<string, string>; }
+interface Todo { id: string; icon: string; tone: 'do' | 'warn' | 'wait' | 'bad'; title: string; text: string; label?: string; link?: string | string[]; query?: Record<string, string | null>; }
+interface Have { version: string; at?: string; link: string[]; }
+interface ProductRow { slug: string; name: string; icon: string; link: string; everyone?: Have; testers?: Have; build?: Run; }
 
-/** The situation at a glance: what blocks, what is with testers, what is building, what testers were asked. Every line leads to its page. */
+/** Two questions: what is there to do, and what do people have right now. Everything else is one click away. */
 @Component({
   selector: 'app-team-overview',
-  imports: [DatePipe, RouterLink, ModuleOff],
+  imports: [DatePipe, RouterLink],
+  styleUrl: './team-overview.scss',
   template: `
-    <main class="w-overview">
-      <div class="w-nums">
-        @if (m.tester()) {
-          <a routerLink="/test/team/problems"><strong>{{ todo() }}</strong>{{ t.l('problems to look at', 'Probleme anzusehen') }}</a>
-          <a routerLink="/test/team/problems" [queryParams]="{ view: 'blocks' }"><strong>{{ blockers().length }}</strong>{{ t.l('block a release', 'blockieren ein Release') }}</a>
-        }
-        @if (admin()) {
-          <a routerLink="/test/team/releases"><strong>{{ inWork().length }}</strong>{{ t.l('releases in the works', 'Releases in Arbeit') }}</a>
-          <a routerLink="/test/admin/integrations"><strong>{{ running().length }}</strong>{{ t.l('builds running', 'Builds laufen') }}</a>
-        }
-        @if (m.tester()) { <a routerLink="/test/team/tests"><strong>{{ t.tasks().length }}</strong>{{ t.l('open requests', 'offene Aufträge') }}</a> }
-      </div>
-
+    <main class="w-overview o-page">
       @if (admin()) {
-        <section class="t-card w-panel n-release">
-          <h2><i class="bi bi-box-seam" aria-hidden="true"></i> {{ t.l('Releases in the works', 'Releases in Arbeit') }} <a routerLink="/test/team/releases">{{ t.l('All', 'Alle') }} →</a></h2>
+        <section class="t-card w-panel o-todo">
+          <h2><i class="bi bi-check2-square" aria-hidden="true"></i> {{ t.l('What to do next', 'Was als Nächstes ansteht') }}</h2>
           @if (r.error() && !r.releases().length) { <p class="t-error" role="alert">{{ r.error() }} <button type="button" class="t-btn t-second" (click)="r.load()">{{ t.l('Try again', 'Nochmal versuchen') }}</button></p> }
-          <ul>@for (x of working(); track x.id) {
-            <li><a [routerLink]="x.link" [queryParams]="x.query"><strong>{{ x.name }}</strong>
-              <small>{{ x.stage }}@if (x.line) { · {{ x.line }} }</small></a>
-              @if (x.gate) { <a class="w-chip" [routerLink]="x.link" [queryParams]="x.gateQuery" [title]="t.l('devices confirmed', 'Geräte bestätigt')"><i class="bi bi-shield-check" aria-hidden="true"></i> {{ x.gate }}</a> }</li>
-          } @empty { @if (r.loaded()) { <li class="w-empty">{{ t.l('Nothing planned.', 'Nichts geplant.') }} <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1' }">{{ t.l('Plan a release', 'Release planen') }}</a></li> } }</ul>
+          <ul>@for (x of todos(); track x.id) {
+            <li [class]="'o-' + x.tone"><i class="bi {{ x.icon }}" aria-hidden="true"></i><span><strong>{{ x.title }}</strong><small>{{ x.text }}</small></span>
+              @if (x.label) { <a class="t-btn" [class.t-primary]="x.tone !== 'wait'" [class.t-second]="x.tone === 'wait'" [routerLink]="x.link" [queryParams]="x.query">{{ x.label }}</a> }</li>
+          } @empty { @if (r.loaded() && f.loaded()) { <li class="w-empty"><span>{{ t.l('Nothing to do. No release is being worked on.', 'Nichts zu tun. An keinem Release wird gearbeitet.') }}</span>
+              <a class="t-btn t-second" routerLink="/test/team/releases" [queryParams]="{ plan: '1' }">{{ t.l('Plan a release', 'Release planen') }}</a></li> } @else if (!r.error()) { <li class="w-empty">{{ t.l('Loading …', 'Lädt …') }}</li> } }</ul>
+        </section>
+
+        <section class="t-card w-panel o-have">
+          <h2><i class="bi bi-broadcast" aria-hidden="true"></i> {{ t.l('What people have now', 'Was die Leute gerade haben') }} <a routerLink="/test/team/downloads">{{ t.l('All downloads', 'Alle Downloads') }} →</a></h2>
+          <div class="o-table" role="table" [attr.aria-label]="t.l('Versions by product', 'Versionen je Produkt')">
+            <div role="row" class="o-headrow"><span role="columnheader">{{ t.l('Product', 'Produkt') }}</span><span role="columnheader">{{ t.l('Everyone', 'Alle') }}</span><span role="columnheader">{{ t.l('Testers', 'Tester') }}</span><span role="columnheader">{{ t.l('Newest build', 'Neuester Build') }}</span></div>
+            @for (p of products(); track p.slug) {
+              <div role="row">
+                <span role="rowheader"><a [routerLink]="p.link" [queryParams]="p.slug === images ? {} : { product: p.slug }"><i class="bi {{ p.icon }}" aria-hidden="true"></i> <strong>{{ p.name }}</strong></a></span>
+                <span role="cell" class="o-cell" [attr.data-label]="t.l('Everyone', 'Alle')">@if (p.everyone; as v) { <a class="a-mono f-green" [routerLink]="v.link">{{ v.version }}</a><small>{{ v.at | date: 'dd.MM.yyyy' }}</small> } @else { <span class="t-quiet">{{ t.l('nothing yet', 'noch nichts') }}</span> }</span>
+                <span role="cell" class="o-cell" [attr.data-label]="t.l('Testers', 'Tester')">@if (p.testers; as v) { <a class="a-mono" [routerLink]="v.link">{{ v.version }}</a><small>{{ v.at | date: 'dd.MM.yyyy' }}</small> } @else { <span class="t-quiet">{{ t.l('nothing newer', 'nichts Neueres') }}</span> }</span>
+                <span role="cell" class="o-cell" [attr.data-label]="t.l('Newest build', 'Neuester Build')">@if (p.build; as b) { <a routerLink="/test/team/releases/runs" [queryParams]="p.slug === images ? {} : { product: p.slug }"><i class="bi {{ runIcon(b) }}" aria-hidden="true"></i> {{ b.version || b.names?.label || b.title }}</a><small>{{ ago(b.at) }}</small> } @else { <span class="t-quiet">–</span> }</span>
+              </div>
+            }
+          </div>
         </section>
       }
 
@@ -47,73 +53,73 @@ interface WorkItem { id: string; link: string[]; query?: Record<string, string>;
           <li><a [routerLink]="['/test/team/problems', p.id]"><strong>{{ t.t(p.text) }}</strong><small>{{ p.devices.join(', ') }}</small></a></li>
         } @empty { <li class="w-empty">{{ t.l('Nothing blocks.', 'Nichts blockiert.') }}</li> }</ul>
       </section>
-      }
-
-      @if (admin()) {
-        <section class="t-card w-panel n-settings">
-          <h2><i class="bi bi-hammer" aria-hidden="true"></i> {{ t.l('Latest builds', 'Letzte Builds') }} <a routerLink="/test/admin/integrations">{{ t.l('Integrations', 'Integrationen') }} →</a></h2>
-          <ul>@for (run of runs(); track run.id) {
-            <li><span><strong><i class="bi {{ runIcon(run) }}" aria-hidden="true"></i> {{ run.title }}</strong><small>{{ run.workflow }} · {{ run.branch }} · {{ run.createdAt | date: 'yyyy-MM-dd HH:mm' }}</small></span>
-              @if (releaseOf(run); as x) { <a class="w-chip" [routerLink]="['/test/team/releases', x.id]" [queryParams]="{ tab: 'builds' }">{{ x.version }}</a> }</li>
-          } @empty { <li class="w-empty">{{ t.l('No builds yet.', 'Noch keine Builds.') }}</li> }</ul>
-        </section>
-      }
-
-      @if (m.tester()) {
       <section class="t-card w-panel n-hangar">
         <h2><i class="bi bi-crosshair" aria-hidden="true"></i> {{ t.l('Asked of testers', 'Von Testern erbeten') }} <a routerLink="/test/team/tests">{{ t.l('Requests', 'Aufträge') }} →</a></h2>
         <ul>@for (k of t.tasks().slice(0, 5); track k.id) {
           <li><a routerLink="/test/team/tests"><strong>{{ t.t(k.text) }}</strong><small>{{ k.devices.join(', ') }} · {{ t.versionName(k.version) }}</small></a></li>
         } @empty { <li class="w-empty">{{ t.l('Nothing asked right now.', 'Gerade nichts erbeten.') }}</li> }</ul>
       </section>
-      } @else { <app-module-off [what]="t.l('Problems, requests and what testers confirmed come from the module', 'Probleme, Aufträge und was Tester bestätigt haben, kommen vom Modul')" /> }
+      }
     </main>`,
 })
 export class TeamOverview {
   readonly t = inject(TesterStore);
   readonly m = inject(ModuleStore);
   readonly r = inject(ReleaseStore);
+  readonly f = inject(FlowStore);
   private readonly a = inject(AdminStore);
+  readonly images = IMAGES;
   readonly admin = computed(() => !LIVE || this.a.signedIn());
-  private readonly f = inject(FlowStore);
-  constructor() { if (this.admin()) { void this.r.load(); void this.f.load(); } }
-
-  readonly todo = computed(() => this.t.all().filter(p => this.t.queue(p) === 'todo').length);
-  readonly blockers = computed(() => this.t.all().filter(p => p.block && this.t.queue(p) !== 'done'));
-  /** Images: releases not out yet, with their stage; then apps: versions planned or with testers */
-  readonly inWork = computed<WorkItem[]>(() => [
-    ...this.f.targets().filter(x => x.state !== 'released')
-      .sort((a, b) => Number(a.state === 'planned') - Number(b.state === 'planned') || a.version.localeCompare(b.version, undefined, { numeric: true }))
-      .map(x => {
-        const ss = this.f.stagesOf(x.id).filter(s => s.state !== 'withdrawn'), last = ss.at(-1), testing = ss.filter(s => s.state === 'testing').at(-1);
-        const rows = testing && this.m.tester() ? this.f.confirmations(testing) : [];
-        const l = this.t.l.bind(this.t);
-        return { id: x.id, link: ['/test/team/targets', x.id], name: `${x.version}${x.title ? ' – ' + x.title : ''}`, line: this.f.line(x.line).name,
-          stage: !last ? (x.state === 'planned' ? l('planned', 'geplant') : l('in development', 'in Entwicklung'))
-            : last.state === 'building' ? `${last.version} ${l('being built', 'wird gebaut')}` : `${last.version} ${this.m.tester() ? l('with testers', 'bei Testern') : l('in testing', 'im Testing')}`,
-          gate: rows.length ? `${rows.filter(c => this.f.confirmed(c)).length}/${rows.length}` : '', gateQuery: testing ? { stage: testing.id } : undefined };
-      }),
-    ...this.r.releases().filter(x => productOf(x) !== IMAGES && (x.channel === 'TESTING' || (x.status === 'DRAFT' && x.channel !== 'NIGHTLY')))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(x => ({ id: x.id, link: ['/test/team/releases', x.id], name: this.name(x), line: this.lineName(x), stage: this.stage(x), gate: '' })),
-  ]);
-  /** The first of them, for the panel; the number above counts all */
-  readonly working = computed(() => this.inWork().slice(0, 6));
-  readonly running = computed(() => this.r.runs().filter(x => ['running', 'waiting'].includes(runState(x))));
-  readonly runs = computed(() => [...this.r.runs()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5));
-
-  name(x: Release): string { const p = this.r.product(productOf(x)); return `${p.slug === IMAGES ? '' : p.name + ' '}${x.version}${x.title ? ' – ' + x.title : ''}`; }
-  lineName(x: Release): string { return this.r.line(productOf(x), x.line)?.name ?? ''; }
-  stage(x: Release): string {
-    if (x.status === 'DRAFT') {
-      const runs = this.r.runsOf(x.id).map(runState);
-      if (runs.some(s => s === 'running' || s === 'waiting')) return this.t.l('building', 'wird gebaut');
-      if (x.files.length) return this.m.tester() ? this.t.l('built, not with testers yet', 'gebaut, noch nicht bei Testern') : this.t.l('built, not published yet', 'gebaut, noch nicht veröffentlicht');
-      if (runs.some(s => s === 'failed')) return this.t.l('build failed', 'Build fehlgeschlagen');
-      return this.t.l('planned, nothing built yet', 'geplant, noch nichts gebaut');
-    }
-    return this.m.tester() ? this.t.l('with testers', 'bei Testern') : this.t.l('in testing', 'im Testing');
+  constructor() {
+    if (!this.admin()) return;
+    void this.f.load(); if (!LIVE) void this.r.load();
+    // As on the other release pages: again now and then, so that a finished build shows up by itself
+    const timer = setInterval(() => { if (!document.hidden) void this.f.load(); }, 60_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
-  releaseOf(run: Run): Release | undefined { return run.releaseId ? this.r.release(run.releaseId) : undefined; }
-  runIcon(run: Run): string { return { running: 'bi-arrow-repeat', waiting: 'bi-hourglass', ok: 'bi-check-circle', failed: 'bi-x-octagon', cancelled: 'bi-slash-circle' }[runState(run)]; }
+
+  readonly blockers = computed(() => this.t.all().filter(p => p.block && this.t.queue(p) !== 'done'));
+
+  /** What needs someone, most pressing first */
+  readonly todos = computed<Todo[]>(() => {
+    const l = this.t.l.bind(this.t), out: Todo[] = [];
+    const problems = this.m.tester() ? this.t.all().filter(p => this.t.queue(p) === 'todo').length : 0;
+    for (const x of this.f.targets().filter(x => x.state === 'development')) {
+      const n = this.f.nextStep(x); if (!n) continue;
+      out.push({ id: x.id, icon: n.wait ? 'bi-hourglass-split' : n.warn ? 'bi-exclamation-triangle' : n.icon ?? 'bi-arrow-right-circle', tone: n.wait ? 'wait' : n.warn ? 'warn' : 'do',
+        title: `OpenHD ${x.version}${x.title ? ' – ' + x.title : ''}`, text: n.text, label: n.label ?? l('Open', 'Öffnen'), link: n.link ?? ['/test/team/targets', x.id], query: n.link ? undefined : n.query });
+    }
+    for (const x of this.f.targets().filter(x => x.state !== 'released')) for (const s of this.f.stagesOf(x.id).filter(idle))
+      out.push({ id: s.id, icon: 'bi-clipboard-x', tone: 'wait', title: s.version, text: s.state === 'empty' ? l('Its build is through, but none of its files came to Igor. Drop it, or build it again.', 'Der Build ist durch, aber keine Datei kam bei Igor an. Verwirf es oder baue neu.')
+          : l(`Planned ${this.ago(s.at)}, but never built. Drop it if it is no longer wanted.`, `${this.ago(s.at)} geplant, aber nie gebaut. Verwirf es, wenn es keiner mehr braucht.`),
+        label: l('Look at it', 'Ansehen'), link: ['/test/team/targets', x.id], query: { stage: s.id } });
+    for (const p of this.products()) if (p.build?.status === 'failed')
+      out.push({ id: 'b' + p.slug, icon: 'bi-x-octagon', tone: 'bad', title: `${p.name}: ${l('the newest build failed', 'der neueste Build ist fehlgeschlagen')}`, text: `${p.build.title} · ${p.build.branch} · ${this.ago(p.build.at)}`,
+        label: l('To the build', 'Zum Build'), link: '/test/team/releases/runs', query: p.slug === IMAGES ? { open: p.build.id } : { product: p.slug, open: p.build.id } });
+    // Uploads of a build that never finished: a day later nobody is sending any more
+    for (const x of this.r.releases()) {
+      const stuck = x.files.filter(y => !y.trashed && (y.state === 'UPLOADING' || y.state === 'FAILED')).length;
+      if (stuck && Date.now() - Date.parse(x.createdAt) > 86_400_000) out.push({ id: 'u' + x.id, icon: 'bi-cloud-slash', tone: 'warn', title: this.name(x),
+        text: l(`${stuck} ${stuck === 1 ? 'file' : 'files'} did not arrive completely`, `${stuck} ${stuck === 1 ? 'Datei ist' : 'Dateien sind'} nicht vollständig angekommen`), label: l('Clean up', 'Aufräumen'), link: '/test/team/downloads', query: { q: x.version } });
+    }
+    if (problems) out.push({ id: 'problems', icon: 'bi-chat-left-text', tone: 'do', title: `${problems} ${l(problems === 1 ? 'report from testers' : 'reports from testers', problems === 1 ? 'Meldung von Testern' : 'Meldungen von Testern')}`,
+      text: l('Not looked at yet', 'Noch nicht angesehen'), label: l('Go through them', 'Durchgehen'), link: '/test/team/problems' });
+    const rank = { bad: 0, warn: 1, do: 2, wait: 3 };
+    return out.sort((a, b) => rank[a.tone] - rank[b.tone]);
+  });
+
+  readonly products = computed<ProductRow[]>(() => this.r.products().map(p => {
+    const own = this.r.releases().filter(x => productOf(x) === p.slug && x.status === 'PUBLISHED');
+    const newest = (channel: string): Release | undefined => own.filter(x => x.channel === channel).sort((a, b) => compareVersions(b.version, a.version))[0];
+    const have = (x?: Release): Have | undefined => x && { version: x.version, at: x.publishedAt ?? x.createdAt, link: ['/test/team/releases', x.id] };
+    const everyone = newest('RELEASE'), testing = newest('TESTING');
+    return { slug: p.slug, name: p.name, icon: p.icon, link: p.slug === IMAGES ? '/test/team/releases' : '/test/team/versions', everyone: have(everyone),
+      // What went out to everyone since is no longer news for testers
+      testers: have(testing && (!everyone || compareVersions(testing.version, everyone.version) > 0) ? testing : undefined),
+      build: this.f.runs().filter(r => !r.check && r.status !== 'cancelled' && (r.product ?? IMAGES) === p.slug).sort((a, b) => b.at - a.at)[0] };
+  }));
+
+  name(x: Release): string { const p = this.r.product(productOf(x)); return `${p.name} ${x.version}${x.title ? ' – ' + x.title : ''}`; }
+  ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }
+  runIcon(r: Run): string { return { running: 'bi-arrow-repeat f-amber', queued: 'bi-hourglass f-amber', ok: 'bi-check-circle-fill f-green', failed: 'bi-x-circle-fill f-red', cancelled: 'bi-slash-circle' }[r.status]; }
 }

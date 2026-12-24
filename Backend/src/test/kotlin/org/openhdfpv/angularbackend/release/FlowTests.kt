@@ -330,6 +330,29 @@ class FlowTests : ApiTest() {
     }
 
     @Test
+    fun `a stage whose files never came holds nothing up`() {
+        val t = plan("3.0.0")["id"].asText()
+        val w = workflow("OpenHD/OpenHD-ImageBuilder", "images.yml", "BUILDS", images = true)
+        val stage = releases.save(Release("3.0.0-beta1", Channel.TESTING, createdBy = "green", planned = true, targetId = UUID.fromString(t),
+            stage = StageKind.BETA, stageNumber = 1, createdAt = java.time.Instant.now().minusSeconds(9 * 3600)))
+        fun state() = target(t)["stages"].single()["state"].asText()
+        val run = githubRun(w, 91, "OpenHD 3.0-albatros-beta4 (all)")
+        run.releaseId = stage.id; run.updatedAt = java.time.Instant.now().minusSeconds(3600); run.createdAt = java.time.Instant.now().minusSeconds(7200)
+        ciRuns.save(run)
+        // Just through: its files are still being checked
+        assertEquals("BUILDING", state())
+        assertEquals(409, cut(t, "BETA", "91", "x").first)
+        run.updatedAt = java.time.Instant.now().minusSeconds(7 * 3600); run.createdAt = java.time.Instant.now().minusSeconds(8 * 3600)
+        ciRuns.save(run)
+        assertEquals("EMPTY", state())
+        // Built again under the same name: the old run no longer counts
+        build("3.0.0-dev.92", "NIGHTLY", "92-1")
+        assertEquals("3.0.0-beta1", cut(t, "BETA", "92").second["stage"]["version"].asText())
+        assertEquals("BUILDING", state())
+        ciRuns.delete(run); workflows.delete(w)
+    }
+
+    @Test
     fun `stage names in run titles`() {
         fun of(s: String) = NamedStage.of(s)?.let { "${it.base} ${it.kind} ${it.number}" }
         assertEquals("3.0.0 RC 4", of("OpenHD 3.0-albatros-rc4 (all)"))

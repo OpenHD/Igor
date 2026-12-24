@@ -32,8 +32,9 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   await p.goto(U+'/test/team',{waitUntil:'networkidle'});
   ok(!await nav('Problems').count(),kind+' off: no problems in the team pages');
   ok(!await p.locator('.w-panel',{hasText:'Blocks a release'}).count(),kind+' off: the overview leaves out problems');
-  ok(await vis(p.locator('.w-moduleoff',{hasText:'Testers'})),kind+' off: the overview names the module instead');
-  ok(await vis(p.locator('.w-panel',{hasText:'Releases in the works'})),kind+' off: releases are still there');
+  ok(await vis(p.locator('.w-panel',{hasText:'What to do next'}).getByText('OpenHD 3.0.0')),kind+' off: the next steps of the releases are still there');
+  ok(!await p.getByText('reports from testers').count(),kind+' off: no reports to go through');
+  ok(await vis(p.locator('.w-panel',{hasText:'What people have now'}).getByText('2.6.4')),kind+' off: what people have is still there');
   ok(await nav('Diagnostics').count()>0,kind+' off: diagnostic reports stay, they come from anyone');
   await shot('overview-off');
 

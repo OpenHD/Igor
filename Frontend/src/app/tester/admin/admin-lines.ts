@@ -95,8 +95,8 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
             @for (x of timeline(); track x.id) {
               <li [class]="'a-ch-' + x.channel.toLowerCase()">
                 <a class="a-name" [routerLink]="['/test/team/releases', x.id]"><i class="bi" [class]="icon(x)" aria-hidden="true"></i><span>
-                  <strong><span class="a-mono">{{ x.version }}</span>@if (x.title) { – {{ x.title }} }@if (x.status === 'DRAFT') { <span class="t-tag a-draft">{{ x.files.length ? t.l('not published', 'nicht veröffentlicht') : t.l('planned', 'geplant') }}</span> }</strong>
-                  <small>{{ channelName(x) }} · {{ (x.publishedAt ?? x.createdAt) | date: 'yyyy-MM-dd' }}@if (x.branch) { · <span class="a-mono">{{ x.branch }}</span> } · {{ x.files.length }} {{ t.l('files', 'Dateien') }}</small></span></a>
+                  <strong><span class="a-mono">{{ x.version }}</span>@if (x.title) { – {{ x.title }} }@if (x.status === 'DRAFT') { <ng-container>&ngsp;</ng-container><span class="t-tag a-draft">{{ x.files.length ? t.l('not published', 'nicht veröffentlicht') : t.l('planned', 'geplant') }}</span> }</strong>
+                  <small>{{ channelName(x) }} · {{ (x.publishedAt ?? x.createdAt) | date: 'yyyy-MM-dd' }}@if (x.branch) { · <span class="a-mono">{{ x.branch }}</span> } · {{ x.files.length }} {{ x.files.length === 1 ? t.l('file', 'Datei') : t.l('files', 'Dateien') }}</small></span></a>
               </li>
             } @empty { <li class="t-quiet">{{ t.l('No versions in this line yet.', 'Noch keine Versionen in dieser Linie.') }}</li> }
           </ol>
@@ -109,9 +109,9 @@ import { IMAGES, LineInput, LineStatus, Release, ReleaseLine, ReleaseStore, comp
         <ul class="a-list a-lines">
           @for (l of lines(); track l.id) {
             <li [class.off]="!l.supported">
-              <a class="a-name" [routerLink]="['/test/team/lines', l.id]"><i class="bi" [class]="lineIcon(l.status)" aria-hidden="true"></i><span>
+              <a class="a-name" [routerLink]="['/test/admin/lines', l.id]"><i class="bi" [class]="lineIcon(l.status)" aria-hidden="true"></i><span>
                 <strong>{{ l.name }} <span class="t-tag a-line-{{ l.status.toLowerCase() }}">{{ statusName(l.status) }}</span></strong>
-                <small>@if (l.branch) { <span class="a-mono">{{ l.branch }}</span> · }{{ l.releases }} {{ t.l('versions', 'Versionen') }}@if (l.latest.RELEASE) { · {{ t.l('released', 'veröffentlicht') }} <span class="a-mono">{{ l.latest.RELEASE }}</span> }@if (l.latest.TESTING) { · {{ t.l('testing', 'im Test') }} <span class="a-mono">{{ l.latest.TESTING }}</span> }@if (l.latest.NIGHTLY) { · dev <span class="a-mono">{{ l.latest.NIGHTLY }}</span> }</small></span></a>
+                <small>@if (l.branch) { <span class="a-mono">{{ l.branch }}</span> · }{{ l.releases }} {{ l.releases === 1 ? t.l('version', 'Version') : t.l('versions', 'Versionen') }}@if (l.latest.RELEASE) { · {{ t.l('released', 'veröffentlicht') }} <span class="a-mono">{{ l.latest.RELEASE }}</span> }@if (l.latest.TESTING) { · {{ t.l('testing', 'im Test') }} <span class="a-mono">{{ l.latest.TESTING }}</span> }@if (l.latest.NIGHTLY) { · dev <span class="a-mono">{{ l.latest.NIGHTLY }}</span> }</small></span></a>
               <span class="a-row">
                 @if (l.supported) { <button type="button" class="t-btn t-second" (click)="planNext(l)" [title]="t.l('Plan the next version', 'Nächste Version planen')"><i class="bi bi-plus-lg" aria-hidden="true"></i> <span class="a-mono">{{ next(l) }}</span></button> }
                 @if (l.status === 'DEVELOPMENT' || l.status === 'MAINTENANCE') { <button type="button" class="t-btn t-second" (click)="startSwitch(l)">{{ t.l('Becomes stable', 'Wird stabil') }}</button> }
@@ -164,8 +164,8 @@ export class AdminLines {
     effect(() => {
       const l = this.line(); if (!l) return;
       const name = this.r.product(l.product).name;
-      untracked(() => this.here.set(`/test/team/lines/${l.id}`, [{ label: this.t.l('Lines', 'Linien'), link: '/test/team/lines', query: { product: l.product } },
-        { label: this.t.l('Release lines', 'Release-Linien'), link: '/test/team/lines', query: { product: l.product } }], l.product === IMAGES ? l.name : `${name} ${l.name}`));
+      untracked(() => this.here.set(`/test/admin/lines/${l.id}`, [{ label: 'Admin', link: '/test/admin' },
+        { label: this.t.l('Release lines', 'Release-Linien'), link: '/test/admin/lines', query: { product: l.product } }], l.product === IMAGES ? l.name : `${name} ${l.name}`));
     });
   }
 

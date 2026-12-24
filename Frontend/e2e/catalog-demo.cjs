@@ -10,6 +10,15 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
   const vis=l=>l.first().waitFor().then(()=>true,()=>false),gone=l=>l.first().waitFor({state:'detached'}).then(()=>true,()=>false),btn=n=>p.getByRole('button',{name:n,exact:true});
   const noScroll=async m=>ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),kind+' '+m+' fits');
   await p.goto(U+'/test/admin/catalog',{waitUntil:'networkidle'}); await p.waitForURL('**/test/team/downloads'); ok(true,kind+' the old address leads to the downloads'); await noScroll('catalog');
+  // Versions first, their files on request
+  const v264=p.locator('.a-version',{hasText:'2.6.4'}).first();
+  ok(await vis(v264.getByText(/2 files/)),kind+' one row per version'); ok(!(await p.getByText('OpenHD-image-x20-2.6.4.img.xz').count()),kind+' files are folded away');
+  await v264.locator('.a-open').click(); ok(await vis(v264.getByText('OpenHD-image-x20-2.6.4.img.xz')),kind+' opens the files of a version'); await noScroll('version');
+  ok(await p.getByLabel('Channel: 2.6.4').inputValue()==='RELEASE',kind+' the channel belongs to the version');
+  await p.getByLabel('Channel: 2.6.4').selectOption('TESTING'); ok(await vis(p.getByText(/Move version 2\.6\.4 \(2 files\) to Testing\?/)),kind+' moving a version says how many files');
+  await btn('Cancel').click(); ok(await p.getByLabel('Channel: 2.6.4').inputValue()==='RELEASE',kind+' cancel leaves it');
+  await p.getByLabel('Search',{exact:true}).fill('x20-2.6.4'); ok(await vis(p.locator('.a-entries li',{hasText:'OpenHD-image-x20-2.6.4.img.xz'})),kind+' a search shows the files at once'); await p.getByLabel('Search',{exact:true}).fill('');
+  await btn('By device').click();
   ok(await vis(p.getByRole('heading',{name:/Raspberry Pi – Raspberry Pi 5/})),kind+' grouped by device');
   // Filters are in the address, and each file leads to its release
   await p.getByLabel('Filter by device').selectOption({label:'Raspberry Pi – Raspberry Pi 5'}); await p.waitForURL('**/downloads?device=raspberry-pi-5');

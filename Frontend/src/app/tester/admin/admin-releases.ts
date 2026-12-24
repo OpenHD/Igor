@@ -21,7 +21,7 @@ const NIGHTLIES = 5;
           'Update-Kanäle: Die App bietet allen die veröffentlichten Versionen an. Tester können in seinen Einstellungen „Testing“ oder „Entwicklung“ wählen und bekommen dann auch diese Builds. Ein Kanal enthält immer auch die stabileren. Einen Build hebt man auf seiner Seite eine Stufe höher.') }}</p>
       }
       @if (!planning()) {
-        <header class="t-head">@if (app()) { <span></span> } @else { <p class="t-quiet">{{ t.l('Every single version, nightly builds included. Releases are planned and cut under', 'Jede einzelne Version, auch Nightly-Builds. Releases plant und schneidet man unter') }} <a class="t-textlink" routerLink="/test/team/releases">Releases</a>.</p> }
+        <header class="t-head">@if (app()) { <span></span> } @else { <p class="t-quiet">{{ t.l('Every single version, nightly builds included. Releases are planned and built under', 'Jede einzelne Version, auch Nightly-Builds. Releases plant und baut man unter') }} <a class="t-textlink" routerLink="/test/team/releases">Releases</a>.</p> }
           @if (app()) { <button type="button" class="t-btn t-primary" (click)="openPlan()"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ app() ? t.l('Plan the next version', 'Nächste Version planen') : t.l('Plan the next release', 'Nächstes Release planen') }}</button> }</header>
       } @else {
         <form class="t-card a-edit a-plan" (submit)="plan($event)">
@@ -30,9 +30,9 @@ const NIGHTLIES = 5;
             <label>{{ t.l('Release line', 'Release-Linie') }}<select [value]="planLine()" (change)="pickLine($any($event.target).value)">
               @for (l of lines(); track l.id) { <option [value]="l.slug" [selected]="l.slug === planLine()">{{ l.name }} · {{ statusName(l.status) }}</option> }
               <option value="" [selected]="!planLine()">{{ t.l('no line', 'keine Linie') }}</option>
-            </select><small><a class="t-textlink" routerLink="/test/team/lines" [queryParams]="{ product: product(), new: '1' }">{{ t.l('New line …', 'Neue Linie …') }}</a></small></label>
+            </select><small><a class="t-textlink" routerLink="/test/admin/lines" [queryParams]="{ product: product(), new: '1' }">{{ t.l('New line …', 'Neue Linie …') }}</a></small></label>
           } @else {
-            <p class="a-wide t-quiet">{{ t.l('No release lines yet: versions are sorted by channel only.', 'Noch keine Release-Linien: Versionen stehen nur nach Kanal sortiert.') }} <a class="t-textlink" routerLink="/test/team/lines" [queryParams]="{ product: product(), new: '1' }">{{ t.l('Create the first line', 'Erste Linie anlegen') }}</a></p>
+            <p class="a-wide t-quiet">{{ t.l('No release lines yet: versions are sorted by channel only.', 'Noch keine Release-Linien: Versionen stehen nur nach Kanal sortiert.') }} <a class="t-textlink" routerLink="/test/admin/lines" [queryParams]="{ product: product(), new: '1' }">{{ t.l('Create the first line', 'Erste Linie anlegen') }}</a></p>
           }
           <label>{{ t.l('Version', 'Version') }}<input class="a-mono" [value]="planVersion()" (input)="planVersion.set($any($event.target).value)" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" required />
             @if (fitting(); as f) { <small class="a-warnline">{{ t.l('Does not start with', 'Beginnt nicht mit') }} {{ f }}{{ t.l(', but stays in the chosen line.', ', bleibt aber in der gewählten Linie.') }}</small> }</label>
@@ -49,19 +49,19 @@ const NIGHTLIES = 5;
 
       @for (g of groups(); track g.key) {
         <section class="a-group">
-          <h2>@if (g.line; as l) { <a [routerLink]="['/test/team/lines', l.id]">{{ g.label }}</a> <span class="t-tag a-line-{{ l.status.toLowerCase() }}">{{ statusName(l.status) }}</span>@if (l.branch) { <small class="a-mono">{{ l.branch }}</small> } } @else { {{ g.label }} }</h2>
+          <h2>@if (g.line; as l) { <a [routerLink]="['/test/admin/lines', l.id]">{{ g.label }}</a> <span class="t-tag a-line-{{ l.status.toLowerCase() }}">{{ statusName(l.status) }}</span>@if (l.branch) { <small class="a-mono">{{ l.branch }}</small> } } @else { {{ g.label }} }</h2>
           <ul class="a-list a-releases">
             @for (x of g.releases; track x.id) {
               <li>
                 <a class="a-name" [routerLink]="['/test/team/releases', x.id]"><i class="bi" [class]="icon(x)" aria-hidden="true"></i><span>
-                  <strong>{{ x.version }}@if (x.title) { – {{ x.title }} }@if (x.status === 'DRAFT') { <span class="t-tag a-draft">{{ x.files.length ? t.l('not published', 'nicht veröffentlicht') : t.l('planned', 'geplant') }}</span> }</strong>
-                  <small>{{ (x.publishedAt ?? x.createdAt) | date: 'yyyy-MM-dd' }}@if (x.branch) { · <span class="a-mono">{{ x.branch }}</span> } · {{ live(x) }} {{ t.l('files', 'Dateien') }}@if (builds(x); as b) { · {{ t.l('build', 'Build') }} {{ b }} }</small></span></a>
+                  <strong>{{ x.version }}@if (x.title) { – {{ x.title }} }@if (x.status === 'DRAFT') { <ng-container>&ngsp;</ng-container><span class="t-tag a-draft">{{ x.files.length ? t.l('not published', 'nicht veröffentlicht') : t.l('planned', 'geplant') }}</span> }</strong>
+                  <small>{{ (x.publishedAt ?? x.createdAt) | date: 'yyyy-MM-dd' }}@if (x.branch) { · <span class="a-mono">{{ x.branch }}</span> } · {{ live(x) }} {{ live(x) === 1 ? t.l('file', 'Datei') : t.l('files', 'Dateien') }}@if (builds(x); as b) { · {{ t.l('build', 'Build') }} {{ b }} }</small></span></a>
                 @if (lastRun(x); as run) { <a class="a-run" [class]="'a-' + state(run)" [href]="run.url" target="_blank" rel="noopener"><i class="bi" [class]="runIcon(run)" aria-hidden="true"></i> {{ stateLabel(run) }}</a> }
               </li>
             }
           </ul>
           @if (g.line && g.line.supported && !g.releases.length) { <p class="t-quiet">{{ t.l('Nothing planned in this line yet.', 'In dieser Linie ist noch nichts geplant.') }} @if (app()) { <button type="button" class="t-textlink" (click)="openPlan(g.line.slug)">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</button> } @else { <a class="t-textlink" routerLink="/test/team/releases" [queryParams]="{ plan: '1', line: g.line.slug }">{{ t.l('Plan', 'Planen') }} {{ r.nextVersion(g.line) }}</a> }</p> }
-          @if (g.more) { <a class="t-textlink" [routerLink]="['/test/team/lines', g.line!.id]">{{ g.more }} {{ t.l('older dev builds', 'ältere Dev-Builds') }} →</a> }
+          @if (g.more) { <a class="t-textlink" [routerLink]="['/test/admin/lines', g.line!.id]">{{ g.more }} {{ t.l('older dev builds', 'ältere Dev-Builds') }} →</a> }
         </section>
       } @empty { <p class="t-quiet">{{ t.l('No releases yet.', 'Noch keine Releases.') }}</p> }
     </main>`,

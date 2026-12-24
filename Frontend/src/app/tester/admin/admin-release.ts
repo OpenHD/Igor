@@ -213,7 +213,7 @@ export class AdminRelease {
       untracked(() => this.here.set(`/test/team/releases/${x.id}`, target
         ? [{ label: 'Releases', link: '/test/team/releases' }, { label: `${target.version}${target.title ? ' – ' + target.title : ''}`, link: `/test/team/targets/${target.id}` }]
         : [{ label: this.t.l('Versions', 'Versionen'), link: '/test/team/versions', query: q },
-          ...(l ? [{ label: l.name, link: `/test/team/lines/${l.id}` }] : this.app() ? [{ label: info.name, link: '/test/team/versions', query: q }] : [])],
+          ...(l ? [{ label: l.name, link: `/test/admin/lines/${l.id}` }] : this.app() ? [{ label: info.name, link: '/test/team/versions', query: q }] : [])],
         `${this.app() && !l ? '' : this.app() ? info.name + ' ' : ''}${x.version}${x.title ? ' – ' + x.title : ''}`));
     });
     // The text follows the release, but never over what someone typed meanwhile (e.g. while a save was on its way)

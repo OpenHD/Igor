@@ -60,13 +60,11 @@ export const PLACES: Place[] = [
   { link: '/test/off', world: 'tester', parent: '/test', topic: 'cockpit', icon: 'bi-power', label: x('Switched off', 'Ausgeschaltet'), hint: x('This part of Igor is switched off', 'Dieser Teil von Igor ist ausgeschaltet') },
 
   // Workspace
-  { link: T, world: 'team', tab: 'overview', topic: 'cockpit', icon: 'bi-grid-1x2', label: x('Overview', 'Übersicht'), hint: x('What blocks, what runs, what waits', 'Was blockiert, was läuft, was wartet') },
+  { link: T, world: 'team', tab: 'overview', topic: 'cockpit', icon: 'bi-grid-1x2', label: x('Overview', 'Übersicht'), hint: x('What people have, and what is to do', 'Was die Leute haben und was zu tun ist') },
   { link: `${T}/releases`, world: 'team', tab: 'releases', admin: true, topic: 'release', icon: 'bi-box-seam', label: x('Releases', 'Releases'), hint: x('Releases with their betas, release candidates and final version', 'Releases mit Betas, Release-Kandidaten und finaler Version'),
-    sub: [{ match: /^runs$/, label: x('Runs', 'Läufe') }, { match: /^retention$/, label: x('Retention', 'Aufbewahrung') }, { match: /./, label: x('Version', 'Version') }] },
-  { link: `${T}/targets`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-box-seam', label: x('Release', 'Release'), hint: x('One release: its stages, cutting the next, its runs', 'Ein Release: seine Stufen, die nächste schneiden, seine Läufe') },
-  { link: `${T}/versions`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-stack', label: x('Versions', 'Versionen'), hint: x('Every single version, nightly builds and apps included', 'Jede einzelne Version, auch Nightly-Builds und Apps') },
-  { link: `${T}/lines`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-signpost-split', label: x('Release lines', 'Release-Linien'), hint: x('The stable line, the next big release and older ones still kept up', 'Die stabile Linie, das nächste große Release und ältere, die noch gepflegt werden'),
-    sub: [{ match: /./, label: x('Line', 'Linie') }] },
+    sub: [{ match: /^runs$/, label: x('Builds', 'Builds') }, { match: /./, label: x('Version', 'Version') }] },
+  { link: `${T}/targets`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-box-seam', label: x('Release', 'Release'), hint: x('One release: where it stands and what comes next', 'Ein Release: wo es steht und was als Nächstes kommt') },
+  { link: `${T}/versions`, world: 'team', tab: 'releases', parent: `${T}/releases`, admin: true, topic: 'release', icon: 'bi-stack', label: x('All versions', 'Alle Versionen'), hint: x('Every single version, nightly builds and apps included', 'Jede einzelne Version, auch Nightly-Builds und Apps') },
   { link: `${T}/downloads`, world: 'team', tab: 'downloads', admin: true, topic: 'admin', icon: 'bi-hdd-stack', label: x('Downloads', 'Downloads'), hint: x('What people can download: upload, move, delete', 'Was man herunterladen kann: hochladen, verschieben, löschen') },
   { link: `${T}/problems`, world: 'team', module: 'tester', tab: 'problems', topic: 'problems', icon: 'bi-exclamation-triangle', label: x('Problems', 'Probleme'), hint: x('Everything testers reported', 'Alles, was Tester gemeldet haben'),
     sub: [{ match: /^new$/, label: x('New problem', 'Neues Problem') }, { match: /\/edit$/, label: x('Edit problem', 'Problem bearbeiten') }, { match: /./, label: x('Problem', 'Problem') }] },
@@ -78,9 +76,12 @@ export const PLACES: Place[] = [
 
   // Admin: set up once, changed seldom
   { link: `${S}/devices`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-cpu', label: x('Devices', 'Geräte'), hint: x('Manufacturers and the boards images are made for', 'Hersteller und die Boards, für die es Images gibt') },
+  { link: `${S}/lines`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-signpost-split', label: x('Release lines', 'Release-Linien'), hint: x('The stable line, the next big release and older ones still kept up', 'Die stabile Linie, das nächste große Release und ältere, die noch gepflegt werden'),
+    sub: [{ match: /./, label: x('Line', 'Linie') }] },
   { link: `${S}/apps`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-app-indicator', label: x('Apps', 'Apps'), hint: x('Apps released next to the images, with their platforms', 'Apps, die neben den Images erscheinen, mit ihren Plattformen') },
   { link: `${S}/storage`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-database', label: x('Storage', 'Speicher'), hint: x('S3 buckets and mirrors', 'S3-Buckets und Spiegel') },
-  { link: `${S}/retention`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-hourglass-split', label: x('Retention', 'Aufbewahrung'), hint: x('How long files stay', 'Wie lange Dateien bleiben') },
+  { link: `${S}/retention`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-hourglass-split', label: x('Retention', 'Aufbewahrung'), hint: x('How long builds and files stay', 'Wie lange Builds und Dateien bleiben'),
+    sub: [{ match: /^builds$/, label: x('Builds by branch', 'Builds je Branch') }] },
   { link: `${S}/integrations`, world: 'admin', admin: true, topic: 'settings', icon: 'bi-plug', label: x('Integrations', 'Integrationen'), hint: x('GitHub App, connected repositories, their workflows and what they may publish', 'GitHub-App, verbundene Repositories, ihre Workflows und was sie veröffentlichen dürfen'),
     sub: [{ match: /./, label: x('Repository', 'Repository') }] },
   { link: `${S}/ci`, world: 'admin', admin: true, parent: `${S}/integrations`, topic: 'settings', icon: 'bi-gear-wide-connected', label: x('CI (old)', 'CI (alt)'), hint: x('GitHub workflows, their runs, release text sources and CI tokens', 'GitHub-Workflows, ihre Läufe, Quellen für Release-Texte und CI-Schlüssel') },
@@ -98,7 +99,7 @@ export const PLACES: Place[] = [
 /** Old addresses, so that bookmarks and links in chats keep working. */
 export const MOVED: [string, string][] = [
   ['admin/catalog', 'team/downloads'], ['admin/releases', 'team/releases'], ['admin/releases/:id', 'team/releases/:id'],
-  ['admin/lines', 'team/lines'], ['admin/lines/:id', 'team/lines/:id'], ['admin/stats', 'team/stats'], ['admin/rules', 'admin/retention'], ['team/testers', 'admin/testers'],
+  ['team/lines', 'admin/lines'], ['team/lines/:id', 'admin/lines/:id'], ['admin/stats', 'team/stats'], ['admin/rules', 'admin/retention'], ['team/testers', 'admin/testers'],
   ['team/tasks', 'team/tests'], ['team/values', 'team/tests/results'], ['team/release', 'team/releases'],
   ['team/settings', 'admin'], ['team/settings/:id', 'admin/:id'],
 ];

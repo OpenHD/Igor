@@ -1,0 +1,21 @@
+// The overview: what to do, then what people have
+.o-page > .o-todo, .o-page > .o-have { grid-column: 1 / -1; }
+.f-green { color: var(--green); } .f-red { color: var(--red); } .f-amber { color: var(--amber); }
+
+.o-todo li { flex-wrap: wrap; padding: .7rem 0 !important;
+  > i { flex: none; width: 1.6rem; font-size: 1.25rem; text-align: center; color: var(--cy); }
+  > span { flex: 1 1 16rem !important; min-width: 0; small { margin-top: .1rem; font-size: .9rem; color: var(--soft); } }
+  > .t-btn { flex: none; }
+  &.o-warn > i { color: var(--amber); } &.o-bad > i { color: var(--red); } &.o-wait > i { color: var(--soft); } }
+
+.o-table { display: grid;
+  [role=row] { display: grid; gap: .2rem 1.2rem; padding: .7rem 0; border-top: 1px solid var(--line); grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+  [role=rowheader] { grid-column: 1 / -1; a { color: var(--ink); text-decoration: none; &:hover strong { text-decoration: underline; } } i { margin-right: .3rem; color: var(--cy); } }
+  .o-headrow { display: none; }
+  .o-cell { min-width: 0; overflow-wrap: anywhere; a { color: var(--link); text-decoration: none; &:hover { text-decoration: underline; } } a.f-green { color: var(--green); } small { display: block; color: var(--soft); font-size: .85rem; }
+    &::before { content: attr(data-label); display: block; color: var(--soft); font-size: .8rem; } }
+  @container page (min-width: 48rem) {
+    [role=row] { grid-template-columns: 1.1fr 1fr 1fr 1.6fr; align-items: baseline; }
+    [role=rowheader] { grid-column: auto; }
+    .o-headrow { display: grid; border-top: 0; padding: 0 0 .4rem; color: var(--soft); font-size: .85rem; }
+    .o-cell::before { display: none; } } }

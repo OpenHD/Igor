@@ -7,7 +7,11 @@ import { buildStamp, testerVersion } from '../tester-data';
 export type RunStatus = 'ok' | 'failed' | 'running' | 'queued' | 'cancelled';
 export type Trigger = 'push' | 'manual' | 'igor' | 'pr' | 'upload';
 export type StageKind = 'beta' | 'rc' | 'final';
-export type StageState = 'building' | 'testing' | 'out' | 'withdrawn';
+/** planned: only its name exists; failed: its build failed */
+/** empty: its build is through, but none of its files came to Igor */
+export type StageState = 'planned' | 'building' | 'failed' | 'empty' | 'testing' | 'out' | 'withdrawn';
+/** Only a name so far: holds nothing up, can be dropped or built */
+export const idle = (s: { state: StageState }) => s.state === 'planned' || s.state === 'empty';
 export type TargetState = 'planned' | 'development' | 'released';
 
 export interface RunFile { device: string; file: string; size: number; }
@@ -28,7 +32,17 @@ export interface Run {
   url?: string;
   /** Image runs: whether Igor has their exact package list (image-manifest); false means a stage cut from it gets the newest packages */
   packages?: boolean;
+  /** What it is of; the images when left out */
+  product?: string;
+  /** A check, a component build or a pull request: makes nothing people get */
+  check?: boolean;
+  /** The beta or release candidate its title names, for builds started on GitHub */
+  names?: { base: string; kind: StageKind; n: number; label: string };
 }
+/** A beta or release candidate built on GitHub that Igor does not offer */
+export interface Outside { kind: StageKind; n: number; label: string; at: number; runs: Run[]; /** The run to take it from: the newest good one that built all images */ from?: Run; }
+/** What to do next on a release, in one sentence and one button */
+export interface NextStep { text: string; label?: string; icon?: string; query?: Record<string, string | null>; link?: string; wait?: boolean; warn?: boolean; }
 export interface Confirmation { device: string; works: number; problems: number; ready?: boolean; }
 export interface Stage {
   id: string; target: string; kind: StageKind; n: number; version: string; state: StageState;
@@ -168,24 +182,25 @@ export function firstVersion(prefix: string): string {
   return [...parts, '0', '0'].slice(0, Math.max(3, parts.length)).join('.');
 }
 
+export const RANK: Record<StageKind, number> = { beta: 0, rc: 1, final: 2 };
 export function compareStage(a: Stage, b: Stage): number {
-  const rank = { beta: 0, rc: 1, final: 2 };
-  return rank[a.kind] - rank[b.kind] || a.n - b.n;
+  return RANK[a.kind] - RANK[b.kind] || a.n - b.n;
 }
 
 /** As Igor sends them, see Runs.kt and Targets.kt */
 interface ApiRun { key: string; runId: number | null; workflow: string | null; repo: string | null; title: string; branch: string | null; base: string | null;
   sha: string | null; event: string | null; actor: string | null; status: string; conclusion: string | null; url: string | null; createdAt: string; updatedAt: string;
   product: string; version: string | null; releaseId: string | null; files: { id: string; device: string | null; filename: string; size: number; trashed: boolean }[];
-  pinned: boolean; targetId: string | null; assignedBy: 'STAGE' | 'HAND' | 'BRANCH' | 'BASE' | 'NONE'; stageId: string | null; stageVersion: string | null;
-  keep: { why: string; n: number | null; until: string | null; stage: string | null }; packages?: boolean | null; }
-interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'BUILDING' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
+  pinned: boolean; targetId: string | null; assignedBy: 'STAGE' | 'HAND' | 'NAME' | 'BRANCH' | 'BASE' | 'NONE'; stageId: string | null; stageVersion: string | null;
+  keep: { why: string; n: number | null; until: string | null; stage: string | null }; packages?: boolean | null;
+  delivers?: boolean; names?: { base: string; kind: 'BETA' | 'RC'; number: number; label: string } | null; }
+interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'PLANNED' | 'BUILDING' | 'FAILED' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
   fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean; }
 interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
   dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[]; }
 interface ApiRetention { keepStageRuns: boolean; keepPinnedRuns: boolean; rules: { id: string | null; branch: string; keepCount: number; keepDays: number; enabled: boolean }[]; }
 export interface FlowWorkflow { id: string; name: string; repo: string; branches: string[]; }
-export type How = 'stage' | 'hand' | 'branch' | 'base' | 'none';
+export type How = 'stage' | 'hand' | 'name' | 'branch' | 'base' | 'none';
 
 const runStatus = (r: ApiRun): RunStatus => r.status !== 'completed' ? (['queued', 'waiting', 'requested', 'pending'].includes(r.status) ? 'queued' : 'running')
   : !r.conclusion || r.conclusion === 'success' ? 'ok' : ['cancelled', 'skipped', 'neutral'].includes(r.conclusion) ? 'cancelled' : 'failed';
@@ -211,6 +226,9 @@ export class FlowStore {
   readonly keepPinned = signal(true);
   readonly error = signal('');
   readonly loaded = signal(!this.live);
+  /** Also runs that make nothing people get: checks, component builds, pull requests */
+  readonly checks = signal(false);
+  showChecks(on: boolean): void { this.checks.set(on); void this.load(); }
   /** Live: what Igor says about each run */
   private readonly told = signal(new Map<string, { target?: string; how: How; keep: Keep }>());
   private readonly demoLines = signal<Line[]>(LINES);
@@ -229,7 +247,7 @@ export class FlowStore {
     const load = ++this.loads;
     try {
       const [runs, targets, retention] = await Promise.all([
-        this.rs.call<ApiRun[]>('GET', '/runs?product=' + IMAGES), this.rs.call<ApiTarget[]>('GET', '/release-targets?product=' + IMAGES),
+        this.rs.call<ApiRun[]>('GET', '/runs?checks=' + this.checks()), this.rs.call<ApiTarget[]>('GET', '/release-targets?product=' + IMAGES),
         this.rs.call<ApiRetention>('GET', '/run-retention'), this.rs.load()]);
       if (load !== this.loads) return true;
       this.runs.set(runs.map(r => this.toRun(r)));
@@ -251,7 +269,8 @@ export class FlowStore {
       title: r.title, trigger: !r.event ? 'upload' : r.event === 'push' ? 'push' : r.event.startsWith('pull_request') ? 'pr' : r.stageId ? 'igor' : 'manual', actor: r.actor ?? '',
       at: created, minutes: status === 'running' || status === 'queued' ? 0 : Math.max(0, Math.round((Date.parse(r.updatedAt) - created) / 60_000)), status,
       files: r.files.filter(f => !f.trashed).map(f => ({ device: f.device ?? '', file: f.filename, size: f.size })), version: r.version ?? '', pinned: r.pinned, packages: r.packages ?? undefined,
-      base: r.base ?? undefined, target: r.assignedBy === 'HAND' ? r.targetId ?? undefined : undefined, stage: r.stageId ?? undefined, url: r.url ?? undefined };
+      base: r.base ?? undefined, target: r.assignedBy === 'HAND' ? r.targetId ?? undefined : undefined, stage: r.stageId ?? undefined, url: r.url ?? undefined,
+      product: r.product, check: r.delivers === false, names: r.names ? { base: r.names.base, kind: r.names.kind.toLowerCase() as StageKind, n: r.names.number, label: r.names.label } : undefined };
   }
   private toKeep(k: ApiRun['keep']): Keep {
     switch (k.why) {
@@ -331,25 +350,65 @@ export class FlowStore {
     const out = new Map<string, Run>();
     for (const t of this.targets().filter(x => x.state === 'development'))
       for (const r of [...this.runs()].sort((a, b) => b.at - a.at))
-        if (r.branch === t.branch && r.status === 'ok' && !r.stage && r.files.length) { if (!out.has(t.branch)) out.set(t.branch, r); break; }
+        if (this.ofImages(r) && r.branch === t.branch && r.status === 'ok' && !r.stage && r.files.length) { if (!out.has(t.branch)) out.set(t.branch, r); break; }
     return out;
   });
 
-  /** Next free version of a kind, e.g. 3.0.0-beta3 or 3.0.0-rc1 */
-  nextVersion(t: Target, kind: StageKind): string {
+  /** A run that built images people can get */
+  ofImages(r: Run): boolean { return (r.product ?? IMAGES) === IMAGES && !r.check; }
+  /** Betas and release candidates of a release that were built on GitHub and are not in Igor, in order */
+  outside(t: Target): Outside[] {
+    const have = new Set(this.stagesOf(t.id).filter(s => !idle(s)).map(s => s.kind + s.n)), found = new Map<string, Outside>();
+    for (const r of [...this.runs()].sort((a, b) => b.at - a.at)) {
+      const x = r.names; if (!x || r.stage || x.base !== t.version || have.has(x.kind + x.n)) continue;
+      const o = found.get(x.kind + x.n) ?? { kind: x.kind, n: x.n, label: x.label, at: r.at, runs: [] };
+      o.runs.push(r); found.set(x.kind + x.n, o);
+    }
+    for (const o of found.values()) { const good = o.runs.filter(r => r.status === 'ok'); o.from = good.find(r => r.title.includes('(all)')) ?? good[0]; }
+    return [...found.values()].sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.n - b.n);
+  }
+  /** Next version of a kind, e.g. 3.0.0-beta3 or 3.0.0-rc1. As Igor counts (Targets.kt): those built on GitHub count too; taken from one of them it keeps its number. */
+  nextVersion(t: Target, kind: StageKind, from?: Run): string {
     if (kind === 'final') return t.version;
-    const n = Math.max(0, ...this.stagesOf(t.id).filter(s => s.kind === kind).map(s => s.n)) + 1;
+    const taken = this.stagesOf(t.id).filter(s => s.kind === kind && !idle(s)).map(s => s.n);
+    const own = from?.names?.base === t.version && from.names.kind === kind ? from.names.n : undefined;
+    const n = own !== undefined && !taken.includes(own) ? own : Math.max(0, ...taken, ...this.runs().filter(r => !r.stage && r.names?.base === t.version && r.names.kind === kind).map(r => r.names!.n)) + 1;
     return `${t.version}-${kind}${n}`;
   }
-  /** The kind a team most likely cuts next */
+  /** The kind a team most likely builds next */
   nextKind(t: Target): StageKind {
-    const s = this.stagesOf(t.id).filter(x => x.state !== 'withdrawn');
-    if (t.fix && !s.length) return 'rc';
-    return s.some(x => x.kind === 'rc') ? 'final' : s.length >= 2 ? 'rc' : 'beta';
+    const s = this.stagesOf(t.id).filter(x => x.state !== 'withdrawn' && !idle(x));
+    if (s.some(x => x.kind === 'rc' && x.state === 'testing')) return 'final';
+    if ((t.fix && !s.length) || s.some(x => x.kind === 'rc') || this.outside(t).some(x => x.kind === 'rc')) return 'rc';
+    return s.length >= 2 ? 'rc' : 'beta';
   }
-  /** Good runs a stage can be cut from, newest first: of the release's branch, and feature branches that belong to it */
+  /** One sentence on where a release stands, and the one button that brings it on */
+  nextStep(t: Target): NextStep | null {
+    if (t.state === 'released') return null;
+    const l = this.ts.l.bind(this.ts), de = this.ts.s().lang === 'de', when = (at: number) => ago(at, Date.now(), de);
+    const stages = this.stagesOf(t.id).filter(s => s.state !== 'withdrawn');
+    const failed = stages.find(s => s.state === 'failed'), building = stages.find(s => s.state === 'building'), testing = stages.filter(s => s.state === 'testing').at(-1);
+    if (failed) return { warn: true, text: l(`The build of ${failed.version} failed. Withdraw it, then build it again.`, `Der Build von ${failed.version} ist fehlgeschlagen. Zieh ihn zurück und baue neu.`),
+      label: l('Look at it', 'Ansehen'), icon: 'bi-wrench', query: { stage: failed.id } };
+    if (building) return { wait: true, text: l(`${building.version} is being built since ${when(building.at)}. Testers get it once the images are checked.`, `${building.version} wird gebaut (${when(building.at)} gestartet). Tester bekommen es, sobald die Images geprüft sind.`) };
+    const out = this.outside(t).filter(x => x.from).at(-1);
+    if (out && (!testing || RANK[out.kind] > RANK[testing.kind] || (out.kind === testing.kind && out.n > testing.n))) {
+      const v = this.nextVersion(t, out.kind, out.from);
+      return { warn: true, text: l(`${out.label} was built on GitHub ${when(out.at)}, but Igor does not offer it: testers cannot get it here.`, `${out.label} wurde ${when(out.at)} auf GitHub gebaut, aber Igor bietet es nicht an: Tester bekommen es hier nicht.`),
+        label: l(`Build ${v} for testers`, `${v} für Tester bauen`), icon: 'bi-people', query: { cut: out.kind, from: out.from!.id } };
+    }
+    const kind = this.nextKind(t), v = this.nextVersion(t, kind);
+    if (kind === 'final') return { text: l(`Testers have ${testing!.version} since ${when(testing!.at)}. When it holds, release it to everyone.`, `Tester haben ${testing!.version} (${when(testing!.at)}). Wenn es sich bewährt, gib es für alle frei.`),
+      label: l(`Release ${v}`, `${v} veröffentlichen`), icon: 'bi-rocket-takeoff', query: { cut: kind } };
+    const newest = this.candidates(t)[0];
+    if (!newest) return { text: l(`No finished build from ${t.branch || 'its branch'} yet.`, `Noch kein fertiger Build aus ${t.branch || 'seinem Branch'}.`), label: l('To the builds', 'Zu den Builds'), icon: 'bi-hammer', link: '/test/team/releases/runs' };
+    return { text: testing ? l(`Testers have ${testing.version}; the newest build is from ${when(newest.at)}.`, `Tester haben ${testing.version}; der neueste Build ist ${when(newest.at)} fertig geworden.`)
+      : l(`Testers have nothing of it yet; the newest build is from ${when(newest.at)}.`, `Tester haben noch nichts davon; der neueste Build ist ${when(newest.at)} fertig geworden.`),
+      label: l(`Build ${v} for testers`, `${v} für Tester bauen`), icon: 'bi-people', query: { cut: kind } };
+  }
+  /** Good runs a stage can be made from, newest first: of the release's branch, and feature branches that belong to it */
   candidates(t: Target): Run[] {
-    return this.runs().filter(r => r.status === 'ok' && !r.stage && !!r.commit && (r.branch === t.branch || this.targetOf(r).target?.id === t.id)).sort((a, b) => b.at - a.at);
+    return this.runs().filter(r => this.ofImages(r) && r.status === 'ok' && !r.stage && !!r.commit && (r.branch === t.branch || this.targetOf(r).target?.id === t.id)).sort((a, b) => b.at - a.at);
   }
   /** Commits between two runs on the same branch; only known in the demo (invented: by run number) */
   commitsBetween(older: Run, newer: Run): number { return this.live ? -1 : Math.max(0, Math.round((newer.number - older.number) * 1.5)); }

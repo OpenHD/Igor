@@ -5,7 +5,15 @@ import { IMAGES } from '../admin/release-store';
 import { TesterStore } from '../tester-store';
 import { markdown } from '../admin/release-store';
 import { FlowNav } from './flow-nav';
-import { FlowStore, Line, LineStatus, Stage, StageKind, Target, ago, firstVersion } from './flow-store';
+import { FlowStore, Line, idle, LineStatus, Outside, RANK, Stage, StageKind, Target, firstVersion } from './flow-store';
+
+/** Stages in Igor and candidates that only exist on GitHub, in order; a plan nobody built is left out once there are later ones */
+export function ladder(stages: Stage[], outside: Outside[], hint: string): { key: string; label: string; state: string; title: string }[] {
+  const name = (k: StageKind, n: number) => k === 'final' ? 'Final' : `${k === 'rc' ? 'RC' : 'Beta'} ${n}`;
+  return [...stages.map(s => ({ key: s.id, label: name(s.kind, s.n), state: s.state as string, idle: idle(s), title: s.version, at: RANK[s.kind] * 1e6 + s.n })),
+    ...outside.map(o => ({ key: o.kind + o.n, label: name(o.kind, o.n), state: 'outside', idle: false, title: `${o.label}: ${hint}`, at: RANK[o.kind] * 1e6 + o.n }))]
+    .sort((a, b) => a.at - b.at).filter((x, i, all) => !x.idle || i === all.length - 1);
+}
 
 interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: Stage; testing?: Stage; }
 
@@ -30,14 +38,14 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
           <label>{{ t.l('Name (optional)', 'Name (freiwillig)') }}<input #ti placeholder="Condor" /></label>
           <label>{{ t.l('Built from branch', 'Gebaut aus Branch') }}<select #br>@for (b of allBranches(); track b) { <option [value]="b" [selected]="b === planBranch()">{{ b }}</option> }</select></label>
           <label>{{ t.l('Planned for (optional)', 'Geplant für (freiwillig)') }}<input #due type="date" /></label>
-          <p class="t-quiet a-wide">{{ t.l('Planning builds nothing. From now on runs of the branch count towards this release; cut a beta or release candidate when it is ready.',
-            'Planen baut nichts. Ab jetzt zählen Läufe des Branches zu diesem Release; eine Beta oder einen Release-Kandidaten schneidet man, wenn es so weit ist.') }}</p>
+          <p class="t-quiet a-wide">{{ t.l('Planning builds nothing. From now on builds of the branch count towards this release; betas and release candidates for testers come later, from its page.',
+            'Planen baut nichts. Ab jetzt zählen Builds des Branches zu diesem Release; Betas und Release-Kandidaten für Tester kommen später, auf seiner Seite.') }}</p>
           <div class="a-buttons a-wide"><button type="button" class="t-btn t-second" (click)="planning.set(null)">{{ t.l('Cancel', 'Abbrechen') }}</button><button type="submit" class="t-btn t-primary">{{ t.l('Plan', 'Planen') }}</button></div>
         </form>
       }
 
       <div class="f-lines">
-      @for (g of groups(); track g.line.slug) {
+      @for (g of active(); track g.line.slug) {
         <section class="f-line" [class]="'f-line f-line-' + g.line.status">
           <header class="f-linehead">
             <h2>{{ g.line.name }}</h2>
@@ -47,14 +55,9 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
               @if (g.latest) { <span><i class="bi bi-rocket-takeoff" aria-hidden="true"></i> {{ t.l('out', 'draußen') }}: <b class="a-mono">{{ g.latest.version }}</b></span> }
               @if (g.testing) { <span><i class="bi bi-clipboard-check" aria-hidden="true"></i> {{ t.l('testers have', 'Tester haben') }} <b class="a-mono">{{ g.testing.version }}</b></span> }
             </span>
-            @if (g.line.status !== 'ended' && g.released.length) { <button type="button" class="t-textlink f-lineadd" (click)="openPlan(g.line.slug)"><i class="bi bi-plus" aria-hidden="true"></i> {{ suggest(g.line.slug) }}</button> }
+            @if (g.released.length) { <button type="button" class="t-textlink f-lineadd" (click)="openPlan(g.line.slug)"><i class="bi bi-plus" aria-hidden="true"></i> {{ suggest(g.line.slug) }}</button> }
           </header>
 
-          @if (g.line.status === 'ended') {
-            <details class="f-folded"><summary>{{ g.released.length }} {{ g.released.length === 1 ? 'Release' : 'Releases' }}, {{ t.l('no more fixes', 'keine Fixes mehr') }}</summary>
-              <ul class="f-outs">@for (x of g.released; track x.id) { <li class="f-outrow"><a [routerLink]="['/test/team/targets', x.id]" class="a-mono">{{ x.version }}</a> <small>{{ x.releasedAt | date: 'dd.MM.yyyy' }}</small></li> }</ul>
-            </details>
-          } @else {
             <ul class="f-targets">
               @for (x of g.open; track x.id) {
                 <li [class.f-planned]="x.state === 'planned'">
@@ -67,19 +70,17 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
                   </header>
                   <ol class="f-ladder" [attr.aria-label]="t.l('Stages', 'Stufen')">
                     <li class="on"><span>{{ t.l('Development', 'Entwicklung') }}</span></li>
-                    @for (s of f.stagesOf(x.id); track s.id) { <li [class]="'on f-s-' + s.state"><a [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ stage: s.id }">{{ short(s) }}</a></li> }
+                    @for (s of rungs(x); track s.key) { <li [class]="'on f-s-' + s.state" [title]="s.title"><a [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ stage: s.key }">{{ s.label }}</a></li> }
                     @for (k of ahead(x); track k) { <li class="f-ahead"><span>{{ kindName(k) }}</span></li> }
                   </ol>
-                  <p class="f-facts">
-                    @if (current(x); as s) { <span><i class="bi bi-clipboard-check" aria-hidden="true"></i> <b class="a-mono">{{ s.version }}</b> {{ t.l('with testers', 'bei Testern') }} {{ ago(s.at) }} · {{ confirmed(s) }}/{{ f.confirmations(s).length }} {{ t.l('devices confirmed', 'Geräte bestätigt') }}</span> }
-                    @if (latestRun(x); as r) { <a class="t-textlink" routerLink="/test/team/releases/runs"><i class="bi" [class]="r.status === 'ok' ? 'bi-check-circle-fill f-green' : r.status === 'failed' ? 'bi-x-circle-fill f-red' : 'bi-arrow-repeat f-amber'" aria-hidden="true"></i> {{ runsOf(x) }} {{ t.l('runs', 'Läufe') }}, {{ t.l('newest', 'neuester') }} {{ ago(r.at) }}</a> }
-                    @else { <span>{{ t.l('no runs yet', 'noch keine Läufe') }}</span> }
-                    @if (x.problems; as p) { <a class="t-textlink" routerLink="/test/team/problems"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> {{ p.open }} {{ t.l('open', 'offen') }}@if (p.blocking) { , <b class="f-red">{{ p.blocking }} {{ t.l('blocking', 'blockierend') }}</b> }</a> }
-                  </p>
-                  <div class="a-buttons f-left">
-                    <a class="t-btn t-primary" [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ cut: f.nextKind(x) }"><i class="bi" [class]="f.nextKind(x) === 'final' ? 'bi-rocket-takeoff' : 'bi-scissors'" aria-hidden="true"></i> {{ cutLabel(f.nextKind(x), x) }}</a>
-                    <a class="t-btn t-second" [routerLink]="['/test/team/targets', x.id]">{{ t.l('Open', 'Öffnen') }}</a>
-                  </div>
+                  @if (f.nextStep(x); as n) {
+                    <p class="f-next" [class.f-warn]="n.warn" [class.f-wait]="n.wait"><i class="bi" [class]="n.wait ? 'bi-hourglass-split' : n.warn ? 'bi-exclamation-triangle' : 'bi-arrow-right-circle'" aria-hidden="true"></i> {{ n.text }}
+                      @if (x.problems; as p) { @if (p.open) { <a class="t-textlink" routerLink="/test/team/problems">{{ p.open }} {{ p.open === 1 ? t.l('problem open', 'Problem offen') : t.l('problems open', 'Probleme offen') }}@if (p.blocking) {<ng-container>, </ng-container><b class="f-red">{{ p.blocking }} {{ t.l('blocking', 'blockierend') }}</b> }</a> } }</p>
+                    <div class="a-buttons f-left">
+                      @if (n.label) { <a class="t-btn t-primary" [routerLink]="n.link ?? ['/test/team/targets', x.id]" [queryParams]="n.link ? {} : n.query"><i class="bi {{ n.icon }}" aria-hidden="true"></i> {{ n.label }}</a> }
+                      <a class="t-btn t-second" [routerLink]="['/test/team/targets', x.id]">{{ t.l('Open', 'Öffnen') }}</a>
+                    </div>
+                  }
                 </li>
               }
             </ul>
@@ -99,7 +100,7 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
                         <ol class="f-stagelist">
                           @for (s of f.stagesOf(x.id); track s.id) {
                             <li><a class="a-mono" [routerLink]="['/test/team/targets', x.id]" [queryParams]="{ stage: s.id }">{{ s.version }}</a>
-                              <small>{{ s.at | date: 'dd.MM.yyyy' }} · {{ t.l('commit', 'Commit') }} <span class="a-mono">{{ s.commit }}</span> · {{ files(s) }} {{ t.l('files', 'Dateien') }}</small></li>
+                              <small>{{ s.at | date: 'dd.MM.yyyy' }} · {{ t.l('commit', 'Commit') }} <span class="a-mono">{{ s.commit }}</span> · {{ files(s) }} {{ files(s) === 1 ? t.l('file', 'Datei') : t.l('files', 'Dateien') }}</small></li>
                           }
                         </ol>
                       </div>
@@ -110,10 +111,14 @@ interface LineGroup { line: Line; open: Target[]; released: Target[]; latest?: S
               @if (g.released.length > 2 && !all().has(g.line.slug)) { <button type="button" class="t-textlink f-more" (click)="showAll(g.line.slug)">{{ g.released.length - 2 }} {{ t.l('older releases of', 'ältere Releases von') }} {{ g.line.name }}</button> }
             }
             @if (!g.open.length && !g.released.length) { <p class="t-quiet">{{ t.l('Nothing in this line yet.', 'In dieser Linie gibt es noch nichts.') }}</p> }
-          }
         </section>
       }
       </div>
+      @if (ended().length) {
+        <details class="f-folded f-ended"><summary>{{ t.l('Older lines without fixes', 'Ältere Linien ohne Fixes') }}: {{ endedNames() }}</summary>
+          <ul class="f-outs">@for (g of ended(); track g.line.slug) { @for (x of g.released; track x.id) { <li class="f-outrow"><a [routerLink]="['/test/team/targets', x.id]" class="a-mono">{{ x.version }}</a> <small>{{ x.releasedAt | date: 'dd.MM.yyyy' }}</small></li> } }</ul>
+        </details>
+      }
     </main>`,
 })
 export class FlowReleases {
@@ -175,24 +180,22 @@ export class FlowReleases {
   short(s: Stage): string { return s.kind === 'final' ? 'Final' : `${s.kind === 'rc' ? 'RC' : 'Beta'} ${s.n}`; }
   kindName(k: StageKind): string { return { beta: 'Beta', rc: 'RC', final: 'Final' }[k]; }
   ahead(x: Target): StageKind[] {
-    const have = this.f.stagesOf(x.id), last = have[have.length - 1], rank = { beta: 0, rc: 1, final: 2 };
+    const top = Math.max(-1, ...this.f.stagesOf(x.id).map(s => RANK[s.kind]), ...this.f.outside(x).map(s => RANK[s.kind]));
     const all: StageKind[] = x.fix ? ['rc', 'final'] : ['beta', 'rc', 'final'];
-    return all.filter(k => !last || rank[k] > rank[last.kind]);
+    return all.filter(k => RANK[k] > top);
   }
-  cutLabel(k: StageKind, x: Target): string {
-    const v = this.f.nextVersion(x, k);
-    return k === 'final' ? this.t.l(`Release ${v}`, `${v} veröffentlichen`) : this.t.l(`Cut ${v}`, `${v} schneiden`);
-  }
-  current(x: Target): Stage | undefined { return this.f.stagesOf(x.id).filter(s => s.state === 'testing').at(-1); }
-  confirmed(s: Stage): number { return this.f.confirmations(s).filter(c => this.f.confirmed(c)).length; }
+  readonly active = computed(() => this.groups().filter(g => g.line.status !== 'ended'));
+  readonly ended = computed(() => this.groups().filter(g => g.line.status === 'ended' && g.released.length));
+  readonly endedNames = computed(() => this.ended().map(g => g.line.name).join(', '));
   finalOf(x: Target): Stage | undefined { return this.f.stagesOf(x.id).find(s => s.kind === 'final'); }
+  /** The stages in Igor and those only on GitHub, in one ladder */
+  rungs(x: Target): { key: string; label: string; state: string; title: string }[] {
+    return ladder(this.f.stagesOf(x.id), this.f.outside(x), this.t.l('built on GitHub, not in Igor', 'auf GitHub gebaut, nicht in Igor'));
+  }
   /** e.g. "RC 1 → Final" */
   path(x: Target): string { return this.f.stagesOf(x.id).map(s => this.short(s)).join(' → '); }
-  latestRun(x: Target) { return [...this.f.runs()].sort((a, b) => b.at - a.at).find(r => !r.stage && this.f.targetOf(r).target?.id === x.id); }
-  runsOf(x: Target): number { return this.f.runs().filter(r => !r.stage && this.f.targetOf(r).target?.id === x.id).length; }
   files(s: Stage): number { return this.f.run(s.run)?.files.length ?? 0; }
   md(text: string): string { return markdown(text); }
-  ago(at: number): string { return ago(at, Date.now(), this.t.s().lang === 'de'); }
   async plan(e: Event, version: string, title: string, branch: string, due: string): Promise<void> {
     e.preventDefault(); const id = await this.f.plan(version.trim(), title.trim(), branch, due);
     if (!id) return;
