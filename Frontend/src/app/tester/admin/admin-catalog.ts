@@ -1,9 +1,9 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { DEVICES } from '../tester-data';
-import { ReleaseStore } from './release-store';
+import { IMAGES, ReleaseStore } from './release-store';
 import { TesterStore } from '../tester-store';
 import { ModuleStore } from '../modules';
 import { CHANNELS, CatalogStore, Channel, Entry, FileInput, SourceObject, Storage, size } from './catalog-store';
@@ -11,10 +11,10 @@ import { CHANNELS, CatalogStore, Channel, Entry, FileInput, SourceObject, Storag
 type Tab = 'all' | Channel | 'trash';
 const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null, kind: 'IMAGE', name: '', description: '' });
 
-/** Everything people can download, by device: upload, take over from old buckets, move, pin, delete. */
+/** Everything people can download, by version or by device: upload, take over from old buckets, move, pin, delete. */
 @Component({
   selector: 'app-admin-catalog',
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, NgTemplateOutlet, RouterLink],
   template: `
     <main>
       <header class="t-head">
@@ -66,48 +66,84 @@ const blank = (): FileInput => ({ version: '', channel: 'NIGHTLY', device: null,
       <div class="t-views" role="group" [attr.aria-label]="t.l('Channel', 'Kanal')">
         @for (x of tabs(); track x.id) { <button type="button" [attr.aria-pressed]="tab() === x.id" (click)="tab.set(x.id)">{{ x.name }} <b class="t-count">{{ x.count }}</b></button> }
       </div>
+      @if (!device()) { <div class="t-tabs a-by" role="group" [attr.aria-label]="t.l('Group by', 'Gruppieren nach')">
+        <button type="button" [attr.aria-pressed]="byVersion()" (click)="by.set('version')">{{ t.l('By version', 'Nach Version') }}</button><button type="button" [attr.aria-pressed]="!byVersion()" (click)="by.set('device')">{{ t.l('By device', 'Nach Gerät') }}</button></div> }
       @if (c.error()) { <p class="t-error a-group" role="alert">{{ c.error() }}</p> }
       @if (tab() === 'trash' && shown().length) { <p class="t-quiet a-group">{{ t.l('Files in the trash are no longer offered and are removed from all storage after 14 days.', 'Dateien im Papierkorb werden nicht mehr angeboten und nach 14 Tagen aus allen Speichern entfernt.') }}</p> }
 
-      @for (g of groups(); track g.key) {
-        <section class="a-group">
-          <h2>@if (g.device && !device()) { <a [routerLink]="[]" [queryParams]="{ device: g.device }" queryParamsHandling="merge">{{ g.name }}</a> } @else { {{ g.name }} } <small>{{ g.entries.length }}</small>
-            @if (g.device && deviceProblems(g.device)) { <a class="w-chip a-h2link" routerLink="/test/team/problems" [queryParams]="{ view: 'all', device: deviceProblems(g.device) }" [title]="t.l('Problems with this device', 'Probleme mit diesem Gerät')"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i></a> }</h2>
-          <ul class="a-list a-entries">
-            @for (x of g.entries; track x.id) {
-              <li [class.off]="x.trashedAt">
-                <span class="a-name"><i class="bi {{ x.kind === 'UPDATE' ? 'bi-arrow-repeat' : 'bi-sd-card' }}" aria-hidden="true"></i>
-                  <span><strong>{{ x.name }} <a class="w-chip" [routerLink]="['/test/team/releases', x.releaseId]" [title]="t.l('Its release', 'Sein Release')"><i class="bi bi-box-seam" aria-hidden="true"></i> {{ x.version }}</a>@if (x.pinned) { <i class="bi bi-pin-angle-fill a-pinned" [attr.title]="t.l('Pinned: rules leave it alone', 'Angeheftet: Regeln lassen es in Ruhe')" aria-hidden="true"></i> }</strong>
-                    <small><span class="a-mono">{{ x.filename }}</span> · {{ fmt(x.size) }} · {{ (x.publishedAt || x.createdAt) | date: 'yyyy-MM-dd' }} · {{ x.createdBy }}@if (x.buildUrl) { · <a [href]="x.buildUrl" target="_blank" rel="noopener">Build</a> }</small>
-                    @if (x.state !== 'READY' || x.message) { <small [class]="x.state === 'FAILED' ? 't-no' : 't-wait'">{{ stateName(x) }}@if (x.message) { – {{ x.message }} }</small> }
-                    <small class="a-copies">@for (k of x.copies; track k.locationId) { <span [class]="k.state === 'OK' ? 't-yes' : 't-no'" [attr.title]="k.message || ''"><i class="bi {{ k.state === 'OK' ? 'bi-check-circle' : 'bi-exclamation-triangle' }}" aria-hidden="true"></i> {{ k.location }}</span> }
-                      @if (missing(x); as m) { <span class="t-wait"><i class="bi bi-hourglass-split" aria-hidden="true"></i> {{ m }}</span> }</small></span></span>
-                <span class="a-stats"><span><i class="bi bi-download" aria-hidden="true"></i> {{ x.downloads }}<span class="visually-hidden"> Downloads</span></span></span>
-                @if (x.releaseStatus === 'PUBLISHED' && !x.trashedAt) {
-                  <select [attr.aria-label]="t.l('Channel', 'Kanal') + ': ' + x.filename" (change)="ask(x, $any($event.target))">@for (ch of channels; track ch) { <option [value]="ch" [selected]="ch === x.channel">{{ label(ch) }}</option> }</select>
-                } @else { <span class="a-stats">{{ label(x.channel) }}</span> }
-                <span class="a-row">
-                  @if (!x.trashedAt && x.state === 'READY') { <button type="button" class="t-icon" [attr.aria-pressed]="x.pinned" [attr.aria-label]="(x.pinned ? t.l('Unpin', 'Lösen') : t.l('Pin', 'Anheften')) + ': ' + x.filename" (click)="c.pin(x, !x.pinned)"><i class="bi {{ x.pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle' }}" aria-hidden="true"></i></button> }
-                  @if (x.state === 'UPLOADING' || x.state === 'FAILED') {
-                    <button type="button" class="t-btn t-danger" (click)="twice(x, 'stop')">{{ sure() === x.id ? t.l('Really remove?', 'Wirklich entfernen?') : t.l('Remove', 'Entfernen') }}</button>
-                  } @else if (x.trashedAt) {
-                    <button type="button" class="t-btn t-second" (click)="c.restore(x)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> {{ t.l('Restore', 'Zurückholen') }}</button>
-                    <button type="button" class="t-btn t-danger" (click)="twice(x, 'purge')">{{ sure() === x.id ? t.l('Really? From all storage', 'Wirklich? Aus allen Speichern') : t.l('Delete for good', 'Endgültig löschen') }}</button>
-                  } @else if (x.releaseStatus === 'PUBLISHED') {
-                    <button type="button" class="t-btn t-danger" [attr.aria-label]="t.l('Into the trash', 'In den Papierkorb') + ': ' + x.filename" (click)="c.trash(x)"><i class="bi bi-trash" aria-hidden="true"></i></button>
-                  }
-                </span>
-                @if (move(); as m) { @if (m.x.id === x.id) {
-                  <p class="a-confirm" role="alert">{{ t.l('Move version', 'Version') }} {{ x.version }} ({{ siblings(x) }} {{ siblings(x) === 1 ? t.l('file', 'Datei') : t.l('files', 'Dateien') }}) {{ t.l('to', 'nach') }} {{ label(m.channel) }}{{ t.l('?', ' verschieben?') }}
-                    <button type="button" class="t-btn t-primary" (click)="promote()">{{ t.l('Yes, move', 'Ja, verschieben') }}</button><button type="button" class="t-btn t-second" (click)="cancel()">{{ t.l('Cancel', 'Abbrechen') }}</button></p>
-                } }
-              </li>
+      @if (byVersion()) {
+        @for (p of products(); track p.slug) {
+          <section class="a-group">
+            <h2>{{ p.name }}</h2>
+            <ul class="a-list a-versions">@for (v of p.shown; track v.id) { <ng-container [ngTemplateOutlet]="version" [ngTemplateOutletContext]="{ $implicit: v }" /> }</ul>
+            @if (p.older.length) {
+              <details class="a-oldnightly"><summary>{{ t.l('Older nightlies', 'Ältere Nightlies') }}: {{ p.older.length }}</summary>
+                <ul class="a-list a-versions">@for (v of p.older; track v.id) { <ng-container [ngTemplateOutlet]="version" [ngTemplateOutletContext]="{ $implicit: v }" /> }</ul></details>
             }
-          </ul>
-        </section>
-      } @empty { <p class="t-quiet a-group">{{ tab() === 'trash' ? t.l('The trash is empty.', 'Der Papierkorb ist leer.') : t.l('Nothing here yet. Images come from CI, or upload one.', 'Hier ist noch nichts. Images kommen aus der CI, oder lade eins hoch.') }}</p> }
+          </section>
+        }
+      } @else {
+        @for (g of groups(); track g.key) {
+          <section class="a-group">
+            <h2>@if (g.device && !device()) { <a [routerLink]="[]" [queryParams]="{ device: g.device }" queryParamsHandling="merge">{{ g.name }}</a> } @else { {{ g.name }} } <small>{{ g.entries.length }}</small>
+              @if (g.device && deviceProblems(g.device)) { <a class="w-chip a-h2link" routerLink="/test/team/problems" [queryParams]="{ view: 'all', device: deviceProblems(g.device) }" [title]="t.l('Problems with this device', 'Probleme mit diesem Gerät')"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i></a> }</h2>
+            <ul class="a-list a-entries">
+              @for (x of g.entries; track x.id) { <ng-container [ngTemplateOutlet]="file" [ngTemplateOutletContext]="{ $implicit: x }" /> }
+            </ul>
+          </section>
+        }
+      }
+      @if (!shown().length) { <p class="t-quiet a-group">{{ tab() === 'trash' ? t.l('The trash is empty.', 'Der Papierkorb ist leer.') : t.l('Nothing here yet. Files come from the builds, or upload one.', 'Hier ist noch nichts. Dateien kommen aus den Builds, oder lade eine hoch.') }}</p> }
       <p class="t-quiet a-group a-older">{{ t.l('Images with addresses entered by hand are on the older pages:', 'Images mit von Hand eingetragenen Adressen stehen auf den älteren Seiten:') }}
         <a routerLink="/test/admin/images">{{ t.l('Images', 'Images') }}</a>, <a routerLink="/test/admin/categories">{{ t.l('Categories', 'Kategorien') }}</a>, <a routerLink="/test/admin/lists">{{ t.l('Lists', 'Listen') }}</a></p>
+
+      <ng-template #version let-v>
+        <li class="a-version">
+          <button type="button" class="a-name a-open" [attr.aria-expanded]="isOpen(v.id)" (click)="toggle(v.id)"><i class="bi {{ isOpen(v.id) ? 'bi-chevron-down' : 'bi-chevron-right' }}" aria-hidden="true"></i>
+            <span><strong>{{ v.version }}</strong>
+              <small>{{ v.files.length }} {{ v.files.length === 1 ? t.l('file', 'Datei') : t.l('files', 'Dateien') }} · {{ fmt(v.size) }} · {{ v.at | date: 'yyyy-MM-dd' }}@if (v.devices) { · {{ v.devices }} }</small>
+              @if (v.odd) { <small class="t-wait">{{ v.odd }} {{ v.odd === 1 ? t.l('file needs a look', 'Datei braucht einen Blick') : t.l('files need a look', 'Dateien brauchen einen Blick') }}</small> }</span></button>
+          <span class="a-stats"><span><i class="bi bi-download" aria-hidden="true"></i> {{ v.downloads }}<span class="visually-hidden"> Downloads</span></span></span>
+          @if (v.first.releaseStatus === 'PUBLISHED' && !v.first.trashedAt) {
+            <select [attr.aria-label]="t.l('Channel', 'Kanal') + ': ' + v.version" (change)="ask(v.first, $any($event.target))">@for (ch of channels; track ch) { <option [value]="ch" [selected]="ch === v.first.channel">{{ label(ch) }}</option> }</select>
+          } @else { <span class="a-stats">{{ label(v.first.channel) }}</span> }
+          <a class="t-btn t-second" [routerLink]="['/test/team/releases', v.id]" [attr.aria-label]="t.l('Open version', 'Version öffnen') + ' ' + v.version">{{ t.l('Open', 'Öffnen') }}</a>
+          @if (move(); as m) { @if (m.x.releaseId === v.id) {
+            <p class="a-confirm" role="alert">{{ t.l('Move version', 'Version') }} {{ m.x.version }} ({{ siblings(m.x) }} {{ siblings(m.x) === 1 ? t.l('file', 'Datei') : t.l('files', 'Dateien') }}) {{ t.l('to', 'nach') }} {{ label(m.channel) }}{{ t.l('?', ' verschieben?') }}
+                  <button type="button" class="t-btn t-primary" (click)="promote()">{{ t.l('Yes, move', 'Ja, verschieben') }}</button><button type="button" class="t-btn t-second" (click)="cancel()">{{ t.l('Cancel', 'Abbrechen') }}</button></p>
+          } }
+          @if (isOpen(v.id)) { <ul class="a-list a-entries">@for (x of v.files; track x.id) { <ng-container [ngTemplateOutlet]="file" [ngTemplateOutletContext]="{ $implicit: x }" /> }</ul> }
+        </li>
+      </ng-template>
+      <ng-template #file let-x>
+        <li [class.off]="x.trashedAt">
+          <span class="a-name"><i class="bi {{ x.kind === 'UPDATE' ? 'bi-arrow-repeat' : 'bi-sd-card' }}" aria-hidden="true"></i>
+            <span><strong>{{ x.name }} <a class="w-chip" [routerLink]="['/test/team/releases', x.releaseId]" [title]="t.l('Its release', 'Sein Release')"><i class="bi bi-box-seam" aria-hidden="true"></i> {{ x.version }}</a>@if (x.pinned) { <i class="bi bi-pin-angle-fill a-pinned" [attr.title]="t.l('Pinned: rules leave it alone', 'Angeheftet: Regeln lassen es in Ruhe')" aria-hidden="true"></i> }</strong>
+              <small><span class="a-mono">{{ x.filename }}</span> · {{ fmt(x.size) }} · {{ (x.publishedAt || x.createdAt) | date: 'yyyy-MM-dd' }} · {{ x.createdBy }}@if (x.buildUrl) { · <a [href]="x.buildUrl" target="_blank" rel="noopener">Build</a> }</small>
+              @if (x.state !== 'READY' || x.message) { <small [class]="x.state === 'FAILED' ? 't-no' : 't-wait'">{{ stateName(x) }}@if (x.message) { – {{ x.message }} }</small> }
+              <small class="a-copies">@for (k of x.copies; track k.locationId) { <span [class]="k.state === 'OK' ? 't-yes' : 't-no'" [attr.title]="k.message || ''"><i class="bi {{ k.state === 'OK' ? 'bi-check-circle' : 'bi-exclamation-triangle' }}" aria-hidden="true"></i> {{ k.location }}</span> }
+                @if (missing(x); as m) { <span class="t-wait"><i class="bi bi-hourglass-split" aria-hidden="true"></i> {{ m }}</span> }</small></span></span>
+          <span class="a-stats"><span><i class="bi bi-download" aria-hidden="true"></i> {{ x.downloads }}<span class="visually-hidden"> Downloads</span></span></span>
+          @if (byVersion()) {} @else if (x.releaseStatus === 'PUBLISHED' && !x.trashedAt) {
+            <select [attr.aria-label]="t.l('Channel', 'Kanal') + ': ' + x.filename" (change)="ask(x, $any($event.target))">@for (ch of channels; track ch) { <option [value]="ch" [selected]="ch === x.channel">{{ label(ch) }}</option> }</select>
+          } @else { <span class="a-stats">{{ label(x.channel) }}</span> }
+          <span class="a-row">
+            @if (!x.trashedAt && x.state === 'READY') { <button type="button" class="t-icon" [attr.aria-pressed]="x.pinned" [attr.aria-label]="(x.pinned ? t.l('Unpin', 'Lösen') : t.l('Pin', 'Anheften')) + ': ' + x.filename" (click)="c.pin(x, !x.pinned)"><i class="bi {{ x.pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle' }}" aria-hidden="true"></i></button> }
+            @if (x.state === 'UPLOADING' || x.state === 'FAILED') {
+              <button type="button" class="t-btn t-danger" (click)="twice(x, 'stop')">{{ sure() === x.id ? t.l('Really remove?', 'Wirklich entfernen?') : t.l('Remove', 'Entfernen') }}</button>
+            } @else if (x.trashedAt) {
+              <button type="button" class="t-btn t-second" (click)="c.restore(x)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> {{ t.l('Restore', 'Zurückholen') }}</button>
+              <button type="button" class="t-btn t-danger" (click)="twice(x, 'purge')">{{ sure() === x.id ? t.l('Really? From all storage', 'Wirklich? Aus allen Speichern') : t.l('Delete for good', 'Endgültig löschen') }}</button>
+            } @else if (x.releaseStatus === 'PUBLISHED') {
+              <button type="button" class="t-btn t-danger" [attr.aria-label]="t.l('Into the trash', 'In den Papierkorb') + ': ' + x.filename" (click)="c.trash(x)"><i class="bi bi-trash" aria-hidden="true"></i></button>
+            }
+          </span>
+          @if (move(); as m) { @if (!byVersion() && m.x.id === x.id) {
+            <p class="a-confirm" role="alert">{{ t.l('Move version', 'Version') }} {{ x.version }} ({{ siblings(x) }} {{ siblings(x) === 1 ? t.l('file', 'Datei') : t.l('files', 'Dateien') }}) {{ t.l('to', 'nach') }} {{ label(m.channel) }}{{ t.l('?', ' verschieben?') }}
+              <button type="button" class="t-btn t-primary" (click)="promote()">{{ t.l('Yes, move', 'Ja, verschieben') }}</button><button type="button" class="t-btn t-second" (click)="cancel()">{{ t.l('Cancel', 'Abbrechen') }}</button></p>
+          } }
+        </li>
+      </ng-template>
     </main>`,
 })
 export class AdminCatalog {
@@ -187,6 +223,31 @@ export class AdminCatalog {
       g.entries.push(x); groups.set(key, g);
     }
     return [...groups.values()].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  });
+  /** Versions with their files, per product, newest first; of the nightlies only the newest is in front */
+  readonly by = signal<'version' | 'device'>('version');
+  /** A single device is a list of its files */
+  readonly byVersion = computed(() => this.by() === 'version' && !this.device());
+  private readonly opened = signal<ReadonlySet<string>>(new Set()); private readonly closed = signal<ReadonlySet<string>>(new Set());
+  /** A search and the trash are about files: shown at once, unless closed by hand */
+  private readonly allOpen = computed(() => !!this.search().trim() || this.tab() === 'trash');
+  isOpen(id: string): boolean { return this.allOpen() ? !this.closed().has(id) : this.opened().has(id); }
+  toggle(id: string): void { (this.allOpen() ? this.closed : this.opened).update(o => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; }); }
+  readonly products = computed(() => {
+    const devices = this.c.deviceBySlug(), byRelease = new Map<string, Entry[]>();
+    for (const x of this.shown()) byRelease.set(x.releaseId, [...byRelease.get(x.releaseId) ?? [], x]);
+    const versions = [...byRelease].map(([id, files]) => ({
+      id, files, first: files[0], version: files[0].version, size: files.reduce((n, x) => n + x.size, 0), downloads: files.reduce((n, x) => n + x.downloads, 0),
+      at: files.map(x => x.publishedAt || x.createdAt || '').sort().at(-1) ?? '', odd: files.filter(x => !x.trashedAt && (x.state !== 'READY' || x.copies.some(k => k.state !== 'OK'))).length,
+      product: files[0].product ?? this.r.apps().find(a => a.platforms.some(p => p.slug === files[0].device))?.slug ?? IMAGES,
+      devices: [...new Set(files.map(x => devices.get(x.device ?? '')?.name ?? this.r.platform(x.device)?.label ?? ''))].filter(Boolean).join(', '),
+    })).sort((a, b) => b.at.localeCompare(a.at));
+    // Also when the apps could not be read: then under the short name
+    const known = this.r.products(), unknown = [...new Set(versions.map(v => v.product))].filter(x => !known.some(p => p.slug === x)).map(x => this.r.product(x));
+    return [...known, ...unknown].map(p => {
+      const mine = versions.filter(v => v.product === p.slug), nightlies = this.allOpen() ? [] : mine.filter(v => v.first.channel === 'NIGHTLY').slice(1);
+      return { slug: p.slug, name: p.name, shown: mine.filter(v => !nightlies.includes(v)), older: nightlies };
+    }).filter(p => p.shown.length);
   });
   readonly sources = computed(() => [...this.c.storage()].sort((a, b) => (a.role === 'SOURCE' ? 0 : 1) - (b.role === 'SOURCE' ? 0 : 1)));
   readonly ready = computed(() => !!this.meta().version && !!this.meta().device && (this.panel() === 'upload' ? !!this.file() : !!this.chosen()));

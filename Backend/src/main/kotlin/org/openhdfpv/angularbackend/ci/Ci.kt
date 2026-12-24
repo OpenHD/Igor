@@ -143,6 +143,7 @@ interface BuildRequestRepository : JpaRepository<BuildRequest, UUID> {
     fun findByRunIdIsNullAndCreatedAtAfter(after: Instant): List<BuildRequest>
     fun findByWorkflowId(workflowId: UUID): List<BuildRequest>
     fun findFirstByRunId(runId: Long): BuildRequest?
+    fun findFirstByReleaseIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(releaseId: UUID, since: Instant): BuildRequest?
 }
 interface ReleaseSettingsRepository : JpaRepository<ReleaseSettings, Int>
 

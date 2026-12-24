@@ -138,7 +138,7 @@ export class TesterShell {
     const l = (en: string, de: string) => this.store.l(en, de), out: { label: string; icon: string; link: string; query?: Record<string, string> }[] = [];
     if (this.isAdmin()) out.push(
       { label: l('Plan a release', 'Release planen'), icon: 'bi-box-seam', link: '/test/team/releases', query: { plan: '1' } },
-      { label: l('Release line', 'Release-Linie'), icon: 'bi-signpost-split', link: '/test/team/lines', query: { new: '1' } },
+      { label: l('Release line', 'Release-Linie'), icon: 'bi-signpost-split', link: '/test/admin/lines', query: { new: '1' } },
       { label: l('Upload a file', 'Datei hochladen'), icon: 'bi-upload', link: '/test/team/downloads', query: { upload: '1' } });
     if (!this.modules.tester()) return out;
     out.push({ label: l('Problem', 'Problem'), icon: 'bi-exclamation-triangle', link: '/test/team/problems/new' },

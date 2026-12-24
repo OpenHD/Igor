@@ -3,6 +3,8 @@ package org.openhdfpv.angularbackend.release
 import jakarta.persistence.*
 import org.openhdfpv.angularbackend.catalog.CatalogService
 import org.openhdfpv.angularbackend.catalog.Versions
+import org.openhdfpv.angularbackend.ci.BuildRequestRepository
+import org.openhdfpv.angularbackend.ci.CiRunRepository
 import org.openhdfpv.angularbackend.ci.CiService
 import org.openhdfpv.angularbackend.ci.CiWorkflowRepository
 import org.openhdfpv.angularbackend.ci.Dispatch
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.server.ResponseStatusException
 import java.security.Principal
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -94,7 +97,11 @@ interface RunRetentionRuleRepository : JpaRepository<RunRetentionRule, UUID> {
     fun findAllByOrderByPositionAsc(): List<RunRetentionRule>
 }
 
-enum class StageState { BUILDING, TESTING, OUT, WITHDRAWN }
+/** PLANNED: only its name exists, nothing was started. FAILED: its last build failed. EMPTY: its build is through, but none of its files came to Igor. */
+enum class StageState { PLANNED, BUILDING, FAILED, EMPTY, TESTING, OUT, WITHDRAWN;
+    /** Only a name so far: holds nothing up, can be dropped or built now */
+    val idle get() = this == PLANNED || this == EMPTY
+}
 data class StageView(val id: UUID, val kind: StageKind, val number: Int, val version: String, val state: StageState, val commit: String?,
                      val fromRun: String?, val createdBy: String, val createdAt: Instant, val publishedAt: Instant?, val notes: String,
                      val overrideReason: String?, val files: Int, val withdrawnAt: Instant?,
@@ -102,7 +109,7 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
                      val buildRun: String?,
                      /** Built from the exact package list of its run (image-manifest), not from the newest packages */
                      val pinned: Boolean = false) {
-    constructor(r: Release) : this(r.id!!, r.stage!!, r.stageNumber, r.version, stateOf(r), r.commitId, r.fromRun, r.createdBy, r.createdAt,
+    constructor(r: Release, state: StageState = stateOf(r)) : this(r.id!!, r.stage!!, r.stageNumber, r.version, state, r.commitId, r.fromRun, r.createdBy, r.createdAt,
         r.publishedAt, r.notes, r.overrideReason, r.files.count { it.purgedAt == null && it.trashedAt == null }, r.withdrawnAt,
         // Nothing offered (building, withdrawn): the newest build it has
         if (r.files.any { it.offered }) offeredRun(r) else r.files.filter { it.purgedAt == null && it.build != null }.maxByOrNull { it.createdAt ?: Instant.EPOCH }?.build?.let(::runKey), r.components != null)
@@ -117,7 +124,9 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
 }
 data class TargetView(val id: UUID, val product: String, val version: String, val title: String, val line: String?, val branch: String?,
                       val state: TargetState, val dueDate: LocalDate?, val notes: String, val releasedAt: Instant?, val createdAt: Instant,
-                      val fix: Boolean, val stages: List<StageView>)
+                      val fix: Boolean, val stages: List<StageView>,
+                      /** Highest number of a beta and release candidate built on GitHub without Igor: the next one counts on from it */
+                      val named: Map<StageKind, Int> = emptyMap())
 data class TargetInput(val product: String = IMAGES, val version: String? = null, val title: String? = null, val branch: String? = null,
                        val dueDate: LocalDate? = null, val notes: String? = null,
                        /** Only on change: clears the due date */
@@ -182,8 +191,14 @@ class TargetService(
     private val workflows: CiWorkflowRepository,
     private val catalog: CatalogService,
     private val apps: AppRepository,
-    private val manifests: ManifestService
+    private val manifests: ManifestService,
+    private val ciRuns: CiRunRepository,
+    private val requests: BuildRequestRepository
 ) {
+    private companion object {
+        /** After the end of its run; the files are only checked by then */
+        val ARRIVES_WITHIN: Duration = Duration.ofHours(6)
+    }
     private val log = LoggerFactory.getLogger(javaClass)
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
     private fun check(ok: Boolean, message: String) = if (!ok) fail(HttpStatus.BAD_REQUEST, message) else Unit
@@ -191,8 +206,30 @@ class TargetService(
     fun get(id: UUID): ReleaseTarget = targets.findById(id).orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No such release") }
     fun stagesOf(t: ReleaseTarget): List<Release> = releases.findByTargetIdAndStatusNot(t.id!!, ReleaseStatus.DELETED)
         .sortedWith(compareBy<Release> { it.stage?.ordinal ?: 0 }.thenBy { it.stageNumber }.thenBy { it.createdAt })
-    fun view(t: ReleaseTarget) = TargetView(t.id!!, t.product, t.version, t.title, t.line, t.branch, t.state, t.dueDate, t.notes, t.releasedAt,
-        t.createdAt, t.fix, stagesOf(t).map { StageView(it) })
+    fun view(t: ReleaseTarget) = TargetView(t.id!!, t.product, t.version, t.title, t.line, t.branch ?: lines.bySlug(t.product, t.line)?.branch, t.state,
+        t.dueDate, t.notes, t.releasedAt, t.createdAt, t.fix, stagesOf(t).map { StageView(it, stateOf(it)) },
+        // One that is out gets no more stages
+        if (t.state == TargetState.RELEASED) emptyMap() else listOf(StageKind.BETA, StageKind.RC).mapNotNull { k -> runs.namedNumbers(t, k).maxOrNull()?.let { k to it } }.toMap())
+
+    /** A draft waits for its build; whether one was started, and how it went, only its runs know */
+    fun stateOf(r: Release): StageState {
+        val state = StageView.stateOf(r)
+        if (state != StageState.BUILDING) return state
+        // Only what belongs to this attempt: a name taken over later starts anew. GitHub's clock may be a little behind.
+        val since = r.createdAt - Duration.ofMinutes(1)
+        val last = ciRuns.findByReleaseIdOrderByCreatedAtDesc(r.id!!).firstOrNull { it.createdAt >= since }
+        val files = r.files.any { it.purgedAt == null }
+        val asked = requests.findFirstByReleaseIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(r.id!!, since)
+        return when {
+            // Started again: GitHub has not reported that run yet, the result of the one before says nothing about it
+            asked != null && asked.runId?.let { ciRuns.findByRunId(it) } == null -> state
+            last != null && last.status == "completed" && last.conclusion != "success" -> StageState.FAILED
+            // Files are sent during the run; what is not here hours later does not come any more
+            last != null && last.status == "completed" && !files && last.updatedAt < Instant.now() - ARRIVES_WITHIN -> StageState.EMPTY
+            last == null && asked == null && r.planned && r.fromRun == null && !files -> StageState.PLANNED
+            else -> state
+        }
+    }
 
     fun list(product: String?): List<TargetView> = (if (product == null) targets.findAll() else targets.findByProduct(product))
         .sortedWith(compareBy<ReleaseTarget, String>(Versions) { it.version }.reversed()).map { view(it) }
@@ -225,10 +262,15 @@ class TargetService(
         targets.delete(t)
     }
 
-    /** 3.0.0-beta3, 3.0.0-rc1 or 3.0.0 */
-    fun nextVersion(t: ReleaseTarget, kind: StageKind): String {
+    /**
+     * 3.0.0-beta3, 3.0.0-rc1 or 3.0.0. Candidates built on GitHub without Igor count as well; cut from one of them, the
+     * stage keeps its number, so that rc4 is the same thing everywhere. One only planned does not count: it is built now.
+     */
+    fun nextVersion(t: ReleaseTarget, kind: StageKind, from: String? = null): String {
         if (kind == StageKind.FINAL) return t.version
-        val n = (stagesOf(t).filter { it.stage == kind }.maxOfOrNull { it.stageNumber } ?: 0) + 1
+        val taken = stagesOf(t).filter { it.stage == kind && !stateOf(it).idle }.map { it.stageNumber }.toSet()
+        val own = from?.let { runs.namedBy(it) }?.takeIf { it.base == t.version && it.kind == kind }?.number
+        val n = own?.takeIf { it !in taken } ?: (((taken + runs.namedNumbers(t, kind)).maxOrNull() ?: 0) + 1)
         return "${t.version}-${kind.suffix}$n"
     }
 
@@ -240,8 +282,9 @@ class TargetService(
         val t = targets.lock(id) ?: fail(HttpStatus.NOT_FOUND, "No such release")
         if (t.state == TargetState.RELEASED) fail(HttpStatus.CONFLICT, "${t.version} is released; plan a bugfix release")
         val existing = stagesOf(t)
-        existing.firstOrNull { it.status == ReleaseStatus.DRAFT && it.withdrawnAt == null }
-            ?.let { fail(HttpStatus.CONFLICT, "${it.version} is still being built; wait for it or withdraw it") }
+        existing.firstOrNull { it.status == ReleaseStatus.DRAFT && it.withdrawnAt == null && !stateOf(it).idle }
+            ?.let { fail(HttpStatus.CONFLICT, if (stateOf(it) == StageState.FAILED) "The build of ${it.version} failed; withdraw it first"
+                else "${it.version} is still being built; wait for it or withdraw it") }
         check((input.overrideReason ?: "").length <= 500, "the reason may have 500 characters")
         check(input.notes.length <= ReleaseService.MAX_NOTES, "the text may have ${ReleaseService.MAX_NOTES} characters")
         var lastRc: Release? = null
@@ -255,9 +298,10 @@ class TargetService(
             val key = input.fromRun?.trim()?.ifEmpty { null } ?: fail(HttpStatus.BAD_REQUEST, "fromRun is required: the run whose commit is built")
             key to (runs.commitOf(key) ?: fail(HttpStatus.BAD_REQUEST, "Igor does not know the commit of run $key"))
         }
-        val version = nextVersion(t, input.kind)
-        releases.findByProductAndChannelAndVersionAndStatusNot(t.product, input.kind.channel, version, ReleaseStatus.DELETED)
-            ?.let { fail(HttpStatus.CONFLICT, "$version already exists") }
+        val version = nextVersion(t, input.kind, input.fromRun?.trim())
+        // Planned by name before: that one is built now
+        val planned = releases.findByProductAndChannelAndVersionAndStatusNot(t.product, input.kind.channel, version, ReleaseStatus.DELETED)
+        if (planned != null && ((planned.targetId != null && planned.targetId != t.id) || !stateOf(planned).idle)) fail(HttpStatus.CONFLICT, "$version already exists")
         val run = from?.let { runs.ciRun(it) }
         val workflow = (input.workflowId ?: run?.workflowId)?.let { workflows.findById(it).orElse(null) }
         val starts = workflow != null && workflow.dispatchable && workflow.present
@@ -268,7 +312,11 @@ class TargetService(
         if (starts && workflow!!.buildsImages && components == null && reason == null)
             fail(HttpStatus.CONFLICT, "Igor has no package list (image-manifest) of run ${from ?: "?"}, so $version would get the newest " +
                 "packages instead of the tested ones. Give a reason to build it like that anyway.")
-        val stage = Release(version, input.kind.channel, commit, null, user, branch = run?.branch ?: t.branch, planned = true, product = t.product,
+        val stage = planned?.apply {
+            createdAt = Instant.now(); createdBy = user; commitId = commit; branch = run?.branch ?: branch ?: t.branch; notes = input.notes; fromRun = from; overrideReason = reason
+            this.components = components; targetId = t.id; stage = input.kind
+            stageNumber = if (input.kind == StageKind.FINAL) 0 else version.substringAfterLast(input.kind.suffix).toInt()
+        } ?: Release(version, input.kind.channel, commit, null, user, branch = run?.branch ?: t.branch, planned = true, product = t.product,
             line = t.line, title = t.title, notes = input.notes, targetId = t.id, stage = input.kind,
             stageNumber = if (input.kind == StageKind.FINAL) 0 else version.substringAfterLast(input.kind.suffix).toInt(), fromRun = from,
             overrideReason = reason, components = components)
@@ -304,6 +352,8 @@ class TargetService(
             .orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No such stage") }
         if (stage.stage == StageKind.FINAL && stage.status == ReleaseStatus.PUBLISHED) fail(HttpStatus.CONFLICT, "A released version is not withdrawn; release a bugfix")
         if (stage.withdrawnAt != null) return StageView(stage)
+        // Nobody ever got anything of it: only the name goes, its number is free again
+        if (stateOf(stage).idle) { stage.status = ReleaseStatus.DELETED; return StageView(releases.save(stage), StageState.WITHDRAWN) }
         stage.withdrawnAt = Instant.now()
         // Betas and release candidates count on; the final version has one name, which its replacement needs
         if (stage.stage == StageKind.FINAL) {

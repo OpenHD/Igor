@@ -10,6 +10,7 @@ import org.openhdfpv.angularbackend.storage.sha256
 import org.springframework.beans.factory.annotation.Autowired
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -23,6 +24,12 @@ class FlowTests : ApiTest() {
     @Autowired lateinit var retention: org.openhdfpv.angularbackend.catalog.RetentionRuleRepository
     @Autowired lateinit var defaults: DefaultTargets
     @Autowired lateinit var settings: ReleaseSettingsRepository
+    @Autowired lateinit var ciRuns: org.openhdfpv.angularbackend.ci.CiRunRepository
+    @Autowired lateinit var requests: org.openhdfpv.angularbackend.ci.BuildRequestRepository
+    @Autowired lateinit var runService: RunService
+    @Autowired lateinit var workflows: org.openhdfpv.angularbackend.ci.CiWorkflowRepository
+    @Autowired lateinit var repos: org.openhdfpv.angularbackend.integrations.IntegrationRepoRepository
+    @Autowired lateinit var lines: ReleaseLineRepository
     private lateinit var ci: String
     private val content = "0123456789".toByteArray()
     private val sha = sha256(content.inputStream())
@@ -259,6 +266,127 @@ class FlowTests : ApiTest() {
         val out = send("POST", "/api/releases/$nightly/promote", admin, jsonOf("channel" to "RELEASE"))
         assertEquals(200, out.first, out.second.toString())
         assertEquals(TargetState.RELEASED, targets.findByProductAndVersion(IMAGES, "3.4.0")!!.state)
+    }
+
+    private fun workflow(repo: String, file: String, role: String = "WATCHED", images: Boolean = false) =
+        workflows.save(org.openhdfpv.angularbackend.ci.CiWorkflow(repo, file, file, buildsImages = images, role = role))
+    private fun githubRun(w: org.openhdfpv.angularbackend.ci.CiWorkflow, id: Long, title: String, event: String = "workflow_dispatch",
+                          conclusion: String = "success", release: UUID? = null) =
+        ciRuns.save(org.openhdfpv.angularbackend.ci.CiRun(id, w.id!!, title, "dev-release", "sha$id", event, "raphael", "completed", conclusion,
+            "https://github.com/x/actions/runs/$id", java.time.Instant.now(), java.time.Instant.now(), releaseId = release))
+
+    @Test
+    fun `candidates built on GitHub count as stages, checks and other products stay apart`() {
+        val images = workflow("Flow/ImageBuilder", "update-image.yml", "BUILDS", images = true)
+        val checks = workflow("Flow/ImageBuilder", "test.yml")
+        val app = workflow("Flow/ImageWriter", "build.yml", "PUBLISHES")
+        val repo = repos.save(org.openhdfpv.angularbackend.integrations.IntegrationRepo("Flow/ImageWriter", product = "imagewriter"))
+        lines.save(ReleaseLine(IMAGES, "3.0", "3.0 Albatros", "3.0", "dev-release", LineStatus.DEVELOPMENT))
+        val made = listOf(githubRun(images, 9001, "OpenHD 3.0-albatros-rc2 (all)"), githubRun(images, 9002, "OpenHD 3.0-albatros-rc4 (all)"),
+            githubRun(checks, 9003, "Prepare 3.0-albatros-rc7", "push"), githubRun(app, 9004, "ImageWriter"), githubRun(app, 9005, "A pull request", "pull_request"))
+        try {
+            // No branch given: the release has the one of its line
+            val t = send("POST", "/api/release-targets", admin, jsonOf("version" to "3.0.0")).second
+            assertEquals("dev-release", t["branch"].asText())
+            val id = t["id"].asText()
+            targets.findById(UUID.fromString(id)).get().also { it.branch = null; targets.save(it) }
+            assertEquals("dev-release", target(id)["branch"].asText())
+            assertEquals(id, run("9002")["targetId"].asText())
+            assertEquals("NAME", run("9002")["assignedBy"].asText())
+            assertEquals(4, run("9002")["names"]["number"].asInt())
+            assertEquals("BRANCH", run("9003")["assignedBy"].asText())
+            assertTrue(run("9003")["names"].isNull)
+            assertEquals("imagewriter", run("9004")["product"].asText())
+            assertEquals(setOf("9001", "9002", "9004"), send("GET", "/api/runs?checks=false", admin).second.map { it["key"].asText() }.toSet())
+
+            // Only planned by name: says so, and does not block
+            releases.save(Release("3.0.0-rc4", Channel.TESTING, createdBy = "green", planned = true, targetId = UUID.fromString(id), stage = StageKind.RC, stageNumber = 4))
+            assertEquals("PLANNED", target(id)["stages"].single()["state"].asText())
+            // Cut from rc4 it stays rc4, in place of the plan
+            val rc4 = cut(id, "RC", "9002", "no list")
+            assertEquals(200, rc4.first, rc4.second.toString())
+            assertEquals("3.0.0-rc4", rc4.second["stage"]["version"].asText())
+            assertEquals(listOf("BUILDING"), target(id)["stages"].map { it["state"].asText() })
+            // Its build fails: said so, and the next one waits until it is withdrawn
+            val stage = rc4.second["stage"]["id"].asText()
+            githubRun(images, 9006, "igor", conclusion = "failure", release = UUID.fromString(stage)).also { ciRuns.save(it) }
+            assertEquals("FAILED", target(id)["stages"].single()["state"].asText())
+            assertEquals(409, cut(id, "RC", "9002", "no list").first)
+            assertEquals(200, send("POST", "/api/release-targets/$id/stages/$stage/withdraw", admin).first)
+            // The number is used up, and rc2 to rc4 exist on GitHub
+            assertEquals("3.0.0-rc5", cut(id, "RC", "9002", "no list").second["stage"]["version"].asText())
+        } finally {
+            ciRuns.deleteAll(ciRuns.findAll().filter { r -> made.any { it.runId == r.runId } || r.runId == 9006L })
+            workflows.deleteAll(listOf(images, checks, app)); repos.delete(repo)
+        }
+    }
+
+    @Test
+    fun `a plan never built can be dropped and leaves its number`() {
+        val t = plan("3.0.0")["id"].asText()
+        releases.save(Release("3.0.0-beta1", Channel.TESTING, createdBy = "green", planned = true, targetId = UUID.fromString(t), stage = StageKind.BETA, stageNumber = 1))
+        val stage = target(t)["stages"].single()["id"].asText()
+        assertEquals(200, send("POST", "/api/release-targets/$t/stages/$stage/withdraw", admin).first)
+        assertEquals(0, target(t)["stages"].size())
+        build("3.0.0-dev.90", "NIGHTLY", "90-1")
+        assertEquals("3.0.0-beta1", cut(t, "BETA", "90").second["stage"]["version"].asText())
+    }
+
+    @Test
+    fun `a stage whose files never came holds nothing up`() {
+        val t = plan("3.0.0")["id"].asText()
+        val w = workflow("OpenHD/OpenHD-ImageBuilder", "images.yml", "BUILDS", images = true)
+        val stage = releases.save(Release("3.0.0-beta1", Channel.TESTING, createdBy = "green", planned = true, targetId = UUID.fromString(t),
+            stage = StageKind.BETA, stageNumber = 1, createdAt = java.time.Instant.now().minusSeconds(9 * 3600)))
+        fun state() = target(t)["stages"].single()["state"].asText()
+        val run = githubRun(w, 91, "OpenHD 3.0-albatros-beta4 (all)")
+        run.releaseId = stage.id; run.updatedAt = java.time.Instant.now().minusSeconds(3600); run.createdAt = java.time.Instant.now().minusSeconds(7200)
+        ciRuns.save(run)
+        // Just through: its files are still being checked
+        assertEquals("BUILDING", state())
+        assertEquals(409, cut(t, "BETA", "91", "x").first)
+        run.updatedAt = java.time.Instant.now().minusSeconds(7 * 3600); run.createdAt = java.time.Instant.now().minusSeconds(8 * 3600)
+        ciRuns.save(run)
+        assertEquals("EMPTY", state())
+        // Started again: until GitHub reports that run it is being built, whatever became of the first
+        val again = requests.save(org.openhdfpv.angularbackend.ci.BuildRequest(w.id!!, "dev-release", "{}", stage.id, "green"))
+        assertEquals("BUILDING", state())
+        assertEquals(409, cut(t, "BETA", "91", "x").first)
+        // GitHub knows it, and it ended the same way
+        again.runId = 91; requests.save(again)
+        assertEquals("EMPTY", state())
+        requests.delete(again)
+        // Built again under the same name: the old run no longer counts
+        build("3.0.0-dev.92", "NIGHTLY", "92-1")
+        assertEquals("3.0.0-beta1", cut(t, "BETA", "92").second["stage"]["version"].asText())
+        assertEquals("BUILDING", state())
+        ciRuns.delete(run); workflows.delete(w)
+    }
+
+    @Test
+    fun `checks do not crowd builds out of the list, numbers on GitHub count without it`() {
+        val t = plan("3.0.0")["id"].asText()
+        val images = workflow("OpenHD/OpenHD-ImageBuilder", "limit-images.yml", "BUILDS", images = true)
+        val checks = workflow("OpenHD/OpenHD-ImageBuilder", "limit-checks.yml")
+        val made = listOf(githubRun(images, 9101, "OpenHD 3.0-albatros-rc4 (all)")) + (9102L..9104L).map { githubRun(checks, it, "A check", "push") }
+        try {
+            val listed = runService.list("openhd", limit = 1).filter { r -> made.any { it.runId == r.runId } }
+            assertTrue(listed.any { it.runId == 9101L })
+            assertEquals(1, listed.count { !it.delivers })
+            assertEquals(4, target(t)["named"]["RC"].asInt())
+            assertFalse(target(t)["named"].has("BETA"))
+        } finally { ciRuns.deleteAll(made); workflows.deleteAll(listOf(images, checks)) }
+    }
+
+    @Test
+    fun `stage names in run titles`() {
+        fun of(s: String) = NamedStage.of(s)?.let { "${it.base} ${it.kind} ${it.number}" }
+        assertEquals("3.0.0 RC 4", of("OpenHD 3.0-albatros-rc4 (all)"))
+        assertEquals("3.0.0 BETA 12", of("3.0.0-beta12"))
+        assertEquals("2.6.5 RC 1", of("OpenHD 2.6.5-RC1 (x86)"))
+        assertNull(of("OpenHD 3.0-albatros-rc3.5 (all)"))
+        assertNull(of("OpenHD 3.0.0 (all) igor nightly-test"))
+        assertNull(of("New_Image_Workflow"))
     }
 
     @Test

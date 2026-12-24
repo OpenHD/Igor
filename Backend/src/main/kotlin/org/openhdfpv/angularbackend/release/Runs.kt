@@ -3,9 +3,11 @@ package org.openhdfpv.angularbackend.release
 import org.openhdfpv.angularbackend.catalog.CatalogService
 import org.openhdfpv.angularbackend.ci.CiRun
 import org.openhdfpv.angularbackend.ci.CiRunRepository
+import org.openhdfpv.angularbackend.ci.CiWorkflow
 import org.openhdfpv.angularbackend.ci.CiWorkflowRepository
 import org.openhdfpv.angularbackend.ci.ReleaseSettings
 import org.openhdfpv.angularbackend.ci.ReleaseSettingsRepository
+import org.openhdfpv.angularbackend.integrations.IntegrationRepoRepository
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.scheduling.annotation.Scheduled
@@ -21,13 +23,26 @@ import java.util.UUID
  *  KEPT (no rule fits), TONIGHT (goes at the next clean-up), REMOVED (its files are gone), NOTHING (it stored no files), RUNNING */
 enum class KeepReason { STAGE, PINNED, NEWEST, YOUNG, KEPT, TONIGHT, REMOVED, NOTHING, RUNNING }
 data class Keep(val why: KeepReason, val n: Int? = null, val until: Instant? = null, val stage: String? = null)
-/** STAGE: Igor built it for a stage; HAND: moved there; BRANCH: the release worked on from its branch then; BASE: by the branch its pull request goes into */
 /** 4711 for build 4711-2 (GitHub run and attempt); a name given by hand (upload-jan) stays whole */
 fun runKey(build: String): String = Regex("(\\d+)-\\d+").matchEntire(build)?.groupValues?.get(1) ?: build
 /** The run whose files a release offers; null when none are offered or they come from several runs */
 fun offeredRun(r: Release): String? = r.files.filter { it.offered }.mapNotNull { it.build }.map(::runKey).distinct().singleOrNull()
 
-enum class AssignedBy { STAGE, HAND, BRANCH, BASE, NONE }
+/** STAGE: Igor built it for a stage; HAND: moved there; NAME: its title names a stage of it; BRANCH: the release worked on
+ *  from its branch then; BASE: by the branch its pull request goes into */
+enum class AssignedBy { STAGE, HAND, NAME, BRANCH, BASE, NONE }
+
+/** A stage named in the title of a run Igor did not start: "OpenHD 3.0-albatros-rc4 (all)" is release candidate 4 of 3.0.0 */
+data class NamedStage(val base: String, val kind: StageKind, val number: Int, /** As written: 3.0-albatros-rc4 */ val label: String) {
+    companion object {
+        // Not part of a longer number: 13.0-rc1 is not 3.0, and rc3.5 is neither rc3 nor rc5
+        private val NAME = Regex("(?<![\\w.])(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?:-[A-Za-z]+)?-(beta|rc)(\\d{1,4})(?![\\w]|\\.\\d)", RegexOption.IGNORE_CASE)
+        fun of(title: String): NamedStage? = NAME.find(title)?.let { m ->
+            val (major, minor, patch, kind, n) = m.destructured
+            NamedStage("$major.$minor.${patch.ifEmpty { "0" }}", if (kind.equals("rc", true)) StageKind.RC else StageKind.BETA, n.toInt(), m.value)
+        }
+    }
+}
 data class RunFileView(val id: UUID, val device: String?, val filename: String, val size: Long, val trashed: Boolean)
 data class RunView(
     /** GitHub run id, or the build name of an upload without a known run */
@@ -40,7 +55,11 @@ data class RunView(
     /** The stage it built, if Igor started it for one */
     val stageId: UUID?, val stageVersion: String?, val keep: Keep,
     /** Whether Igor has its package list (image-manifest); null if its workflow builds no images */
-    val packages: Boolean? = null
+    val packages: Boolean? = null,
+    /** Makes something people get (images, an app); false for checks, component builds and pull requests */
+    val delivers: Boolean = true,
+    /** The stage its title names, for builds started on GitHub */
+    val names: NamedStage? = null
 )
 data class RetentionRuleView(val id: UUID?, val branch: String, val keepCount: Int, val keepDays: Int, val enabled: Boolean)
 data class RetentionView(val keepStageRuns: Boolean, val keepPinnedRuns: Boolean, val rules: List<RetentionRuleView>)
@@ -62,7 +81,9 @@ class RunService(
     private val rules: RunRetentionRuleRepository,
     private val settings: ReleaseSettingsRepository,
     private val catalog: CatalogService,
-    private val manifests: RunManifestRepository
+    private val manifests: RunManifestRepository,
+    private val repos: IntegrationRepoRepository,
+    private val lines: ReleaseLines
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private fun fail(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
@@ -93,10 +114,26 @@ class RunService(
             byKey.filterKeys { it !in known }.map { (k, files) -> Raw(k, null, files) }
     }
 
-    fun list(product: String? = null, limit: Int = 500): List<RunView> {
+    /** Whether a run of [w] makes something people get. Pull requests only try whether it still builds. */
+    private fun delivers(w: CiWorkflow?, run: CiRun?) =
+        w != null && (w.buildsImages || w.role == "BUILDS" || w.role == "PUBLISHES") && run?.event?.startsWith("pull_request") != true
+    private fun named(w: CiWorkflow?, run: CiRun?): NamedStage? = run?.takeIf { delivers(w, it) && w!!.buildsImages }?.let { NamedStage.of(it.title) }
+
+    /** Numbers of betas or release candidates of [t] that were built on GitHub without Igor */
+    fun namedNumbers(t: ReleaseTarget, kind: StageKind): Set<Int> {
+        if (t.product != IMAGES) return emptySet()
+        return workflows.findAll().filter { it.buildsImages }.flatMap { w -> ciRuns.findByWorkflowId(w.id!!).filter { it.releaseId == null }.mapNotNull { named(w, it) } }
+            .filter { it.base == t.version && it.kind == kind }.map { it.number }.toSet()
+    }
+    fun namedBy(key: String): NamedStage? = ciRun(key)?.let { run -> named(workflows.findById(run.workflowId).orElse(null), run) }
+
+    /** [checks]: also runs that make nothing people get. [limit]: per product, and builds and checks apart, so that none crowds out another */
+    fun list(product: String? = null, limit: Int = 500, checks: Boolean = true): List<RunView> {
         val raws = raws().sortedByDescending { it.createdAt }
         val wf = workflows.findAll().associateBy { it.id }
+        val productOfRepo = repos.findAll().associate { it.fullName.lowercase() to it.product }
         val all = targets.findAll()
+        val branches = branches(all)
         val stages = releases.findByStatusNotOrderByCreatedAtDesc(ReleaseStatus.DELETED).filter { it.stage != null }
         val markOf = marks.findAll().associateBy { it.runKey }
         val keep = keep(raws, stages, markOf)
@@ -104,14 +141,17 @@ class RunService(
         return raws.map { r ->
             val w = r.run?.let { wf[it.workflowId] }
             val built = stages.firstOrNull { s -> (r.run?.releaseId == s.id) || r.files.any { it.release.id == s.id } }
-            val productOf = r.container?.product ?: if (built != null) built.product else IMAGES
+            val productOf = r.container?.product ?: built?.product ?: w?.let { productOfRepo[it.repo.lowercase()] } ?: IMAGES
+            val name = if (built == null) named(w, r.run) else null
             val mark = markOf[r.key]
             val (target, by) = when {
                 built != null -> all.firstOrNull { it.id == built.targetId } to AssignedBy.STAGE
                 // Unless that release was deleted since
                 mark?.targetId != null && all.any { it.id == mark.targetId } -> all.first { it.id == mark.targetId } to AssignedBy.HAND
-                else -> pick(all, productOf, r.branch, r.createdAt)?.let { it to AssignedBy.BRANCH }
-                    ?: pick(all, productOf, r.run?.baseBranch, r.createdAt)?.let { it to AssignedBy.BASE } ?: (null to AssignedBy.NONE)
+                name != null && all.any { it.product == productOf && it.version == name.base } ->
+                    all.first { it.product == productOf && it.version == name.base } to AssignedBy.NAME
+                else -> pick(all, branches, productOf, r.branch, r.createdAt)?.let { it to AssignedBy.BRANCH }
+                    ?: pick(all, branches, productOf, r.run?.baseBranch, r.createdAt)?.let { it to AssignedBy.BASE } ?: (null to AssignedBy.NONE)
             }
             val c = r.container
             RunView(r.key, r.run?.runId, w?.name, w?.repo, r.run?.title ?: c?.let { "${it.version} (upload)" } ?: r.key, r.branch, r.run?.baseBranch,
@@ -120,17 +160,25 @@ class RunService(
                 r.run?.updatedAt ?: r.createdAt, productOf, c?.version, c?.id,
                 r.files.map { RunFileView(it.id!!, it.device, it.filename, it.size, it.trashedAt != null) }, mark?.pinned == true,
                 target?.id, if (target == null) AssignedBy.NONE else by, built?.id, built?.version, keep[r.key] ?: Keep(KeepReason.NOTHING),
-                if (w?.buildsImages == true) r.run!!.runId in listed else null)
-        }.filter { product == null || it.product == product }.take(limit)
+                if (w?.buildsImages == true) r.run!!.runId in listed else null,
+                delivers(w, r.run) || built != null || r.files.isNotEmpty(), name)
+        }.filter { (product == null || it.product == product) && (checks || it.delivers) }
+            .groupBy { it.product to it.delivers }.values.flatMap { it.take(limit) }.sortedByDescending { it.createdAt }
     }
 
     /**
      * The release a run of [branch] made at [at] belongs to: one worked on from that branch which was not out yet then;
      * of several, the one that comes first (2.6.5 before 2.6.6, 3.0.0 before 3.1.0).
      */
-    private fun pick(all: List<ReleaseTarget>, product: String, branch: String?, at: Instant): ReleaseTarget? = branch?.let { b ->
-        all.filter { it.product == product && it.branch == b && (it.state != TargetState.RELEASED || (it.releasedAt ?: Instant.EPOCH) >= at) }
+    private fun pick(all: List<ReleaseTarget>, branches: Map<UUID?, String?>, product: String, branch: String?, at: Instant): ReleaseTarget? = branch?.let { b ->
+        all.filter { it.product == product && branches[it.id] == b && (it.state != TargetState.RELEASED || (it.releasedAt ?: Instant.EPOCH) >= at) }
             .minWithOrNull(compareBy<ReleaseTarget, String>(org.openhdfpv.angularbackend.catalog.Versions) { it.version })
+    }
+
+    /** The branch each release is worked on from: its own, or the one of its line */
+    private fun branches(all: List<ReleaseTarget>): Map<UUID?, String?> {
+        val known = lines.all().associateBy { it.product to it.slug }
+        return all.associate { it.id to (it.branch ?: known[it.product to it.line]?.branch) }
     }
 
     private fun settings(): ReleaseSettings = settings.findById(1).orElseGet { ReleaseSettings() }
@@ -228,7 +276,7 @@ class RunService(
 @RestController
 class RunController(private val service: RunService, private val manifests: ManifestService) {
     @GetMapping("/api/runs")
-    fun list(@RequestParam(required = false) product: String?) = service.list(product)
+    fun list(@RequestParam(required = false) product: String?, @RequestParam(defaultValue = "true") checks: Boolean) = service.list(product, checks = checks)
 
     /** Exact packages of each image of the run (image-manifest), read from GitHub the first time */
     @GetMapping("/api/runs/{key}/packages")

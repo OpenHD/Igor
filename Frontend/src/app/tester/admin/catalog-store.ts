@@ -15,6 +15,7 @@ export interface Entry {
   description: string; device: string | null; category: string; kind: 'IMAGE' | 'UPDATE' | 'APP'; state: FileState; message?: string | null; size: number;
   sha256: string; extractSize: number; extractSha256: string; pinned: boolean; trashedAt?: string | null; createdAt?: string | null;
   publishedAt?: string | null; downloads: number; createdBy: string; commit?: string | null; buildUrl?: string | null; copies: Copy[];
+  product?: string;
 }
 export interface Manufacturer { id: string; slug: string; name: string; description: string; icon: string; position: number; }
 /** Icons the ImageWriter has built in; copies in /manufacturers */

@@ -63,10 +63,10 @@ export class TeamJump {
     const fits = (...s: (string | null | undefined)[]) => { const all = s.filter(Boolean).join(' ').toLowerCase(); return words.every(w => all.includes(w)); };
     const out: Hit[] = [];
     const admin = !LIVE || this.admin.signedIn();
-    for (const p of PLACES.filter(p => p.world === 'team' && (admin || !p.admin) && (LIVE || !p.live) && (!p.module || this.modules.on(p.module))))
+    for (const p of PLACES.filter(p => p.world !== 'tester' && !p.old && (admin || !p.admin) && (LIVE || !p.live) && (!p.module || this.modules.on(p.module)) && (!p.manage || (this.admin.me(), this.admin.canManage()))))
       if (fits(this.t.t(p.label), this.t.t(p.hint))) out.push({ kind: this.t.l('Page', 'Seite'), icon: p.icon, label: this.t.t(p.label), hint: this.t.t(p.hint), link: p.link });
     if (admin) {
-      for (const l of this.r.lines()) if (fits(l.name, l.slug, l.branch, 'line linie')) out.push({ kind: this.t.l('Release line', 'Release-Linie'), icon: 'bi-signpost-split', label: l.name, hint: l.branch ?? '', link: `/test/team/lines/${l.id}` });
+      for (const l of this.r.lines()) if (fits(l.name, l.slug, l.branch, 'line linie')) out.push({ kind: this.t.l('Release line', 'Release-Linie'), icon: 'bi-signpost-split', label: l.name, hint: l.branch ?? '', link: `/test/admin/lines/${l.id}` });
       for (const x of this.r.releases()) {
         const name = this.r.product(productOf(x)).name;
         if (fits(x.version, x.title, x.branch, name, x.line)) out.push({ kind: 'Release', icon: x.channel === 'RELEASE' ? 'bi-rocket-takeoff' : x.channel === 'TESTING' ? 'bi-clipboard-check' : 'bi-moon-stars', label: `${name === 'OpenHD' ? '' : name + ' '}${x.version}${x.title ? ' – ' + x.title : ''}`, hint: x.line ?? '', link: `/test/team/releases/${x.id}` });

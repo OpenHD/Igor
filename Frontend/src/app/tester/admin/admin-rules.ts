@@ -1,5 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { TesterStore } from '../tester-store';
+import { RetentionNav } from './releases-nav';
 import { CHANNELS, CatalogStore, Channel, Planned, Rule } from './catalog-store';
 
 type Draft = Omit<Rule, 'id'> & { id: string | null };
@@ -7,10 +8,11 @@ type Draft = Omit<Rule, 'id'> & { id: string | null };
 /** How long files stay: per channel, optionally per device. What is too old goes into the trash every night. */
 @Component({
   selector: 'app-admin-rules',
-  imports: [],
+  imports: [RetentionNav],
   template: `
     <main>
-      <header class="t-head">
+      <app-retention-nav view="files" />
+      <header class="t-head"><span></span>
         <button type="button" class="t-btn t-primary" (click)="edit.set({ id: null, channel: 'NIGHTLY', device: null, keepCount: 3, keepDays: 30, enabled: true })"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t.l('New rule', 'Neue Regel') }}</button></header>
       <p class="t-quiet">{{ t.l('Per device, the newest files stay, and all that are younger than the given days. Pinned files always stay. A channel without a rule keeps everything.', 'Je Gerät bleiben die neuesten Dateien und alle, die jünger als die angegebenen Tage sind. Angeheftete Dateien bleiben immer. Ein Kanal ohne Regel behält alles.') }}</p>
       @if (edit(); as e) {
