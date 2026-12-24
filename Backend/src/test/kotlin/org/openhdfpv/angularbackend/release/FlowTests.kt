@@ -10,6 +10,7 @@ import org.openhdfpv.angularbackend.storage.sha256
 import org.springframework.beans.factory.annotation.Autowired
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -24,6 +25,8 @@ class FlowTests : ApiTest() {
     @Autowired lateinit var defaults: DefaultTargets
     @Autowired lateinit var settings: ReleaseSettingsRepository
     @Autowired lateinit var ciRuns: org.openhdfpv.angularbackend.ci.CiRunRepository
+    @Autowired lateinit var requests: org.openhdfpv.angularbackend.ci.BuildRequestRepository
+    @Autowired lateinit var runService: RunService
     @Autowired lateinit var workflows: org.openhdfpv.angularbackend.ci.CiWorkflowRepository
     @Autowired lateinit var repos: org.openhdfpv.angularbackend.integrations.IntegrationRepoRepository
     @Autowired lateinit var lines: ReleaseLineRepository
@@ -345,11 +348,34 @@ class FlowTests : ApiTest() {
         run.updatedAt = java.time.Instant.now().minusSeconds(7 * 3600); run.createdAt = java.time.Instant.now().minusSeconds(8 * 3600)
         ciRuns.save(run)
         assertEquals("EMPTY", state())
+        // Started again: until GitHub reports that run it is being built, whatever became of the first
+        val again = requests.save(org.openhdfpv.angularbackend.ci.BuildRequest(w.id!!, "dev-release", "{}", stage.id, "green"))
+        assertEquals("BUILDING", state())
+        assertEquals(409, cut(t, "BETA", "91", "x").first)
+        // GitHub knows it, and it ended the same way
+        again.runId = 91; requests.save(again)
+        assertEquals("EMPTY", state())
+        requests.delete(again)
         // Built again under the same name: the old run no longer counts
         build("3.0.0-dev.92", "NIGHTLY", "92-1")
         assertEquals("3.0.0-beta1", cut(t, "BETA", "92").second["stage"]["version"].asText())
         assertEquals("BUILDING", state())
         ciRuns.delete(run); workflows.delete(w)
+    }
+
+    @Test
+    fun `checks do not crowd builds out of the list, numbers on GitHub count without it`() {
+        val t = plan("3.0.0")["id"].asText()
+        val images = workflow("OpenHD/OpenHD-ImageBuilder", "limit-images.yml", "BUILDS", images = true)
+        val checks = workflow("OpenHD/OpenHD-ImageBuilder", "limit-checks.yml")
+        val made = listOf(githubRun(images, 9101, "OpenHD 3.0-albatros-rc4 (all)")) + (9102L..9104L).map { githubRun(checks, it, "A check", "push") }
+        try {
+            val listed = runService.list("openhd", limit = 1).filter { r -> made.any { it.runId == r.runId } }
+            assertTrue(listed.any { it.runId == 9101L })
+            assertEquals(1, listed.count { !it.delivers })
+            assertEquals(4, target(t)["named"]["RC"].asInt())
+            assertFalse(target(t)["named"].has("BETA"))
+        } finally { ciRuns.deleteAll(made); workflows.deleteAll(listOf(images, checks)) }
     }
 
     @Test

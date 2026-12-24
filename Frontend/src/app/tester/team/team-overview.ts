@@ -98,8 +98,8 @@ export class TeamOverview {
         label: l('To the build', 'Zum Build'), link: '/test/team/releases/runs', query: p.slug === IMAGES ? { open: p.build.id } : { product: p.slug, open: p.build.id } });
     // Uploads of a build that never finished: a day later nobody is sending any more
     for (const x of this.r.releases()) {
-      const stuck = x.files.filter(y => !y.trashed && (y.state === 'UPLOADING' || y.state === 'FAILED')).length;
-      if (stuck && Date.now() - Date.parse(x.createdAt) > 86_400_000) out.push({ id: 'u' + x.id, icon: 'bi-cloud-slash', tone: 'warn', title: this.name(x),
+      const stuck = x.files.filter(y => !y.trashed && (y.state === 'UPLOADING' || y.state === 'FAILED') && Date.now() - Date.parse(y.createdAt ?? x.createdAt) > 86_400_000).length;
+      if (stuck) out.push({ id: 'u' + x.id, icon: 'bi-cloud-slash', tone: 'warn', title: this.name(x),
         text: l(`${stuck} ${stuck === 1 ? 'file' : 'files'} did not arrive completely`, `${stuck} ${stuck === 1 ? 'Datei ist' : 'Dateien sind'} nicht vollständig angekommen`), label: l('Clean up', 'Aufräumen'), link: '/test/team/downloads', query: { q: x.version } });
     }
     if (problems) out.push({ id: 'problems', icon: 'bi-chat-left-text', tone: 'do', title: `${problems} ${l(problems === 1 ? 'report from testers' : 'reports from testers', problems === 1 ? 'Meldung von Testern' : 'Meldungen von Testern')}`,
@@ -109,7 +109,8 @@ export class TeamOverview {
   });
 
   readonly products = computed<ProductRow[]>(() => this.r.products().map(p => {
-    const own = this.r.releases().filter(x => productOf(x) === p.slug && x.status === 'PUBLISHED');
+    // A withdrawn one stays published, but its files are in the trash: nobody gets it
+    const own = this.r.releases().filter(x => productOf(x) === p.slug && x.status === 'PUBLISHED' && x.files.some(y => !y.trashed && (y.state ?? 'READY') === 'READY'));
     const newest = (channel: string): Release | undefined => own.filter(x => x.channel === channel).sort((a, b) => compareVersions(b.version, a.version))[0];
     const have = (x?: Release): Have | undefined => x && { version: x.version, at: x.publishedAt ?? x.createdAt, link: ['/test/team/releases', x.id] };
     const everyone = newest('RELEASE'), testing = newest('TESTING');

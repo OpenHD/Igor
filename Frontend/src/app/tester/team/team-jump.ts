@@ -63,7 +63,7 @@ export class TeamJump {
     const fits = (...s: (string | null | undefined)[]) => { const all = s.filter(Boolean).join(' ').toLowerCase(); return words.every(w => all.includes(w)); };
     const out: Hit[] = [];
     const admin = !LIVE || this.admin.signedIn();
-    for (const p of PLACES.filter(p => p.world !== 'tester' && !p.old && (admin || !p.admin) && (LIVE || !p.live) && (!p.module || this.modules.on(p.module))))
+    for (const p of PLACES.filter(p => p.world !== 'tester' && !p.old && (admin || !p.admin) && (LIVE || !p.live) && (!p.module || this.modules.on(p.module)) && (!p.manage || (this.admin.me(), this.admin.canManage()))))
       if (fits(this.t.t(p.label), this.t.t(p.hint))) out.push({ kind: this.t.l('Page', 'Seite'), icon: p.icon, label: this.t.t(p.label), hint: this.t.t(p.hint), link: p.link });
     if (admin) {
       for (const l of this.r.lines()) if (fits(l.name, l.slug, l.branch, 'line linie')) out.push({ kind: this.t.l('Release line', 'Release-Linie'), icon: 'bi-signpost-split', label: l.name, hint: l.branch ?? '', link: `/test/admin/lines/${l.id}` });

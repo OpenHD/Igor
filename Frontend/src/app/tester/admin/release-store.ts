@@ -7,7 +7,7 @@ import { TesterStore } from '../tester-store';
 import { Channel, FileState } from './catalog-store';
 
 // The same fields as Igor's REST answers (releases, CI workflows and runs).
-export interface ReleaseFile { id: string; filename: string; name: string; size: number; sha256: string; device?: string | null; build?: string | null; state?: FileState | null; trashed: boolean; }
+export interface ReleaseFile { id: string; filename: string; name: string; size: number; sha256: string; device?: string | null; build?: string | null; state?: FileState | null; trashed: boolean; createdAt?: string | null; }
 /** What a release is of: "openhd" for the images, or the slug of an app made on the apps page. */
 export type Product = string;
 export const IMAGES = 'openhd';

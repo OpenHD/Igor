@@ -59,6 +59,8 @@ export interface Target {
   problems?: { open: number; blocking: number; fixed: number };
   /** Bugfix release of a line that is out already */
   fix?: boolean;
+  /** Live: highest numbers built on GitHub without Igor; the runs loaded here may not reach back that far */
+  named?: Partial<Record<StageKind, number>>;
 }
 export type LineStatus = 'development' | 'stable' | 'maintenance' | 'ended';
 /** A release line such as 3.0: its releases from the first beta to the last bugfix */
@@ -197,7 +199,8 @@ interface ApiRun { key: string; runId: number | null; workflow: string | null; r
 interface ApiStage { id: string; kind: 'BETA' | 'RC' | 'FINAL'; number: number; version: string; state: 'PLANNED' | 'BUILDING' | 'FAILED' | 'TESTING' | 'OUT' | 'WITHDRAWN'; commit: string | null;
   fromRun: string | null; createdBy: string; createdAt: string; publishedAt: string | null; notes: string; overrideReason: string | null; files: number; withdrawnAt: string | null; buildRun: string | null; pinned?: boolean; }
 interface ApiTarget { id: string; product: string; version: string; title: string; line: string | null; branch: string | null; state: 'PLANNED' | 'DEVELOPMENT' | 'RELEASED';
-  dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[]; }
+  dueDate: string | null; notes: string; releasedAt: string | null; createdAt: string; fix: boolean; stages: ApiStage[];
+  named?: Partial<Record<'BETA' | 'RC', number>>; }
 interface ApiRetention { keepStageRuns: boolean; keepPinnedRuns: boolean; rules: { id: string | null; branch: string; keepCount: number; keepDays: number; enabled: boolean }[]; }
 export interface FlowWorkflow { id: string; name: string; repo: string; branches: string[]; }
 export type How = 'stage' | 'hand' | 'name' | 'branch' | 'base' | 'none';
@@ -253,7 +256,7 @@ export class FlowStore {
       this.runs.set(runs.map(r => this.toRun(r)));
       this.told.set(new Map(runs.map(r => [r.key, { target: r.targetId ?? undefined, how: r.assignedBy.toLowerCase() as How, keep: this.toKeep(r.keep) }])));
       this.targets.set(targets.map(t => ({ id: t.id, version: t.version, title: t.title, line: t.line ?? t.version.split('.').slice(0, 2).join('.'), branch: t.branch ?? '',
-        state: t.state.toLowerCase() as TargetState, due: t.dueDate ?? undefined, releasedAt: t.releasedAt ? Date.parse(t.releasedAt) : undefined, notes: t.notes, fix: t.fix })));
+        state: t.state.toLowerCase() as TargetState, due: t.dueDate ?? undefined, releasedAt: t.releasedAt ? Date.parse(t.releasedAt) : undefined, notes: t.notes, fix: t.fix, named: t.named && { beta: t.named.BETA ?? 0, rc: t.named.RC ?? 0 } })));
       this.stages.set(targets.flatMap(t => t.stages.map(s => ({ id: s.id, target: t.id, kind: s.kind.toLowerCase() as StageKind, n: s.number, version: s.version,
         state: s.state.toLowerCase() as StageState, from: s.fromRun ?? '', run: s.buildRun ?? '', commit: (s.commit ?? '').slice(0, 7), at: Date.parse(s.publishedAt ?? s.createdAt),
         by: s.createdBy, notes: s.notes, confirmations: [], overrideReason: s.overrideReason ?? undefined, pinned: !!s.pinned }))));
@@ -372,7 +375,7 @@ export class FlowStore {
     if (kind === 'final') return t.version;
     const taken = this.stagesOf(t.id).filter(s => s.kind === kind && !idle(s)).map(s => s.n);
     const own = from?.names?.base === t.version && from.names.kind === kind ? from.names.n : undefined;
-    const n = own !== undefined && !taken.includes(own) ? own : Math.max(0, ...taken, ...this.runs().filter(r => !r.stage && r.names?.base === t.version && r.names.kind === kind).map(r => r.names!.n)) + 1;
+    const n = own !== undefined && !taken.includes(own) ? own : Math.max(0, ...taken, ...t.named ? [t.named[kind] ?? 0] : this.runs().filter(r => !r.stage && r.names?.base === t.version && r.names.kind === kind).map(r => r.names!.n)) + 1;
     return `${t.version}-${kind}${n}`;
   }
   /** The kind a team most likely builds next */

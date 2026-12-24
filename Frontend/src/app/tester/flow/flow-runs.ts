@@ -20,7 +20,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, StageKind, Target, ago, gb } from '
           <a class="t-textlink" routerLink="/test/admin/retention/builds">{{ t.l('Change', 'Ändern') }}</a></p>
         @if (images()) { <button type="button" class="t-btn t-primary" (click)="starting.set(!starting())" [attr.aria-expanded]="starting()"><i class="bi bi-play-fill" aria-hidden="true"></i> {{ t.l('Start a build', 'Build starten') }}</button> }
       </header>
-      @if (starting()) {
+      @if (images() && starting()) {
         <form class="t-card f-start" (submit)="start($event, wf.value, br.value)">
           <label>Workflow<select #wf (change)="pickWf($any($event.target).value)">@for (w of f.workflows(); track w.id) { <option [value]="w.id">{{ w.name }} · {{ w.repo }}</option> }</select></label>
           <label>Branch<select #br>@for (b of startBranches(); track b) { <option [value]="b">{{ b }}</option> }</select></label>
@@ -35,7 +35,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, StageKind, Target, ago, gb } from '
       <button type="button" class="t-btn t-second f-filtertoggle" (click)="filtersOpen.set(!filtersOpen())" [attr.aria-expanded]="filtersOpen()"><i class="bi bi-funnel" aria-hidden="true"></i> {{ t.l('Filter', 'Filter') }}@if (filtered()) { <b class="t-count">{{ filtered() }}</b> }</button>
       <div class="f-filters">
         @if (wfNames().length > 1) { <label>Workflow<select (change)="wfFilter.set($any($event.target).value)"><option value="">{{ t.l('all', 'alle') }}</option>@for (w of wfNames(); track w) { <option [value]="w" [selected]="w === wfFilter()">{{ w }}</option> }</select></label> }
-        <label>Branch<select (change)="branchFilter.set($any($event.target).value)"><option value="">{{ t.l('all', 'alle') }}</option>@for (b of branches(); track b) { <option [value]="b">{{ b }}</option> }</select></label>
+        <label>Branch<select (change)="branchFilter.set($any($event.target).value)"><option value="">{{ t.l('all', 'alle') }}</option>@for (b of branches(); track b) { <option [value]="b" [selected]="b === branchFilter()">{{ b }}</option> }</select></label>
         <label>Status<select (change)="statusFilter.set($any($event.target).value)"><option value="">{{ t.l('all', 'alle') }}</option>
           <option value="ok">{{ t.l('succeeded', 'erfolgreich') }}</option><option value="failed">{{ t.l('failed', 'fehlgeschlagen') }}</option><option value="running">{{ t.l('running', 'läuft') }}</option><option value="tonight">{{ t.l('deleted tonight', 'heute Nacht gelöscht') }}</option></select></label>
         @if (images() && f.live) { <label class="a-switch f-checks"><input type="checkbox" role="switch" [checked]="f.checks()" (change)="f.showChecks($any($event.target).checked)" /> {{ t.l('Also checks and pull requests', 'Auch Prüfläufe und Pull Requests') }}</label> }
@@ -59,7 +59,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, StageKind, Target, ago, gb } from '
         }
         @if (!folded().has(g.key)) {
       <ul class="f-runs">
-        @for (r of g.runs.slice(0, more().has(g.key) || mode() === 'none' ? 999 : 5); track r.id) {
+        @for (r of g.runs.slice(0, allOf(g) ? undefined : 5); track r.id) {
           <li [class]="'f-' + r.status" [class.f-gone]="keepOf(r).why === 'tonight'">
             <button type="button" class="f-row" (click)="toggle(r.id)" [attr.aria-expanded]="open() === r.id">
               <i class="bi f-state" [class]="icon(r)" aria-hidden="true"></i>
@@ -94,7 +94,7 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, StageKind, Target, ago, gb } from '
           </li>
         }
       </ul>
-      @if (mode() !== 'none' && g.runs.length > 5 && !more().has(g.key)) { <button type="button" class="t-textlink f-more" (click)="showMore(g.key)">{{ g.runs.length - 5 }} {{ t.l('more', 'weitere') }}</button> }
+      @if (g.runs.length > 5 && !allOf(g)) { <button type="button" class="t-textlink f-more" (click)="showMore(g.key)">{{ g.runs.length - 5 }} {{ t.l('more', 'weitere') }}</button> }
         }
       </section>
       } @empty { <p class="t-quiet f-empty">{{ t.l('No build fits.', 'Kein Build passt.') }}</p> }
@@ -104,22 +104,31 @@ import { DEVICE_NAMES, FlowStore, Keep, Run, StageKind, Target, ago, gb } from '
 export class FlowRuns {
   readonly t = inject(TesterStore); readonly f = inject(FlowStore);
   readonly gb = gb;
-  readonly starting = signal(false); readonly startWf = signal('');
+  readonly startWf = signal('');
   readonly startBranches = computed(() => { const all = this.f.workflows(); return (all.find(w => w.id === this.startWf()) ?? all[0])?.branches ?? []; });
   /** The product chosen above; the images unless the address says otherwise */
   private readonly query = toSignal(inject(ActivatedRoute).queryParamMap);
   readonly product = computed(() => this.query()?.get('product') || IMAGES);
   readonly images = computed(() => this.product() === IMAGES);
+  /** Another product closes the form */
+  readonly starting = linkedSignal({ source: this.product, computation: () => false });
   private readonly own = computed(() => this.f.runs().filter(r => (r.product ?? IMAGES) === this.product() && (this.f.checks() || !r.check)));
   /** Testers get betas and candidates from it; the final version is made from a candidate only */
   kindFor(x: Target, r: Run): StageKind { const k = r.names?.base === x.version ? r.names.kind : this.f.nextKind(x); return k === 'final' ? 'rc' : k; }
   readonly wfNames = computed(() => [...new Set(this.own().map(r => r.workflow))].sort());
-  readonly wfFilter = signal(''); readonly branchFilter = signal(''); readonly statusFilter = signal(''); 
-  readonly open = linkedSignal(() => this.query()?.get('open') ?? '');
+  readonly branches = computed(() => [...new Set(this.own().map(r => r.branch))].sort());
+  // A choice that is no longer offered (other product, checks left out) no longer filters
+  readonly wfFilter = this.choice(this.wfNames); readonly branchFilter = this.choice(this.branches); readonly statusFilter = signal('');
+  private choice(offered: () => string[]) {
+    return linkedSignal<string[], string>({ source: offered, computation: (now, before) => before && now.includes(before.value) ? before.value : '' });
+  }
+  /** The build a link led here for; it may be further down than the first five */
+  private readonly asked = computed(() => this.query()?.get('open') ?? '');
+  readonly open = linkedSignal(() => this.asked());
+  allOf(g: { key: string; runs: Run[] }): boolean { return this.mode() === 'none' || this.more().has(g.key) || (!!this.asked() && g.runs.findIndex(r => r.id === this.asked()) >= 5); }
   readonly filtersOpen = signal(false);
   /** Filters in use, shown on the folded filter button */
   readonly filtered = computed(() => [this.wfFilter(), this.branchFilter(), this.statusFilter()].filter(Boolean).length);
-  readonly branches = computed(() => [...new Set(this.own().map(r => r.branch))].sort());
   readonly shown = computed(() => this.own().filter(r =>
     (!this.wfFilter() || r.workflow === this.wfFilter()) && (!this.branchFilter() || r.branch === this.branchFilter()) &&
     (!this.statusFilter() || (this.statusFilter() === 'tonight' ? this.f.keep().get(r.id)?.why === 'tonight' : this.statusFilter() === 'running' ? r.status === 'running' || r.status === 'queued' : r.status === this.statusFilter()))

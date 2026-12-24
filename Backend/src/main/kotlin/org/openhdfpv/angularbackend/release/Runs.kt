@@ -127,7 +127,7 @@ class RunService(
     }
     fun namedBy(key: String): NamedStage? = ciRun(key)?.let { run -> named(workflows.findById(run.workflowId).orElse(null), run) }
 
-    /** [checks]: also runs that make nothing people get */
+    /** [checks]: also runs that make nothing people get. [limit]: per product, and builds and checks apart, so that none crowds out another */
     fun list(product: String? = null, limit: Int = 500, checks: Boolean = true): List<RunView> {
         val raws = raws().sortedByDescending { it.createdAt }
         val wf = workflows.findAll().associateBy { it.id }
@@ -162,7 +162,8 @@ class RunService(
                 target?.id, if (target == null) AssignedBy.NONE else by, built?.id, built?.version, keep[r.key] ?: Keep(KeepReason.NOTHING),
                 if (w?.buildsImages == true) r.run!!.runId in listed else null,
                 delivers(w, r.run) || built != null || r.files.isNotEmpty(), name)
-        }.filter { (product == null || it.product == product) && (checks || it.delivers) }.take(limit)
+        }.filter { (product == null || it.product == product) && (checks || it.delivers) }
+            .groupBy { it.product to it.delivers }.values.flatMap { it.take(limit) }.sortedByDescending { it.createdAt }
     }
 
     /**

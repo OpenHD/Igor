@@ -30,6 +30,10 @@ describe('what comes next for a release', () => {
     expect(f.nextVersion(t, 'rc', f.run('b'))).toBe('3.0.0-rc4');
     expect(f.nextVersion(t, 'rc')).toBe('3.0.0-rc5');
   });
+  it('counts on from what Igor knows, also when the runs loaded do not reach back that far', () => {
+    const f = store([github('x', 0, { names: undefined, title: 'OpenHD 3.0.0 (all)' })], []);
+    expect(f.nextVersion({ ...t, named: { beta: 0, rc: 4 } }, 'rc', f.run('x'))).toBe('3.0.0-rc5');
+  });
   it('goes on to the final version once testers have the newest candidate', () => {
     const f = store([github('b', 4)], [stage('testing', 'rc', 4)]);
     expect(f.outside(t)).toEqual([]);

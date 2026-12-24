@@ -239,10 +239,12 @@ export class AdminCatalog {
     const versions = [...byRelease].map(([id, files]) => ({
       id, files, first: files[0], version: files[0].version, size: files.reduce((n, x) => n + x.size, 0), downloads: files.reduce((n, x) => n + x.downloads, 0),
       at: files.map(x => x.publishedAt || x.createdAt || '').sort().at(-1) ?? '', odd: files.filter(x => !x.trashedAt && (x.state !== 'READY' || x.copies.some(k => k.state !== 'OK'))).length,
-      product: this.r.apps().find(a => a.platforms.some(p => p.slug === files[0].device))?.slug ?? IMAGES,
+      product: files[0].product ?? this.r.apps().find(a => a.platforms.some(p => p.slug === files[0].device))?.slug ?? IMAGES,
       devices: [...new Set(files.map(x => devices.get(x.device ?? '')?.name ?? this.r.platform(x.device)?.label ?? ''))].filter(Boolean).join(', '),
     })).sort((a, b) => b.at.localeCompare(a.at));
-    return this.r.products().map(p => {
+    // Also when the apps could not be read: then under the short name
+    const known = this.r.products(), unknown = [...new Set(versions.map(v => v.product))].filter(x => !known.some(p => p.slug === x)).map(x => this.r.product(x));
+    return [...known, ...unknown].map(p => {
       const mine = versions.filter(v => v.product === p.slug), nightlies = this.allOpen() ? [] : mine.filter(v => v.first.channel === 'NIGHTLY').slice(1);
       return { slug: p.slug, name: p.name, shown: mine.filter(v => !nightlies.includes(v)), older: nightlies };
     }).filter(p => p.shown.length);

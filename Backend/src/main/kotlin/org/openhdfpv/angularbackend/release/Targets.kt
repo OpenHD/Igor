@@ -124,7 +124,9 @@ data class StageView(val id: UUID, val kind: StageKind, val number: Int, val ver
 }
 data class TargetView(val id: UUID, val product: String, val version: String, val title: String, val line: String?, val branch: String?,
                       val state: TargetState, val dueDate: LocalDate?, val notes: String, val releasedAt: Instant?, val createdAt: Instant,
-                      val fix: Boolean, val stages: List<StageView>)
+                      val fix: Boolean, val stages: List<StageView>,
+                      /** Highest number of a beta and release candidate built on GitHub without Igor: the next one counts on from it */
+                      val named: Map<StageKind, Int> = emptyMap())
 data class TargetInput(val product: String = IMAGES, val version: String? = null, val title: String? = null, val branch: String? = null,
                        val dueDate: LocalDate? = null, val notes: String? = null,
                        /** Only on change: clears the due date */
@@ -205,7 +207,9 @@ class TargetService(
     fun stagesOf(t: ReleaseTarget): List<Release> = releases.findByTargetIdAndStatusNot(t.id!!, ReleaseStatus.DELETED)
         .sortedWith(compareBy<Release> { it.stage?.ordinal ?: 0 }.thenBy { it.stageNumber }.thenBy { it.createdAt })
     fun view(t: ReleaseTarget) = TargetView(t.id!!, t.product, t.version, t.title, t.line, t.branch ?: lines.bySlug(t.product, t.line)?.branch, t.state,
-        t.dueDate, t.notes, t.releasedAt, t.createdAt, t.fix, stagesOf(t).map { StageView(it, stateOf(it)) })
+        t.dueDate, t.notes, t.releasedAt, t.createdAt, t.fix, stagesOf(t).map { StageView(it, stateOf(it)) },
+        // One that is out gets no more stages
+        if (t.state == TargetState.RELEASED) emptyMap() else listOf(StageKind.BETA, StageKind.RC).mapNotNull { k -> runs.namedNumbers(t, k).maxOrNull()?.let { k to it } }.toMap())
 
     /** A draft waits for its build; whether one was started, and how it went, only its runs know */
     fun stateOf(r: Release): StageState {
@@ -215,11 +219,14 @@ class TargetService(
         val since = r.createdAt - Duration.ofMinutes(1)
         val last = ciRuns.findByReleaseIdOrderByCreatedAtDesc(r.id!!).firstOrNull { it.createdAt >= since }
         val files = r.files.any { it.purgedAt == null }
+        val asked = requests.findFirstByReleaseIdAndCreatedAtGreaterThanEqualOrderByCreatedAtDesc(r.id!!, since)
         return when {
+            // Started again: GitHub has not reported that run yet, the result of the one before says nothing about it
+            asked != null && asked.runId?.let { ciRuns.findByRunId(it) } == null -> state
             last != null && last.status == "completed" && last.conclusion != "success" -> StageState.FAILED
             // Files are sent during the run; what is not here hours later does not come any more
             last != null && last.status == "completed" && !files && last.updatedAt < Instant.now() - ARRIVES_WITHIN -> StageState.EMPTY
-            last == null && r.planned && r.fromRun == null && !files && !requests.existsByReleaseIdAndCreatedAtGreaterThanEqual(r.id!!, since) -> StageState.PLANNED
+            last == null && asked == null && r.planned && r.fromRun == null && !files -> StageState.PLANNED
             else -> state
         }
     }
