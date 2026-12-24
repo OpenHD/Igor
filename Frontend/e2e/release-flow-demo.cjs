@@ -34,7 +34,7 @@ let bad=0; const ok=(c,m)=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',m)};
  await p.waitForTimeout(300); const after=await p.locator('.a-plan li').count(); ok(after>before,kind+' fewer kept: more go tonight '+before+'->'+after); await shot('retention-after');
  await p.goto(U+'/test/team/releases',{waitUntil:'networkidle'});
  await p.locator('.f-targets > li',{hasText:'Albatros'}).getByRole('link',{name:/Build 3.0.0-rc1 for testers/}).click();
- ok(await p.locator('.f-cut h2',{hasText:'3.0.0-rc1'}).isVisible(),kind+' cut dialog for rc1');
+ ok(await p.locator('.f-cut h2',{hasText:'3.0.0-rc1'}).waitFor({timeout:3000}).then(()=>true,()=>false),kind+' cut dialog for rc1');
  await shot('cut-rc');
  // A run without a package list: the images would get the newest packages, so Igor asks why
  ok(await p.getByLabel(/newest packages anyway/).count()===0,kind+' no reason asked for a run with a package list');
