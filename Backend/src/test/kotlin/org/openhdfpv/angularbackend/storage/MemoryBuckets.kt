@@ -16,6 +16,8 @@ class MemoryBuckets : Buckets {
 
     override fun of(location: StorageLocation, secret: String): Bucket {
         secrets[location.bucket] = secret
+        // A real S3 server on this machine, see UploadPartsTests
+        if (location.endpoint.startsWith("http://127.0.0.1")) return S3Bucket(location, secret)
         return bucket(location.bucket).also { it.base = location.publicUrl.trimEnd('/') + "/" }
     }
 
@@ -32,7 +34,12 @@ class MemoryBucket(val name: String) : Bucket {
     override fun check() = up()
     override fun createIfMissing() = up()
     override fun presignPut(key: String, size: Long, sha256: String) = Upload("https://upload.invalid/$name/$key", emptyMap())
-    override fun inspect(key: String): StoredFile? { up(); return files[key]?.let { StoredFile(it.size.toLong(), sha256(it.inputStream())) } }
+    override fun startCheckedParts(key: String) = startParts(key)
+    override fun presignPart(key: String, uploadId: String, number: Int, size: Long, sha256: String) = Upload("https://upload.invalid/$name/$key?part=$number&size=$size", mapOf("sum" to sha256))
+    override fun finishCheckedParts(key: String, uploadId: String, parts: List<StoredPart>) = finishParts(key, uploadId, parts.map { it.etag })
+    /** How often a whole file was read for its checksum */
+    var inspected = 0
+    override fun inspect(key: String): StoredFile? { up(); inspected++; return files[key]?.let { StoredFile(it.size.toLong(), sha256(it.inputStream())) } }
     override fun size(key: String): Long? { up(); return files[key]?.size?.toLong() }
     override fun open(key: String): InputStream { up(); return (files[key] ?: error("no $key")).inputStream() }
     override fun put(key: String, input: InputStream, size: Long) { up(); files[key] = input.readNBytes(size.toInt()) }

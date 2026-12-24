@@ -18,7 +18,8 @@ data class ReleaseView(val id: UUID, val version: String, val channel: Channel, 
         r.files.filter { it.purgedAt == null }.map { FileView(it.id!!, it.filename, it.name, it.size, it.sha256, it.imageId, it.device, it.build, it.state, it.trashedAt != null, it.createdAt) },
         r.title, r.notes, r.branch, r.planned, r.overrideReason, r.product, r.line)
 }
-data class FileUpload(val file: FileView, val upload: Upload)
+/** Either upload, or partSize and parts: the file goes to storage in that many parts */
+data class FileUpload(val file: FileView, val upload: Upload?, val partSize: Long? = null, val parts: Int? = null)
 data class Promotion(val channel: Channel, val reason: String? = null)
 data class PublishRequest(val files: Set<UUID>? = null)
 
@@ -60,7 +61,23 @@ class CiReleaseController(private val service: ReleaseService, private val lines
         val release = service.get(id).also { lines.requireOpen(it) }
         who.allow(release.channel, release, release.product, release.version)
         val (file, upload) = service.addFile(id, new)
-        return FileUpload(FileView(file.id!!, file.filename, file.name, file.size, file.sha256, null), upload)
+        val view = FileView(file.id!!, file.filename, file.name, file.size, file.sha256, null)
+        return if (upload != null) FileUpload(view, upload) else FileUpload(view, null, ReleaseService.PART, ReleaseService.partsOf(file.size))
+    }
+
+    @PostMapping("/{id}/files/{file}/parts/{number}")
+    fun part(@PathVariable id: UUID, @PathVariable file: UUID, @PathVariable number: Int, @RequestBody part: PartInput, @AuthenticationPrincipal who: CiPublisher): Upload {
+        val release = service.get(id)
+        who.allow(release.channel, release, release.product, release.version)
+        return service.part(id, file, number, part.sha256)
+    }
+
+    @PostMapping("/{id}/files/{file}/finish")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun finish(@PathVariable id: UUID, @PathVariable file: UUID, @RequestBody done: PartsDone, @AuthenticationPrincipal who: CiPublisher) {
+        val release = service.get(id)
+        who.allow(release.channel, release, release.product, release.version)
+        service.finishParts(id, file, done.parts)
     }
 
     @PostMapping("/{id}/publish")
